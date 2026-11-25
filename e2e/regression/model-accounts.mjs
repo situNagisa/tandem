@@ -1178,13 +1178,13 @@ desktop('[MODEL-10] 模型菜单、芯片与用量明细只出现模型名 deeps
       assert.doesNotMatch(row.text, /claude-sonnet-5-5|Sonnet 5\.5/i, `用量明细出现了上游 id：${row.text}`)
     })
 
-desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重开仍在，界面只用填的名字', async (page) => {
-      // 约定（供实现者对照）：拉取后每个上游模型占一行；该行「对应的模型名」输入的
-      // aria-label 为 `${上游id} 对应的模型名`，行的勾选沿用现有 label + input[type=checkbox]。
+desktop('[MODEL-11] 映射表是拉取列表下方单独的一张表，保存重开仍在，界面只用模型名', async (page) => {
+      // 约定（供实现者对照）：拉取出来的模型列表保持原样（勾选 + 上游 id，行内没有输入）；
+      // 下方是单独的映射列表 [data-model-map-list]，「添加映射」按钮加一项，每项 [data-model-map-item]
+      // 两列：左 input[aria-label="上游 id"]（datalist 列出拉取到的模型，也可手写），
+      // 右 input[aria-label="模型名"]；删除按钮名「删除映射」。有映射的项自动进入分组。
       const SONNET = 'claude-sonnet-5-5'
       const OPUS = 'claude-opus-5-5'
-      const nameInput = (upstream) => page.getByLabel(`${upstream} 对应的模型名`)
-      const rowOf = (upstream) => page.locator('label').filter({ has: nameInput(upstream) }).first()
       const compact = (text) => text.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()
 
       await openSession(page, 'model-map')
@@ -1195,28 +1195,44 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
       await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
       await page.waitForTimeout(300)
 
-      // 先拉取上游模型列表；假上游返回 claude-sonnet-5-5 与 claude-opus-5-5。
+      // 先拉取上游模型：假上游返回 claude-sonnet-5-5 / claude-opus-5-5。
       await page.getByRole('button', { name: /自动拉取模型/ }).click()
-      await nameInput(SONNET).waitFor({ timeout: 15_000 })
-      await nameInput(OPUS).waitFor()
+      await dialog.getByText(SONNET, { exact: true }).first().waitFor({ timeout: 15_000 })
+      await dialog.getByText(OPUS, { exact: true }).first().waitFor()
 
-      // 只勾这两行：拉取可能默认勾选每个系列最新一代，其余行取消。
-      const inputs = page.getByLabel(/ 对应的模型名$/)
-      const total = await inputs.count()
-      for (let index = 0; index < total; index += 1) {
-        const aria = (await inputs.nth(index).getAttribute('aria-label')) ?? ''
-        const upstream = aria.replace(/ 对应的模型名$/, '')
-        const want = upstream === SONNET || upstream === OPUS
-        const row = rowOf(upstream)
-        const box = row.locator('input[type="checkbox"]').first()
-        if ((await box.isChecked()) !== want) await row.locator('span.font-mono').first().click()
-        assert.equal(await box.isChecked(), want, `${upstream} 行的勾选状态不对`)
+      // 拉取出来的行保持原样：勾选 + 上游 id，行里没有「对应的模型名」这类输入。
+      assert.equal(
+        await dialog.getByLabel(/ 对应的模型名$/).count(),
+        0,
+        '拉取列表的行里仍有「对应的模型名」输入框',
+      )
+
+      // 种子里已有一条 sonnet→deepseek-chat 的映射：先删掉，下面按新形式重新加。
+      for (let index = 0; index < 10; index += 1) {
+        const remove = dialog.getByRole('button', { name: '删除映射' })
+        if ((await remove.count()) === 0) break
+        await remove.first().click()
+        await page.waitForTimeout(100)
       }
 
-      // 给 claude-sonnet-5-5 填它对应的模型名；claude-opus-5-5 留空，名字就是上游 id 本身。
-      await nameInput(SONNET).fill('deepseek-v4-pro')
-      assert.equal(await nameInput(OPUS).inputValue(), '', '没填的行不应有值')
-      await page.screenshot({ path: path.join(shots, 'model-11-map-rows.png') })
+      // 只勾 opus；sonnet 行不勾，靠下面的映射进分组。
+      const checkedRows = () => dialog.locator('label:has(input[type="checkbox"]:checked)')
+      for (let index = 0; index < 40 && (await checkedRows().count()) > 0; index += 1) {
+        await checkedRows().first().locator('span.font-mono').first().click()
+      }
+      assert.equal(await checkedRows().count(), 0, '取消勾选失败')
+      const opusRow = dialog.locator('label').filter({ hasText: OPUS }).first()
+      await opusRow.locator('span.font-mono').first().click()
+      assert.equal(await opusRow.locator('input[type="checkbox"]').isChecked(), true, 'opus 行没有勾上')
+
+      // 添加一条映射：上游 id 选 sonnet，模型名 deepseek-v4-pro。
+      await dialog.getByRole('button', { name: '添加映射' }).click()
+      const mapList = dialog.locator('[data-model-map-list]')
+      await mapList.waitFor()
+      const item = dialog.locator('[data-model-map-item]').first()
+      await item.getByLabel('上游 id').fill(SONNET)
+      await item.getByLabel('模型名').fill('deepseek-v4-pro')
+      await page.screenshot({ path: path.join(shots, 'model-11-map-row.png') })
 
       await page.getByRole('button', { name: '保存分组' }).click()
       await page.waitForTimeout(500)
@@ -1225,7 +1241,7 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
       await page.getByRole('button', { name: /保存账号/ }).click()
       await page.waitForTimeout(1200)
 
-      // 落库仍是「模型名 → 上游 id」；没填的不进表。
+      // 落库仍是「模型名 → 上游 id」：映射项自动进分组，sonnet 不再以自身名字保存。
       const stored = (await api(wsBase, token, '/api/workstation/profiles')).profiles.find((p) => p.id === 'p-map')
       const group = stored?.groups?.find((g) => g.id === 'g-map')
       assert.ok(group, '分组没有保存')
@@ -1240,18 +1256,27 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
         `映射表不对：${JSON.stringify(group.modelMap)}`,
       )
 
-      // 重新打开该分组（不再拉取）：每一行仍显示上游 id 与填过的名字。
+      // 重新打开该分组（不再拉取）：映射项仍在上游 id 与模型名都回显。
       await page.getByRole('button', { name: /编辑 映射账号/ }).first().click()
       await page.waitForTimeout(300)
       await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
       await page.waitForTimeout(300)
-      await nameInput(SONNET).waitFor()
-      assert.equal(await nameInput(SONNET).inputValue(), 'deepseek-v4-pro', '重开后没有回显填过的模型名')
-      const opusName = await nameInput(OPUS).inputValue()
-      assert.ok(opusName === '' || opusName === OPUS, `没填的行应留空或以上游 id 作名字：${opusName}`)
-      assert.match(await rowOf(SONNET).innerText(), new RegExp(SONNET), '重开后行里没有显示上游 id')
-      assert.match(await rowOf(OPUS).innerText(), new RegExp(OPUS), '重开后行里没有显示上游 id 本身')
-      assert.doesNotMatch(await dialog.innerText(), /添加映射/, '仍有列表下面单独加映射行的区域')
+      const savedItems = await dialog.locator('[data-model-map-item]').evaluateAll((els) =>
+        els.map((el) => ({
+          upstream: el.querySelector('[aria-label="上游 id"]')?.value ?? '',
+          name: el.querySelector('[aria-label="模型名"]')?.value ?? '',
+        })),
+      )
+      assert.deepEqual(
+        savedItems,
+        [{ upstream: SONNET, name: 'deepseek-v4-pro' }],
+        `重开后映射项没有回显：${JSON.stringify(savedItems)}`,
+      )
+      assert.equal(
+        await dialog.locator('label').filter({ hasText: SONNET }).count(),
+        0,
+        '重开后被映射的上游 id 仍作为独立勾选行出现',
+      )
       await page.screenshot({ path: path.join(shots, 'model-11-map-reopen.png') })
 
       await closeSettings(page)
@@ -1261,7 +1286,7 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
         await page.waitForTimeout(200)
       }
 
-      // 回到会话：菜单与芯片只用填的名字 / 上游 id 本身，不出现被映射掉的上游 id。
+      // 回到会话：菜单与芯片只用模型名，不出现被映射掉的上游 id。
       await page.reload({ waitUntil: 'domcontentloaded' })
       await waitModelReady(page)
       await page.evaluate(() => localStorage.removeItem('tandem.recentModels.v1'))
@@ -1269,11 +1294,11 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
       await chip.click()
       const menu = page.locator('[role="menu"]').first()
       await menu.waitFor()
-      const item = menu.locator('[role="menuitem"]').filter({ hasText: /deepseek\s*v4\s*pro/i }).first()
-      await item.waitFor({ timeout: 10_000 })
+      const menuItem = menu.locator('[role="menuitem"]').filter({ hasText: /deepseek\s*v4\s*pro/i }).first()
+      await menuItem.waitFor({ timeout: 10_000 })
       const menuText = (await page.locator('[role="menu"]').allInnerTexts()).join('\n')
-      assert.match(menuText, /deepseek\s*v4\s*pro/i, `模型菜单没有列出填的模型名：${menuText}`)
-      assert.match(menuText, /claude\s*opus\s*5\.5/i, `模型菜单没有列出没填的行（上游 id 本身）：${menuText}`)
+      assert.match(menuText, /deepseek\s*v4\s*pro/i, `模型菜单没有列出映射的模型名：${menuText}`)
+      assert.match(menuText, /claude\s*opus\s*5\.5/i, `模型菜单没有列出已勾选的上游名：${menuText}`)
       assert.doesNotMatch(menuText, new RegExp(SONNET), `模型菜单出现了上游 id：${menuText}`)
       assert.doesNotMatch(menuText, /Sonnet 5\.5/i, `模型菜单出现了上游 id：${menuText}`)
 
@@ -1281,22 +1306,21 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
         (res) => res.url().includes('/api/sessions/model-map') && res.request().method() === 'PATCH',
         { timeout: 10_000 },
       )
-      await item.click()
+      await menuItem.click()
       await response
       await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      assert.equal(compact(await chip.innerText()), 'deepseekv4pro', '芯片没有显示填的模型名')
+      assert.equal(compact(await chip.innerText()), 'deepseekv4pro', '芯片没有显示映射的模型名')
       const current = await api(base, token, '/api/sessions/model-map')
-      assert.equal(current.model, 'deepseek-v4-pro', '会话没有按填的模型名落库')
+      assert.equal(current.model, 'deepseek-v4-pro', '会话没有按模型名落库')
       const visible = await page.evaluate(() => document.body.innerText)
       assert.doesNotMatch(visible, new RegExp(SONNET), `会话界面出现了上游 id：${visible.slice(0, 600)}`)
     })
 
-desktop('分组编辑器：重新拉取保留已存行；两行填同一个模型名时保存报冲突、不静默丢模型', async (page) => {
-      // 评审 MODEL-11 实现时发现的边界（非登记用例）：重新拉取不丢已存行；两行填同名保存要报冲突。
+desktop('分组编辑器：重新拉取保留已存映射；两项填同一个模型名时保存报冲突、不静默丢模型', async (page) => {
+      // 评审 MODEL-11 实现时发现的边界（非登记用例）：重新拉取不丢已写的映射项；
+      // 两项填同一个模型名时保存要报冲突。入口约定同 [MODEL-11]。
       const SONNET = 'claude-sonnet-5-5'
       const OPUS = 'claude-opus-5-5'
-      const nameInput = (upstream) => page.getByLabel(`${upstream} 对应的模型名`)
-      const rowOf = (upstream) => page.locator('label').filter({ has: nameInput(upstream) }).first()
       await openSession(page, 'model-map')
       await waitModelReady(page)
       const dialog = await openSettings(page, '账号与模型', 'desktop')
@@ -1305,24 +1329,36 @@ desktop('分组编辑器：重新拉取保留已存行；两行填同一个模�
       await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
       await page.waitForTimeout(300)
 
-      // 重新拉取后，这次没拉到的已存行保留（不丢已写的映射）。
-      const saved = await page.locator('label:has(input[type="checkbox"]:checked)').count()
-      assert.ok(saved >= 1, '已存分组里没有勾选的行')
-      await page.getByRole('button', { name: /自动拉取模型/ }).click()
-      await nameInput(SONNET).waitFor({ timeout: 15_000 })
-      const after = await page.locator('label:has(input[type="checkbox"]:checked)').count()
-      assert.ok(after >= saved, `重新拉取后已存勾选被取消：${saved} -> ${after}`)
-
-      // 勾上 sonnet 与 opus，两行都填 same-name → 保存报冲突，对话框仍在。
-      for (const upstream of [SONNET, OPUS]) {
-        const box = rowOf(upstream).locator('input[type="checkbox"]').first()
-        if (!(await box.isChecked())) await rowOf(upstream).locator('span.font-mono').first().click()
-        await nameInput(upstream).fill('same-name')
+      // 清掉种子里的映射，先加一条 sonnet → keep-name。
+      for (let index = 0; index < 10; index += 1) {
+        const remove = dialog.getByRole('button', { name: '删除映射' })
+        if ((await remove.count()) === 0) break
+        await remove.first().click()
+        await page.waitForTimeout(100)
       }
+      const itemOf = (index) => dialog.locator('[data-model-map-item]').nth(index)
+      await dialog.getByRole('button', { name: '添加映射' }).click()
+      await itemOf(0).getByLabel('上游 id').fill(SONNET)
+      await itemOf(0).getByLabel('模型名').fill('keep-name')
+
+      // 重新拉取：已存的映射项与填好的名字都保留。
+      await page.getByRole('button', { name: /自动拉取模型/ }).click()
+      await dialog.getByText(OPUS, { exact: true }).first().waitFor({ timeout: 15_000 })
+      assert.equal(await itemOf(0).getByLabel('上游 id').inputValue(), SONNET, '重新拉取后上游 id 丢了')
+      assert.equal(await itemOf(0).getByLabel('模型名').inputValue(), 'keep-name', '重新拉取后模型名丢了')
+
+      // 再加一项 opus，模型名也填 keep-name：两项同名，保存要报冲突且编辑器不关。
+      await dialog.getByRole('button', { name: '添加映射' }).click()
+      await itemOf(1).getByLabel('上游 id').fill(OPUS)
+      await itemOf(1).getByLabel('模型名').fill('keep-name')
       await page.getByRole('button', { name: '保存分组' }).click()
       await page.waitForTimeout(400)
       const text = await dialog.innerText()
-      assert.match(text, /same-name.*同时对应|请改成不同的模型名/, `两行同名没有提示冲突：${text.slice(-300)}`)
-      assert.equal(await nameInput(SONNET).count(), 1, '冲突后分组编辑器被关闭了')
+      assert.match(text, /keep-name.*同时对应|请改成不同的模型名/, `两项同名没有提示冲突：${text.slice(-300)}`)
+      assert.equal(
+        await dialog.locator('[data-model-map-item]').count(),
+        2,
+        '冲突后映射项被静默丢掉或编辑器被关闭',
+      )
     })
 }
