@@ -791,7 +791,8 @@ export type ContentBlock =
   | { type: 'context'; kind: string; text: string };
 
 /** 超大工具输出被截断时的元信息（原消息在 Host 侧仍保留全文）。 */
-export interface ToolOutputTruncation {  /** 原始内容字节数。 */
+export interface ToolOutputTruncation {
+  /** 原始内容字节数。 */
   totalBytes: number;
   /** 省略的字节数。 */
   omittedBytes: number;
