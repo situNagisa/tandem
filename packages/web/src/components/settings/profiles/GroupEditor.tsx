@@ -89,7 +89,8 @@ export function GroupEditor({
   const keyLast4 = maskedKey?.match(/([^*\s]{4})$/)?.[1]
   const [rows, setRows] = useState<ModelRow[]>(() => rowsFromDraft(existing))
   /** 用户手动改过勾选：再次拉取时保留这些选择，只对新增模型应用「最新一代」规则。 */
-  const [selectionTouched, setSelectionTouched] = useState(false)
+  // 已存分组的勾选就是用户选过的，重新拉取时只对新出现的模型应用「最新一代」规则。
+  const [selectionTouched, setSelectionTouched] = useState(!!existing)
   /** 默认模型记的上游 id；显示时换成这一行的名字。 */
   const [defaultUpstream, setDefaultUpstream] = useState(() => {
     const target = existing?.defaultModel ?? existing?.models?.[0] ?? ''
@@ -229,9 +230,16 @@ export function GroupEditor({
     }
     // 勾选的上游模型进入分组：models 放名字，modelMap 只在名字与上游 id 不同时写入。
     const modelMap: Record<string, string> = {}
+    const owners = new Map<string, string>()
     for (const row of rows) {
       if (!row.checked) continue
       const name = nameOf(row)
+      const other = owners.get(name)
+      if (other !== undefined && other !== row.upstream) {
+        setError(`「${name}」同时对应 ${other} 和 ${row.upstream}，请改成不同的模型名`)
+        return
+      }
+      owners.set(name, row.upstream)
       if (name !== row.upstream) modelMap[name] = row.upstream
     }
     onSave({

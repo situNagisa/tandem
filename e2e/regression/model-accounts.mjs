@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -1289,5 +1289,40 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
       assert.equal(current.model, 'deepseek-v4-pro', '会话没有按填的模型名落库')
       const visible = await page.evaluate(() => document.body.innerText)
       assert.doesNotMatch(visible, new RegExp(SONNET), `会话界面出现了上游 id：${visible.slice(0, 600)}`)
+    })
+
+desktop('分组编辑器：已存分组重新拉取保留勾选；两行填同一个模型名时保存报冲突、不静默丢模型', async (page) => {
+      // 评审 MODEL-11 实现时发现的边界（非登记用例）：已存分组重新拉取要保留勾选；两行填同名保存要报冲突。
+      const SONNET = 'claude-sonnet-5-5'
+      const OPUS = 'claude-opus-5-5'
+      const nameInput = (upstream) => page.getByLabel(`${upstream} 对应的模型名`)
+      const rowOf = (upstream) => page.locator('label').filter({ has: nameInput(upstream) }).first()
+      await openSession(page, 'model-map')
+      await waitModelReady(page)
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      await dialog.getByRole('button', { name: /编辑 映射账号/ }).first().click()
+      await page.waitForTimeout(300)
+      await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
+      await page.waitForTimeout(300)
+
+      // 已存的勾选在重新拉取后仍然勾选（已存分组算「用户选过」，只对新出现的模型应用最新一代规则）。
+      const saved = await page.locator('label:has(input[type="checkbox"]:checked)').count()
+      assert.ok(saved >= 1, '已存分组里没有勾选的行')
+      await page.getByRole('button', { name: /自动拉取模型/ }).click()
+      await nameInput(SONNET).waitFor({ timeout: 15_000 })
+      const after = await page.locator('label:has(input[type="checkbox"]:checked)').count()
+      assert.ok(after >= saved, `重新拉取后已存勾选被取消：${saved} -> ${after}`)
+
+      // 勾上 sonnet 与 opus，两行都填 same-name → 保存报冲突，对话框仍在。
+      for (const upstream of [SONNET, OPUS]) {
+        const box = rowOf(upstream).locator('input[type="checkbox"]').first()
+        if (!(await box.isChecked())) await rowOf(upstream).locator('span.font-mono').first().click()
+        await nameInput(upstream).fill('same-name')
+      }
+      await page.getByRole('button', { name: '保存分组' }).click()
+      await page.waitForTimeout(400)
+      const text = await dialog.innerText()
+      assert.match(text, /same-name.*同时对应|请改成不同的模型名/, `两行同名没有提示冲突：${text.slice(-300)}`)
+      assert.equal(await nameInput(SONNET).count(), 1, '冲突后分组编辑器被关闭了')
     })
 }
