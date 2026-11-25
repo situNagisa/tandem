@@ -1,4 +1,4 @@
-import { FileText, MousePointerClick, X } from 'lucide-react'
+import { CornerUpLeft, FileText, MousePointerClick, X } from 'lucide-react'
 import { IconButton } from '../ui/Button'
 import type { ConversationQuote, PreviewSelection } from '@tandem/protocol'
 import { selectionContextText, selectionLabel, selectionSource } from '../../lib/previewElement'
@@ -28,17 +28,17 @@ export function ComposerChips({
   return (
     <>
           {replies.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1.5">
+            <div className="mb-2 flex flex-col gap-1">
               {replies.map((quote, index) => (
                 <div
                   key={index}
                   data-conv-reply-entry=""
                   data-tip={quote.reply ? `${quote.text}\n\n${quote.reply}` : quote.text}
-                  className="flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-surface-2 py-1 pl-2 pr-1 text-[12px] text-text-soft"
+                  className="flex w-full items-center gap-1.5 rounded-lg border border-border bg-surface-2 py-1.5 pl-2 pr-1 text-[12px] text-text-soft"
                 >
-                  <span aria-hidden className="h-4 w-0.5 shrink-0 rounded-full bg-border-strong" />
-                  <span data-conv-reply-entry-text="" className="min-w-0 truncate">
-                    {quote.text}
+                  <CornerUpLeft size={13} aria-hidden className="shrink-0 text-muted" />
+                  <span data-conv-reply-entry-text="" className="min-w-0 flex-1 truncate">
+                    {`“${quote.text}”`}
                   </span>
                   {quote.reply ? (
                     <>
@@ -48,7 +48,9 @@ export function ComposerChips({
                       >
                         回复
                       </span>
-                      <span className="min-w-0 truncate text-muted">{quote.reply}</span>
+                      <span className="min-w-0 max-w-[40%] shrink-0 truncate text-muted">
+                        {quote.reply}
+                      </span>
                     </>
                   ) : null}
                   <IconButton
