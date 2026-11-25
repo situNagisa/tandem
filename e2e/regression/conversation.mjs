@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 227]
+export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 227, 229, 230, 231, 232, 233, 234, 235]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -3594,6 +3594,560 @@ desktop('会话正文划词浮层：引用到输入框、Esc 关闭、输入框�
       assert.equal(await toolbar.count(), 0, '输入框内选中文字也弹出了浮层')
     })
 
+  // ------------------------------------------------------------------
+  // 引用回复（product/conversation.md「引用回复」CONV-1…7）
+  //
+  // 实现者对照的入口约定（验收测试登记后不可改；视觉、折叠方式、模型收到的拼接格式自由）：
+  //   选区旁按钮        [data-conv-reply-button]，可访问名称「回复」
+  //   回复浮层          [data-conv-reply-popover]，role="dialog"
+  //     ├ 原文行        [data-conv-reply-source]（单行截断）
+  //     ├ 输入框        [data-conv-reply-input]，placeholder 含「回复或询问…」，打开时已聚焦
+  //     └ 提交按钮      [data-conv-reply-submit]，可访问名称含「提交」
+  //   输入框上方条目    [data-conv-reply-entry]（每个条目一个，按添加顺序）
+  //     ├ 原文          [data-conv-reply-entry-text]
+  //     ├ 「回复」标签   [data-conv-reply-entry-tag]（回复留空的条目没有它）
+  //     └ 删除按钮      [data-conv-reply-entry-remove]，aria-label 含「删除」
+  //   用户消息里的条目  [data-conv-reply-quote]（每个条目一个，按发送顺序）
+  // ------------------------------------------------------------------
+  const replyButton = (page) => page.locator('[data-conv-reply-button]')
+  const replyPopover = (page) => page.locator('[data-conv-reply-popover]')
+  const replyEntries = (page) => page.locator('[data-conv-reply-entry]')
+  const replyInput = (page) => page.locator('[aria-label="消息输入框"]').first()
 
+  /** 等「回复」按钮出现（松开鼠标后才出现，见 CONV-1）。 */
+  const waitReplyButton = async (page, timeout = 5_000) => {
+    const button = replyButton(page).first()
+    await button.waitFor({ state: 'visible', timeout })
+    return button
+  }
+
+  /** 断言页面上此刻没有可见的「回复」按钮。 */
+  const assertNoReplyButton = async (page, message) => {
+    const count = await replyButton(page).count()
+    if (count === 0) return
+    let visible = false
+    for (let index = 0; index < count; index++) {
+      if (await replyButton(page).nth(index).isVisible()) visible = true
+    }
+    assert.ok(!visible, message)
+  }
+
+  const waitReplyButtonGone = async (page, timeout = 5_000) => {
+    await page.waitForFunction(
+      () => {
+        const buttons = [...document.querySelectorAll('[data-conv-reply-button]')]
+        return buttons.every((el) => {
+          const style = getComputedStyle(el)
+          return style.display === 'none' || style.visibility === 'hidden' || el.getClientRects().length === 0
+        })
+      },
+      null,
+      { timeout },
+    )
+  }
+
+  /**
+   * 用 Range 选中元素全文，按浏览器真实时序补发 selectionchange 与 mouseup。
+   * 「回复」按钮只在松开鼠标之后出现（CONV-1），所以鼠标松开事件不能省。
+   */
+  const selectBodyText = async (page, selector) => {
+    await page.locator(selector).first().scrollIntoViewIfNeeded().catch(() => {})
+    const rect = await page.evaluate((sel) => {
+      const node = document.querySelector(sel)
+      if (!node) return null
+      node.scrollIntoView({ block: 'center' })
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      const box = range.getBoundingClientRect()
+      return {
+        text: range.toString().trim(),
+        top: box.top,
+        bottom: box.bottom,
+        left: box.left,
+        right: box.right,
+        center: box.left + box.width / 2,
+      }
+    }, selector)
+    if (!rect) return null
+    await page.evaluate(() => document.dispatchEvent(new Event('selectionchange')))
+    await page.evaluate(() => document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
+    await page.waitForTimeout(150)
+    return rect
+  }
+
+  /** 真实鼠标拖选：按下并移到段落末尾，**不松开**（由调用方断言后 mouse.up）。 */
+  const dragSelectBody = async (page, selector) => {
+    const target = page.locator(selector).first()
+    await target.scrollIntoViewIfNeeded()
+    const box = await target.boundingBox()
+    assert.ok(box, `找不到可划选的内容：${selector}`)
+    await page.mouse.move(box.x + Math.min(8, box.width / 4), box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2, { steps: 12 })
+    await page.waitForTimeout(200)
+    return box
+  }
+
+  /** 输入框与场景恢复：清空正文并删掉残留的引用条目。 */
+  const clearComposer = async (page) => {
+    const input = replyInput(page)
+    await input.waitFor({ timeout: 15_000 })
+    await input.click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('Backspace')
+    for (let index = 0; index < 8; index++) {
+      const remove = page.locator('[data-conv-reply-entry-remove]')
+      if ((await remove.count()) === 0) break
+      await remove.first().click()
+      await page.waitForTimeout(120)
+    }
+    await page.waitForTimeout(250)
+  }
+
+  /** 选中正文一处，点「回复」并在浮层里写回复，回车确认；返回选中的原文。 */
+  const addConvReply = async (page, selector, reply) => {
+    const rect = await selectBodyText(page, selector)
+    assert.ok(rect, `找不到可选的正文：${selector}`)
+    assert.ok(rect.text.length > 0, `选中的正文为空：${selector}`)
+    const button = await waitReplyButton(page)
+    await button.click()
+    const popover = replyPopover(page).first()
+    await popover.waitFor({ state: 'visible', timeout: 5_000 })
+    if (reply) await popover.locator('[data-conv-reply-input]').first().fill(reply)
+    await page.keyboard.press('Enter')
+    await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+    return rect
+  }
+
+  const selectionRect = (page) =>
+    page.evaluate(() => {
+      const selection = window.getSelection()
+      if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
+      const box = selection.getRangeAt(0).getBoundingClientRect()
+      return { top: box.top, bottom: box.bottom, left: box.left, right: box.right }
+    })
+
+desktop('[CONV-1] 会话正文划词：松开鼠标后才出现「回复」按钮，点别处或清空选区后消失', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await clearComposer(page)
+
+      const paragraph = '[data-message-id="a40"] .md.chat-md p'
+
+      // 1. 真实鼠标拖选：按住鼠标划选的过程中不出现按钮。
+      await dragSelectBody(page, paragraph)
+      const dragged = await page.evaluate(() => (window.getSelection()?.toString() ?? '').trim())
+      assert.ok(dragged.length > 0, '鼠标拖选没有得到文字')
+      await assertNoReplyButton(page, '按住鼠标划选的过程中就出现了「回复」按钮（规格：松开之后才出现）')
+      const rect = await selectionRect(page)
+      assert.ok(rect, '拖选之后没有选区')
+
+      // 2. 松开鼠标之后才出现，出现在选区旁，可访问名称为「回复」。
+      await page.mouse.up()
+      const button = await waitReplyButton(page)
+      const box = await button.boundingBox()
+      assert.ok(box, '「回复」按钮没有渲染')
+      const gapX = Math.max(0, rect.left - (box.x + box.width), box.x - rect.right)
+      const gapY = Math.max(0, rect.top - (box.y + box.height), box.y - rect.bottom)
+      assert.ok(
+        Math.hypot(gapX, gapY) <= 48,
+        `「回复」按钮不在选区旁（按钮 ${JSON.stringify(box)} / 选区 ${JSON.stringify(rect)}）`,
+      )
+      assert.ok(
+        (await page.getByRole('button', { name: '回复', exact: true }).count()) >= 1,
+        '选区旁的按钮没有可访问名称「回复」',
+      )
+
+      // 3. 点到别处：按钮消失。
+      await page.locator('.composer-card').first().click({ position: { x: 6, y: 6 } })
+      await waitReplyButtonGone(page)
+
+      // 4. 程序化选中 + 松开鼠标（等价于「选完松开」）：再次出现；选区清空后消失。
+      const again = await selectBodyText(page, paragraph)
+      assert.ok(again, '第二次找不到可选的正文段落')
+      await waitReplyButton(page)
+      await page.evaluate(() => {
+        window.getSelection()?.removeAllRanges()
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+      await waitReplyButtonGone(page)
+    })
+
+desktop('[CONV-2] 点「回复」展开浮层：原文单行、输入框已聚焦、有提交按钮、浮层不遮住选中文字', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      // 长段落用来验证原文行单行截断。
+      await openSession(page, 'codeblock')
+      await clearComposer(page)
+
+      const rect = await selectBodyText(page, '[data-message-id="r16a2"] .md.chat-md p')
+      assert.ok(rect, '找不到可选的正文段落')
+      const button = await waitReplyButton(page)
+      await button.click()
+
+      const popover = replyPopover(page).first()
+      await popover.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.equal(await popover.getAttribute('role'), 'dialog', '回复浮层不是 dialog')
+
+      // 浮层不遮住选中的文字。
+      const box = await popover.boundingBox()
+      assert.ok(box, '回复浮层没有渲染')
+      const intersects =
+        box.x < rect.right && box.x + box.width > rect.left && box.y < rect.bottom && box.y + box.height > rect.top
+      assert.ok(!intersects, `回复浮层遮住了选中的文字（浮层 ${JSON.stringify(box)} / 选区 ${JSON.stringify(rect)}）`)
+
+      // 第一行是选中原文，单行截断。
+      const source = popover.locator('[data-conv-reply-source]').first()
+      await source.waitFor({ state: 'visible', timeout: 3_000 })
+      const line = await source.evaluate((el) => {
+        const style = getComputedStyle(el)
+        const lineHeight =
+          style.lineHeight === 'normal' ? parseFloat(style.fontSize) * 1.4 : parseFloat(style.lineHeight)
+        return {
+          text: (el.textContent ?? '').trim(),
+          height: el.getBoundingClientRect().height,
+          whiteSpace: style.whiteSpace,
+          clamp: style.webkitLineClamp || '',
+          lineHeight,
+        }
+      })
+      assert.ok(
+        line.text.includes(rect.text.slice(0, 12)),
+        `浮层第一行没有选中原文（${JSON.stringify(line.text.slice(0, 40))}）`,
+      )
+      assert.ok(
+        line.whiteSpace === 'nowrap' || line.clamp === '1' || line.height <= line.lineHeight * 1.6,
+        `浮层第一行没有单行截断：${JSON.stringify(line)}`,
+      )
+
+      // 第二行是已聚焦的输入框，占位含「回复或询问」。
+      const input = popover.locator('[data-conv-reply-input]').first()
+      await input.waitFor({ state: 'visible', timeout: 3_000 })
+      const placeholder =
+        (await input.getAttribute('placeholder')) ??
+        (await input.getAttribute('aria-placeholder')) ??
+        (await input.getAttribute('aria-label')) ??
+        ''
+      assert.ok(placeholder.includes('回复或询问'), `回复输入框占位不含「回复或询问」：${placeholder}`)
+      const focused = await input.evaluate(
+        (el) => document.activeElement === el || el.contains(document.activeElement),
+      )
+      assert.ok(focused, '回复浮层打开后输入框没有聚焦')
+
+      // 提交按钮。
+      const submit = popover.locator('[data-conv-reply-submit]').first()
+      await submit.waitFor({ state: 'visible', timeout: 3_000 })
+      const submitName = ((await submit.getAttribute('aria-label')) ?? (await submit.innerText()) ?? '').trim()
+      assert.ok(submitName.includes('提交'), `提交按钮名称里没有「提交」：${submitName}`)
+
+      await page.keyboard.press('Escape')
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+    })
+
+desktop('[CONV-3] 确认回复生成条目（原文/「回复」标签/✕），留空不带标签，Esc 不产生条目，✕ 可删除', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await clearComposer(page)
+
+      // 1. 写回复并回车确认：浮层关闭，输入框上方出现条目。
+      const rect = await selectBodyText(page, '[data-message-id="a40"] .md.chat-md p')
+      assert.ok(rect, '找不到可选的正文段落')
+      const button = await waitReplyButton(page)
+      await button.click()
+      const popover = replyPopover(page).first()
+      await popover.waitFor({ state: 'visible', timeout: 5_000 })
+      await popover.locator('[data-conv-reply-input]').first().fill('看到了，第 40 轮没问题。')
+      await page.keyboard.press('Enter')
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+
+      assert.equal(await replyEntries(page).count(), 1, '确认后输入框上方没有出现一个条目')
+      const entry = replyEntries(page).first()
+      const entryText = await entry.locator('[data-conv-reply-entry-text]').first().innerText()
+      assert.ok(entryText.includes(rect.text.slice(0, 8)), `条目不显示选中原文：${JSON.stringify(entryText)}`)
+      assert.equal(await entry.locator('[data-conv-reply-entry-tag]').count(), 1, '写了回复的条目没有「回复」标签')
+      assert.match(
+        await entry.locator('[data-conv-reply-entry-tag]').first().innerText(),
+        /回复/,
+        '「回复」标签文字不对',
+      )
+      const remove = entry.locator('[data-conv-reply-entry-remove]').first()
+      await remove.waitFor({ state: 'visible', timeout: 3_000 })
+      assert.match((await remove.getAttribute('aria-label')) ?? '', /删除/, '删除按钮的名称不含「删除」')
+
+      // 条目挂在输入框上方。
+      const inputBox = await replyInput(page).boundingBox()
+      const entryBox = await entry.boundingBox()
+      assert.ok(inputBox && entryBox, '量不到条目或输入框的位置')
+      assert.ok(
+        entryBox.y + entryBox.height <= inputBox.y + 2,
+        `条目没有挂在输入框上方（条目底 ${Math.round(entryBox.y + entryBox.height)} / 输入框顶 ${Math.round(inputBox.y)}）`,
+      )
+
+      // 2. 按 Esc 取消：不产生条目。
+      await selectBodyText(page, '[data-message-id="a39"] .md.chat-md p')
+      await (await waitReplyButton(page)).click()
+      await popover.waitFor({ state: 'visible', timeout: 5_000 })
+      await page.keyboard.press('Escape')
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+      assert.equal(await replyEntries(page).count(), 1, 'Esc 取消后仍产生了条目')
+
+      // 3. 回复留空确认：条目只是一处引用，不带「回复」标签。
+      await selectBodyText(page, '[data-message-id="u40"] .md.chat-md p')
+      await (await waitReplyButton(page)).click()
+      await popover.waitFor({ state: 'visible', timeout: 5_000 })
+      await page.keyboard.press('Enter')
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+      assert.equal(await replyEntries(page).count(), 2, '回复留空时确认没有产生引用条目')
+      const quotedOnly = replyEntries(page).nth(1)
+      assert.equal(
+        await quotedOnly.locator('[data-conv-reply-entry-tag]').count(),
+        0,
+        '回复留空的条目也带了「回复」标签',
+      )
+      assert.ok(
+        (await quotedOnly.locator('[data-conv-reply-entry-text]').first().innerText()).includes('第 40 轮：检查文件'),
+        '留空条目没有显示选中的用户消息原文',
+      )
+
+      // 4. ✕ 删除第一个条目，另一个不受影响。
+      await replyEntries(page).first().locator('[data-conv-reply-entry-remove]').first().click()
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-conv-reply-entry]').length === 1,
+        null,
+        { timeout: 5_000 },
+      )
+      assert.ok(
+        (await replyEntries(page).first().innerText()).includes('第 40 轮：检查文件'),
+        '删除第一个条目影响了另一个条目',
+      )
+
+      await replyEntries(page).first().locator('[data-conv-reply-entry-remove]').first().click()
+      await page.waitForTimeout(200)
+    })
+
+desktop('[CONV-4] 连续两处选文各加一个条目：按添加顺序排列、删一个不影响另一个、正文照常书写', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await clearComposer(page)
+
+      const first = await selectBodyText(page, '[data-message-id="a39"] .md.chat-md p')
+      assert.ok(first, '找不到第一处可选正文')
+      await (await waitReplyButton(page)).click()
+      let popover = replyPopover(page).first()
+      await popover.waitFor({ state: 'visible', timeout: 5_000 })
+      await popover.locator('[data-conv-reply-input]').first().fill('第一处回复')
+      // 点提交按钮确认（与回车确认等价，CONV-3 已覆盖回车）。
+      await popover.locator('[data-conv-reply-submit]').first().click()
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+
+      const second = await selectBodyText(page, '[data-message-id="a40"] .md.chat-md p')
+      assert.ok(second, '找不到第二处可选正文')
+      await (await waitReplyButton(page)).click()
+      popover = replyPopover(page).first()
+      await popover.waitFor({ state: 'visible', timeout: 5_000 })
+      await popover.locator('[data-conv-reply-input]').first().fill('第二处回复')
+      await page.keyboard.press('Enter')
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+
+      assert.equal(await replyEntries(page).count(), 2, '两处选文没有各自生成条目')
+      const texts = await replyEntries(page).allInnerTexts()
+      assert.ok(texts[0].includes(first.text.slice(0, 8)), `第一个条目不是先添加的选文：${JSON.stringify(texts[0])}`)
+      assert.ok(texts[1].includes(second.text.slice(0, 8)), `第二个条目不是后添加的选文：${JSON.stringify(texts[1])}`)
+
+      // 删第一个，第二个保持原样。
+      await replyEntries(page).first().locator('[data-conv-reply-entry-remove]').first().click()
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-conv-reply-entry]').length === 1,
+        null,
+        { timeout: 5_000 },
+      )
+      const remain = await replyEntries(page).first().innerText()
+      assert.ok(remain.includes(second.text.slice(0, 8)), `删除第一个条目影响了第二个：${JSON.stringify(remain)}`)
+      assert.ok(remain.includes('第二处回复'), `删除第一个条目后第二个的回复丢了：${JSON.stringify(remain)}`)
+
+      // 有条目时正文照常书写。
+      const input = replyInput(page)
+      await input.fill('正文照常书写')
+      assert.equal(await input.getAttribute('data-value'), '正文照常书写', '有条目时输入框正文不能正常书写')
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.keyboard.press('Backspace')
+      await replyEntries(page).first().locator('[data-conv-reply-entry-remove]').first().click()
+      await page.waitForTimeout(200)
+    })
+
+desktop('[CONV-5] 两个条目和正文一起发送：消息按顺序显示、模型收到每段原文与回复、发送后条目清空', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await waitModelReady(page)
+      await clearComposer(page)
+
+      const first = await addConvReply(page, '[data-message-id="a39"] .md.chat-md p', '回复甲')
+      const second = await addConvReply(page, '[data-message-id="a40"] .md.chat-md p', '回复乙')
+      const body = '这是正文。'
+      const input = replyInput(page)
+      await input.fill(body)
+      assert.equal(await replyEntries(page).count(), 2, '发送前条目数不对')
+
+      const before = await api(base, token, '/api/sessions/long')
+      const seenBefore = provider.seenUserTexts.length
+      await page.getByRole('button', { name: '发送消息' }).click()
+
+      let sent = null
+      for (let index = 0; index < 100; index++) {
+        const session = await api(base, token, '/api/sessions/long')
+        if (session.status === 'idle' && session.messages.length > before.messages.length) {
+          sent = [...session.messages]
+            .reverse()
+            .find(
+              (message) =>
+                message.role === 'user' && JSON.stringify(message.content).includes(body),
+            )
+          if (sent) break
+        }
+        await sleep(100)
+      }
+      assert.ok(sent, '发送后没有找到包含正文的用户消息')
+
+      await page
+        .waitForFunction(() => document.querySelectorAll('[data-conv-reply-entry]').length === 0, null, {
+          timeout: 10_000,
+        })
+        .catch(() => {})
+      assert.equal(await replyEntries(page).count(), 0, '发送后输入框上方的条目没有清空')
+
+      // 消息里按顺序显示两个条目（原文与回复）。条目可以截断显示，比较原文前缀。
+      const row = page.locator(`.msg-row[data-message-id="${sent.id}"]`).first()
+      await row.waitFor({ state: 'attached', timeout: 10_000 })
+      const shown = await row.innerText()
+      const shownAt = (needle) => shown.indexOf(needle)
+      const firstShown = first.text.slice(0, 8)
+      const secondShown = second.text.slice(0, 8)
+      for (const needle of [firstShown, '回复甲', secondShown, '回复乙', body]) {
+        assert.ok(shownAt(needle) >= 0, `消息里没有显示「${needle}」：${JSON.stringify(shown.slice(0, 200))}`)
+      }
+      assert.ok(shownAt(firstShown) < shownAt(secondShown), '消息里的条目顺序与添加顺序不一致')
+      assert.equal(await row.locator('[data-conv-reply-quote]').count(), 2, '消息里没有按条目数显示引用块')
+
+      // 模型收到：每段原文与它对应的回复，再加正文。
+      const seen = provider.seenUserTexts.slice(seenBefore)
+      const text = seen.find((item) => item.includes(first.text) && item.includes(second.text))
+      assert.ok(text, `模型没有收到两段原文：${JSON.stringify(seen).slice(0, 300)}`)
+      const at = (needle) => text.indexOf(needle)
+      for (const needle of [first.text, '回复甲', second.text, '回复乙', body]) {
+        assert.ok(at(needle) >= 0, `模型收到的文本缺少「${needle}」：${JSON.stringify(text.slice(0, 300))}`)
+      }
+      assert.ok(
+        at(first.text) < at('回复甲') && at('回复甲') < at(second.text) && at(second.text) < at('回复乙'),
+        `模型收到的文本没有让每段原文紧跟对应回复：${JSON.stringify(text.slice(0, 300))}`,
+      )
+      assert.ok(at(body) > at('回复乙'), `模型收到的正文不在条目之后：${JSON.stringify(text.slice(0, 300))}`)
+    })
+
+desktop('[CONV-6] 引用条目属于草稿：切到别的会话再回来、刷新页面后仍在', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await clearComposer(page)
+
+      const rect = await addConvReply(page, '[data-message-id="a40"] .md.chat-md p', '刷新也要还在')
+      await page.waitForTimeout(400)
+      assert.equal(await replyEntries(page).count(), 1, '添加条目失败')
+
+      // 切到别处的会话：不显示上一个会话的条目。
+      await openSession(page, 'turns4')
+      await page.waitForTimeout(400)
+      assert.equal(await replyEntries(page).count(), 0, '切到别的会话后仍显示上一个会话的条目')
+
+      // 切回来：条目还在。
+      await openSession(page, 'long')
+      await page
+        .waitForFunction(() => document.querySelectorAll('[data-conv-reply-entry]').length === 1, null, {
+          timeout: 5_000,
+        })
+        .catch(() => {})
+      assert.equal(await replyEntries(page).count(), 1, '切回会话后条目丢了')
+      assert.ok(
+        (await replyEntries(page).first().innerText()).includes(rect.text.slice(0, 8)),
+        '切回会话后条目的原文不对',
+      )
+
+      // 刷新页面：条目仍在，回复也还在。
+      await page.waitForTimeout(400)
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await openSession(page, 'long')
+      await page
+        .waitForFunction(() => document.querySelectorAll('[data-conv-reply-entry]').length === 1, null, {
+          timeout: 5_000,
+        })
+        .catch(() => {})
+      assert.equal(await replyEntries(page).count(), 1, '刷新页面后条目丢了')
+      const afterReload = await replyEntries(page).first().innerText()
+      assert.ok(afterReload.includes(rect.text.slice(0, 8)), '刷新后条目的原文不对')
+      assert.ok(afterReload.includes('刷新也要还在'), '刷新后条目的回复丢了')
+
+      await replyEntries(page).first().locator('[data-conv-reply-entry-remove]').first().click()
+      await page.waitForTimeout(200)
+    })
+
+desktop('[CONV-7] 只在会话正文生效：输入框、设置页、手机视口里选字都不出现「回复」按钮', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await clearComposer(page)
+
+      // 正面对照：会话正文里选字时入口确实可用（否则后面的「不出现」没有意义）。
+      const paragraph = '[data-message-id="a40"] .md.chat-md p'
+      await selectBodyText(page, paragraph)
+      await waitReplyButton(page)
+      await page.evaluate(() => {
+        window.getSelection()?.removeAllRanges()
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+      await waitReplyButtonGone(page)
+
+      // 1. 在输入框内选字：不出现。
+      const input = replyInput(page)
+      await input.click()
+      await input.fill('在输入框里选字')
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.evaluate(() => document.dispatchEvent(new Event('selectionchange')))
+      await page.waitForTimeout(350)
+      await assertNoReplyButton(page, '在输入框里选中文字也出现了「回复」按钮')
+      await page.keyboard.press('Backspace')
+
+      // 2. 在设置页里选字：不出现。
+      const dialog = await openSettings(page, '通用', 'desktop')
+      const picked = await dialog.evaluate((root) => {
+        const el = [...root.querySelectorAll('h2, h3, p, label, span')].find(
+          (node) => node.getClientRects().length > 0 && (node.textContent ?? '').trim().length >= 4,
+        )
+        if (!el) return false
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const selection = window.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+        return true
+      })
+      assert.ok(picked, '设置页里找不到可选的文字')
+      await page.evaluate(() => {
+        document.dispatchEvent(new Event('selectionchange'))
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      })
+      await page.waitForTimeout(400)
+      await assertNoReplyButton(page, '在设置页选中文字也出现了「回复」按钮')
+      await closeSettings(page)
+
+      // 3. 手机视口（≤767px）里选字：不出现。
+      await page.setViewportSize({ width: 412, height: 915 })
+      await page.waitForTimeout(350)
+      await selectBodyText(page, paragraph)
+      await page.waitForTimeout(500)
+      await assertNoReplyButton(page, '手机视口下选中文字仍出现了「回复」按钮')
+      await page.evaluate(() => {
+        window.getSelection()?.removeAllRanges()
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+    })
 
 }
