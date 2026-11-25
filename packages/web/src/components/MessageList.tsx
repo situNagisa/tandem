@@ -1181,7 +1181,7 @@ function MessageListInner({
   ]
 
   return (
-    <div ref={rootRef} className="flex flex-col gap-6 pb-2">
+    <div ref={rootRef} data-quote-source="" className="flex flex-col gap-6 pb-2">
       {!messagesProp && <InjectionsNote cwd={cwd} />}
       {messages.length > MAX_WINDOW && windowSize < messages.length && windowSize < windowCap && (
         <div className="px-1 text-center text-[12px] text-muted" data-loading-history="true">

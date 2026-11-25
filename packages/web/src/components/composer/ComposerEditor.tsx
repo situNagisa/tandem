@@ -11,6 +11,7 @@ import {
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { buildQuoteInsertion } from '../../lib/quoteText'
 import { markdownLive } from './markdownLive'
 
 export interface ComposerEditorHandle {
@@ -18,6 +19,8 @@ export interface ComposerEditorHandle {
   focus: () => void
   getSelection: () => { start: number; end: number }
   setSelection: (start: number, end?: number) => void
+  /** 会话正文划词「引用到输入框」：在光标处插入 Markdown 引用块并聚焦。 */
+  insertQuote: (selected: string) => void
 }
 
 interface ComposerEditorProps {
@@ -195,6 +198,25 @@ export function ComposerEditor({
         } else {
           view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true })
         }
+        view.focus()
+      },
+      insertQuote: (selected) => {
+        const view = viewRef.current
+        if (!view) return
+        const main = view.state.selection.main
+        const { insert, caret, to } = buildQuoteInsertion(
+          view.state.doc.toString(),
+          main.from,
+          main.to,
+          selected,
+        )
+        if (!insert) return
+        view.dispatch({
+          changes: { from: main.from, to, insert },
+          selection: { anchor: main.from + caret },
+          scrollIntoView: true,
+          userEvent: 'input.paste',
+        })
         view.focus()
       },
     }),
