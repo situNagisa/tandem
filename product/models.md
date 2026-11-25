@@ -33,4 +33,6 @@
 
 自由：映射表的编辑界面形式、拉取上游模型后如何提示对照关系。
 
+验收测试：packages/server/test/model-map.acceptance.test.ts、[MODEL-10]、[MODEL-11]
+
 验收测试：packages/server/test/model-pricing.acceptance.test.ts、[MODEL-2]、[MODEL-5]、[MODEL-6]、[MODEL-8]
