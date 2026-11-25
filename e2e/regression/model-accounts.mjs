@@ -1202,6 +1202,10 @@ desktop('[MODEL-11] 映射表只在编辑分组时可见，退出后会话界面
       assert.equal(await page.getByText('claude-sonnet-5-5').count(), 0, '退出设置后会话界面仍出现上游 id')
       const visible = await page.evaluate(() => document.body.innerText)
       assert.doesNotMatch(visible, /claude-sonnet-5-5|Sonnet 5\.5/i, `会话界面出现了上游 id：${visible.slice(0, 600)}`)
-      assert.match(await page.locator('button[aria-label^="选择模型"]').first().innerText(), /deepseek\s*reasoner/i, '退出设置后模型芯片没有回到会话')
+      // 本用例不改会话模型：按当前会话实际模型名断言，不依赖前序用例（MODEL-10 会切到 deepseek-chat）。
+      const compact = (text) => text.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()
+      const current = await api(base, token, '/api/sessions/model-map')
+      const chipText = await page.locator('button[aria-label^="选择模型"]').first().innerText()
+      assert.equal(compact(chipText), compact(current.model), `退出设置后模型芯片没有回到会话：${chipText}`)
     })
 }
