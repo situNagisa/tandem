@@ -1,7 +1,7 @@
 // OpenAI Chat Completions 适配（openai / openai-compatible / gemini OpenAI 兼容端点）。
 import { providerHttpError } from './http-error.js';
 import type { ContentBlock, Message, Usage } from '@tandem/protocol';
-import { joinEndpoint, providerDefaultBaseUrl } from '../config.js';
+import { joinEndpoint, providerDefaultBaseUrl, upstreamModelFor } from '../config.js';
 import { isAbortError, truncateEnd } from '../util/text.js';
 import { readSse, fetchSse } from '../upstream/sse.js';
 import { postWithBodyFallbacks, summarizeUpstreamRejection } from '../upstream/request.js';
@@ -101,7 +101,8 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
   };
 
   const body: AnyRecord = {
-    model: req.model,
+    // 发给上游的是映射表里的上游 id（MODEL-13）；下面的模型判断仍用模型名。
+    model: upstreamModelFor(req.profile, req.model),
     messages: toOpenAIMessages(req.messages, req.system),
     stream: true,
     stream_options: { include_usage: true },

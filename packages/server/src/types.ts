@@ -62,6 +62,8 @@ export interface StoredProfileGroup {
   longContext?: boolean;
   /** 备用分组链（同一账号内，按顺序）。 */
   fallbackGroupIds?: string[];
+  /** 模型映射表：模型名 → 发给上游的模型 id；表外的模型原样发送。 */
+  modelMap?: Record<string, string>;
 }
 
 /** 持久化的账号：apiKey 只存在本机 profiles.json 中，永不下发。 */
@@ -77,6 +79,8 @@ export interface StoredProfile {
   groupMultiplier?: number;
   /** 分组自定义单价经 effectiveProfile 填入的运行时值（不落盘，账号级不再保存）。 */
   price?: Record<string, UnitPrice>;
+  /** 分组模型映射表经 effectiveProfile 填入的运行时值（不落盘）；只用于发请求时替换 model。 */
+  modelMap?: Record<string, string>;
   modelCapabilities?: Record<string, ModelCapabilities>;
   groups?: StoredProfileGroup[];
   createdAt: number;

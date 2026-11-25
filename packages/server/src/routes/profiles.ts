@@ -72,6 +72,9 @@ function parseGroupInputs(value: unknown): ProfileGroupInput[] | undefined {
         ...(item.price && typeof item.price === 'object'
           ? { price: item.price as NonNullable<ProfileGroupInput['price']> }
           : {}),
+        ...(item.modelMap && typeof item.modelMap === 'object' && !Array.isArray(item.modelMap)
+          ? { modelMap: item.modelMap as NonNullable<ProfileGroupInput['modelMap']> }
+          : {}),
         ...(typeof item.longContext === 'boolean' ? { longContext: item.longContext } : {}),
         ...(item.modelCapabilities && typeof item.modelCapabilities === 'object'
           ? {

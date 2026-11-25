@@ -1,6 +1,6 @@
 // 非流式一次性小请求：用于自动生成会话标题等短任务。
 import { randomUUID } from 'node:crypto';
-import { joinEndpoint, providerDefaultBaseUrl } from '../config.js';
+import { joinEndpoint, providerDefaultBaseUrl, upstreamModelFor } from '../config.js';
 import { tandemGatewayBase } from './openai.js';
 import type { Message, StoredProfile } from '../types.js';
 import { providerHttpError } from './http-error.js';
@@ -57,7 +57,7 @@ export async function completeText(req: CompleteRequest): Promise<string> {
   if (req.profile.kind === 'anthropic') {
     const base = req.profile.baseUrl || providerDefaultBaseUrl('anthropic');
     const body: AnyRecord = {
-      model: req.model,
+      model: upstreamModelFor(req.profile, req.model),
       max_tokens: maxTokens,
       messages: [{ role: 'user', content: req.prompt }],
     };
@@ -90,7 +90,7 @@ export async function completeText(req: CompleteRequest): Promise<string> {
   if (req.system) messages.push({ role: 'system', content: req.system });
   messages.push({ role: 'user', content: req.prompt });
   const body: AnyRecord = {
-    model: req.model,
+    model: upstreamModelFor(req.profile, req.model),
     messages,
     stream: false,
   };

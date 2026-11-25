@@ -393,6 +393,7 @@ export class ProfileStore {
                 ...(group.price ? { price: normalizePrice(group.price)! } : {}),
                 ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
                 ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: [...group.fallbackGroupIds] } : {}),
+                ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
                 ...(group.modelCapabilities
                   ? { modelCapabilities: normalizeModelCapabilities(group.modelCapabilities)! }
                   : {}),
@@ -491,6 +492,19 @@ export function normalizePrice(value: unknown): Record<string, UnitPrice> | unde
       if (price[key] !== undefined && Number.isFinite(value) && value >= 0) entry[key] = value;
     }
     out[name] = entry;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** 分组的模型映射表：{ 模型名: 上游模型 id }；键值都 trim，键和值为空的条目丢弃。 */
+export function normalizeModelMap(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [model, raw] of Object.entries(value as Record<string, unknown>)) {
+    const name = model.trim();
+    const upstream = typeof raw === 'string' ? raw.trim() : '';
+    if (!name || !upstream) continue;
+    out[name] = upstream;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -638,6 +652,7 @@ export function normalizeStoredGroups(value: unknown): StoredProfileGroup[] {
     const keys = normalizeStoredKeys(g.keys, apiKey, id);
     const multiplier = normalizeMultiplier(g.multiplier);
     const price = normalizePrice((g as { price?: unknown }).price);
+    const modelMap = normalizeModelMap((g as { modelMap?: unknown }).modelMap);
     out.push({
       id,
       name,
@@ -652,6 +667,7 @@ export function normalizeStoredGroups(value: unknown): StoredProfileGroup[] {
       ...(multiplier !== undefined ? { multiplier } : {}),
       ...(price ? { price } : {}),
       ...(caps ? { modelCapabilities: caps } : {}),
+      ...(modelMap ? { modelMap } : {}),
       ...(typeof g.longContext === 'boolean' ? { longContext: g.longContext } : {}),
       ...(normalizeFallbackIds(g.fallbackGroupIds)?.length
         ? { fallbackGroupIds: normalizeFallbackIds(g.fallbackGroupIds) }
@@ -762,6 +778,8 @@ function buildGroups(
     const multiplier =
       raw.multiplier !== undefined ? normalizeMultiplier(raw.multiplier) : old?.multiplier;
     const price = raw.price !== undefined ? normalizePrice(raw.price) : old?.price;
+    const modelMap =
+      raw.modelMap !== undefined ? normalizeModelMap(raw.modelMap) : old?.modelMap;
     out.push({
       id,
       name,
@@ -776,6 +794,7 @@ function buildGroups(
         (typeof raw.defaultModel === 'string' && raw.defaultModel.trim()) || old?.defaultModel || models[0] || '',
       ...(multiplier !== undefined ? { multiplier } : {}),
       ...(price ? { price } : {}),
+      ...(modelMap ? { modelMap } : {}),
       ...(caps ? { modelCapabilities: caps } : {}),
       ...(typeof raw.longContext === 'boolean' ? { longContext: raw.longContext } : {}),
       ...(fallbackGroupIds?.length ? { fallbackGroupIds } : {}),
@@ -813,6 +832,7 @@ function toPublicGroup(group: StoredProfileGroup): ProfileGroup {
     ...(group.price ? { price: { ...group.price } } : {}),
     ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
     ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: [...group.fallbackGroupIds] } : {}),
+    ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
     ...(group.modelCapabilities
       ? { modelCapabilities: structuredClone(group.modelCapabilities) }
       : {}),
@@ -863,6 +883,8 @@ export function effectiveProfile(profile: StoredProfile, groupId?: string): Stor
     ...(group.multiplier !== undefined ? { groupMultiplier: group.multiplier } : {}),
     // 自定义单价只在分组里设置（MODEL-1），计价时原样使用、不乘倍率。
     ...(group.price ? { price: { ...group.price } } : {}),
+    // 模型映射表只影响发请求时的 model 字段（MODEL-13）；表外的模型原样发送。
+    ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
     ...(profile.modelCapabilities || group.modelCapabilities
       ? {
           modelCapabilities: {
@@ -872,6 +894,17 @@ export function effectiveProfile(profile: StoredProfile, groupId?: string): Stor
         }
       : {}),
   };
+}
+
+/**
+ * 发请求时真正写给上游的模型 id：按分组的模型映射表查模型名，查不到就是模型名本身。
+ * 计价、模型能力与记账始终用模型名，不要用这个值（MODEL-12）。
+ */
+export function upstreamModelFor(
+  profile: Pick<StoredProfile, 'modelMap'>,
+  model: string,
+): string {
+  return profile.modelMap?.[model] ?? model;
 }
 
 export function providerDefaultBaseUrl(kind: ProviderKind): string {

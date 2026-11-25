@@ -4,6 +4,7 @@ import { streamAnthropic, testAnthropic } from './anthropic.js';
 import { streamOpenAI, testOpenAI } from './openai.js';
 import { streamViaWorkstation } from './workstation.js';
 import type { StoredProfile } from '../types.js';
+import { upstreamModelFor } from '../config.js';
 import { IS_DEBUG_FLAVOR } from '../flavor.js';
 import { truncateEnd } from '../util/text.js';
 
@@ -45,11 +46,12 @@ export async function testProfile(
   if (!profile.apiKey) return { ok: false, error: '未配置 API Key' };
   const model = profile.defaultModel || profile.models[0] || '';
   if (!model) return { ok: false, error: '未配置模型' };
+  const upstream = upstreamModelFor(profile, model);
   try {
     if (profile.kind === 'anthropic') {
-      return await testAnthropic(profile.baseUrl, profile.apiKey, model, signal);
+      return await testAnthropic(profile.baseUrl, profile.apiKey, upstream, signal);
     }
-    return await testOpenAI(profile.baseUrl, profile.kind, profile.apiKey, model, signal);
+    return await testOpenAI(profile.baseUrl, profile.kind, profile.apiKey, upstream, signal);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // undici 的 fetch 只给出 "fetch failed"，真正原因（ECONNREFUSED 等）在 cause 里
