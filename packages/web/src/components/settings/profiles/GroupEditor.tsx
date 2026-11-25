@@ -89,8 +89,7 @@ export function GroupEditor({
   const keyLast4 = maskedKey?.match(/([^*\s]{4})$/)?.[1]
   const [rows, setRows] = useState<ModelRow[]>(() => rowsFromDraft(existing))
   /** 用户手动改过勾选：再次拉取时保留这些选择，只对新增模型应用「最新一代」规则。 */
-  // 已存分组的勾选就是用户选过的，重新拉取时只对新出现的模型应用「最新一代」规则。
-  const [selectionTouched, setSelectionTouched] = useState(!!existing)
+  const [selectionTouched, setSelectionTouched] = useState(false)
   /** 默认模型记的上游 id；显示时换成这一行的名字。 */
   const [defaultUpstream, setDefaultUpstream] = useState(() => {
     const target = existing?.defaultModel ?? existing?.models?.[0] ?? ''
@@ -179,15 +178,17 @@ export function GroupEditor({
         setFetchError('服务商没有返回可用模型，可以手动输入模型 ID。')
         return
       }
-      // 拉下来的每一项一行：已存行按上游 id 合并、保留填的名字与勾选；
-      // 新出现的按「每个系列最新一代」勾选，用户手动改过勾选时只对新增的应用规则。
+      // 拉下来的每一项一行：已存行按上游 id 合并，保留填的名字；填过名字的行保留勾选，
+      // 其余按「每个系列最新一代」勾选，用户手动改过勾选后只对新出现的模型应用规则。
       const fetchedSet = new Set(fetched)
       setRows((prev) => {
         const fresh = selectionTouched ? fetched.filter((id) => !prev.some((row) => row.upstream === id)) : fetched
         const latest = new Set(selectLatestModels(fresh))
         const merged = fetched.map((upstream) => {
           const old = prev.find((row) => row.upstream === upstream)
-          const checked = selectionTouched ? old?.checked ?? latest.has(upstream) : latest.has(upstream)
+          // 填过对应名字的行是用户明确的选择：重新拉取不改它的勾选；其余按「每个系列最新一代」收敛。
+          const keep = !!old && (selectionTouched || old.name.trim() !== '')
+          const checked = keep ? old.checked : latest.has(upstream)
           return { upstream, name: old?.name ?? '', checked }
         })
         // 这次没拉到的已存行保留，避免重新拉取丢掉已写的映射。

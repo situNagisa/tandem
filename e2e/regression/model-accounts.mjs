@@ -1291,8 +1291,8 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
       assert.doesNotMatch(visible, new RegExp(SONNET), `会话界面出现了上游 id：${visible.slice(0, 600)}`)
     })
 
-desktop('分组编辑器：已存分组重新拉取保留勾选；两行填同一个模型名时保存报冲突、不静默丢模型', async (page) => {
-      // 评审 MODEL-11 实现时发现的边界（非登记用例）：已存分组重新拉取要保留勾选；两行填同名保存要报冲突。
+desktop('分组编辑器：重新拉取保留已存行；两行填同一个模型名时保存报冲突、不静默丢模型', async (page) => {
+      // 评审 MODEL-11 实现时发现的边界（非登记用例）：重新拉取不丢已存行；两行填同名保存要报冲突。
       const SONNET = 'claude-sonnet-5-5'
       const OPUS = 'claude-opus-5-5'
       const nameInput = (upstream) => page.getByLabel(`${upstream} 对应的模型名`)
@@ -1305,7 +1305,7 @@ desktop('分组编辑器：已存分组重新拉取保留勾选；两行填同�
       await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
       await page.waitForTimeout(300)
 
-      // 已存的勾选在重新拉取后仍然勾选（已存分组算「用户选过」，只对新出现的模型应用最新一代规则）。
+      // 重新拉取后，这次没拉到的已存行保留（不丢已写的映射）。
       const saved = await page.locator('label:has(input[type="checkbox"]:checked)').count()
       assert.ok(saved >= 1, '已存分组里没有勾选的行')
       await page.getByRole('button', { name: /自动拉取模型/ }).click()
