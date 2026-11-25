@@ -12,7 +12,10 @@
  *    切为默认严格时把 STRICT_BY_DEFAULT 改成 true。
  * C. 提交规则：`git log main..HEAD` 与工作区改动。`spec:` 提交只能改 product/（与 AGENTS.md、
  *    docs/HANDOFF.md），非 spec 提交不能改 product/；product/ 里写了「验收测试：<路径或用例名>」的，
- *    非 spec 提交改了它报错（目前没有登记项，只保留机制）。在 main 上运行时检查最近一次合并之后的提交。
+ *    非 spec 提交改了它报错。路径型登记（含 / 或以 .ts/.tsx/.js/.mjs 结尾）按整份文件比对；
+ *    用例名登记（如 [MODEL-2]）按用例比对：在提交前后两版里各取「从含该用例名的测试调用行开始，到下一个
+ *    列首 test( / desktop( / describe( 或文件结束」的源码块，逐字节相同才放行，改一个字符、删除、
+ *    改名都报错；提交前不存在的用例（新增）不算改动。在 main 上运行时检查最近一次合并之后的提交。
  * D. 核心模型唯一实现：读 scripts/product-core-models.json（不放进 product/，避免污染产品定义），
  *    每个核心模型登记唯一实现模块与识别特征；packages 各包的 src 里登记模块之外出现同类特征时警告
  *    （迁移期），--strict 报错。识别特征用精确正则，宁可漏报不要误报。
@@ -214,6 +217,28 @@ const short = (hash) => hash.slice(0, 8)
 const isProduct = (file) => file.startsWith('product/')
 const specAllowed = (file) => isProduct(file) || file === 'AGENTS.md' || file === 'docs/HANDOFF.md'
 
+/** 取某个版本的原文（不 trim，按字节比对）；git 取不到时返回 ''。 */
+const gitText = (args) => {
+  try {
+    return execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 64 * 1024 * 1024,
+    })
+  } catch {
+    return ''
+  }
+}
+const versionCache = new Map()
+const showFile = (spec) => {
+  if (!versionCache.has(spec)) versionCache.set(spec, gitText(['show', spec]))
+  return versionCache.get(spec)
+}
+/** rev 为空（根提交之前）按文件不存在处理。 */
+const showAt = (rev, file) => (rev ? showFile(`${rev}:${file}`) : '')
+const showIndex = (file) => showFile(`:${file}`)
+
 /** product/ 里登记的验收测试：「验收测试：<路径或用例名>」，实现提交不得修改。 */
 const acceptance = []
 for (const file of product.markdownFiles) {
@@ -226,17 +251,67 @@ for (const file of product.markdownFiles) {
     }
   })
 }
-const acceptanceHit = (changed) => {
-  for (const entry of acceptance) {
-    const looksLikePath = entry.value.includes('/') || /\.(?:tsx?|js|mjs)$/.test(entry.value)
-    if (looksLikePath) {
-      if (changed.some((file) => file === entry.value || file.endsWith(`/${entry.value}`))) return entry
-      continue
-    }
-    const holders = new Set(tests.filter((test) => test.name.includes(entry.value)).map((test) => test.file))
-    if (changed.some((file) => holders.has(file))) return entry
+const looksLikePath = (value) => value.includes('/') || /\.(?:tsx?|js|mjs)$/.test(value)
+/** 用例块的开头：一条测试调用，名字（第一个字符串参数）里含登记的用例名。test.todo( 这类也能匹配。 */
+const CASE_CALL = /(?:^|[^\w.$])(?:it|test|describe|desktop|mobile|small|check)(?:\.\w+)?\s*\(\s*(['"`])([^'"`\n]*)\1/
+/** 用例块的结束：列首的 test( / desktop( / describe(。 */
+const CASE_END = /^(?:test|desktop|describe)\s*\(/
+
+/**
+ * 含用例名的源码块：从该用例的调用行开始，到下一个列首 test( / desktop( / describe( 或文件结束。
+ * 用例名按字符串包含匹配，`'…'`、`"…"`、`` `…` ``、test.todo( 等写法都能覆盖。
+ * 末尾的空行与列首收括号（文件/模块的 `}`）不算用例内容：在最后一个用例后面接着加新用例时，
+ * 这些行会落到新用例后面，不该算作被登记用例的改动。
+ */
+const caseBlocks = (text, name) => {
+  if (!text) return []
+  const lines = text.split('\n')
+  const blocks = new Set()
+  for (let index = 0; index < lines.length; index += 1) {
+    const call = lines[index].match(CASE_CALL)
+    if (!call || !call[2].includes(name)) continue
+    let end = index + 1
+    while (end < lines.length && !CASE_END.test(lines[end])) end += 1
+    while (end > index + 1 && (lines[end - 1].trim() === '' || /^[})\];,]/.test(lines[end - 1]))) end -= 1
+    blocks.add(lines.slice(index, end).join('\n'))
   }
-  return null
+  return [...blocks]
+}
+
+/** 登记项在某个版本里的保护单元：路径型是整个文件，用例名是含该名字的源码块。 */
+const protectedUnits = (entry, text) => (looksLikePath(entry.value) ? (text ? [text] : []) : caseBlocks(text, entry.value))
+
+/** 提交前没有不算改动（新增用例）；删除、改名、改任何字符都算改动。 */
+const unitsChanged = (before, after) => {
+  if (before.length === 0) return false
+  if (after.length === 0) return true
+  return before.some((unit) => !after.includes(unit))
+}
+
+/**
+ * 一次提交（或已暂存 / 工作区改动）里被改动的登记验收测试。
+ * readBefore / readAfter 按路径返回各自版本的文本，文件不存在时返回 ''。
+ */
+const acceptanceHits = (files, readBefore, readAfter) => {
+  const hits = []
+  for (const entry of acceptance) {
+    const changed = []
+    for (const file of files) {
+      if (looksLikePath(entry.value) && file !== entry.value && !file.endsWith(`/${entry.value}`)) continue
+      if (unitsChanged(protectedUnits(entry, readBefore(file)), protectedUnits(entry, readAfter(file)))) {
+        changed.push(file)
+      }
+    }
+    if (changed.length > 0) hits.push({ entry, files: changed })
+  }
+  return hits
+}
+
+/** 报错里写明是哪个登记项、哪个文件被改动。 */
+const describeHit = (hit) => {
+  const where = `${hit.entry.file}:${hit.entry.line}`
+  const kind = looksLikePath(hit.entry.value) ? '验收测试' : '验收测试用例'
+  return `product/ 登记的${kind}「${hit.entry.value}」（${where}，${hit.files.join('、')}）`
 }
 
 const isRepo = git(['rev-parse', '--is-inside-work-tree']) === 'true'
@@ -286,11 +361,10 @@ if (!isRepo) {
     for (const file of files) {
       if (isProduct(file)) errors.push(`非 spec 提交 ${short(hash)}（${subject}）改了 product/：${file}（规格变更请单独用 spec: 提交）`)
     }
-    const hit = acceptanceHit(files)
-    if (hit) {
-      errors.push(
-        `提交 ${short(hash)}（${subject}）修改了 product/ 登记的验收测试「${hit.value}」（${hit.file}:${hit.line}）：验收测试先写、实现者不改`,
-      )
+    const beforeRev = parents.length > 0 ? `${hash}^` : null
+    const hits = acceptanceHits(files, (file) => showAt(beforeRev, file), (file) => showAt(hash, file))
+    for (const hit of hits) {
+      errors.push(`提交 ${short(hash)}（${subject}）修改了 ${describeHit(hit)}：验收测试先写、实现者不改`)
     }
   }
 
@@ -316,11 +390,11 @@ if (!isRepo) {
   const workingMix = pendingSpecMix(statusFiles)
   if (workingMix && !stagedMix) warnings.push(`未暂存：${workingMix}`)
 
-  const stagedHit = acceptanceHit(staged)
-  if (stagedHit) errors.push(`已暂存：修改了 product/ 登记的验收测试「${stagedHit.value}」（${stagedHit.file}:${stagedHit.line}）`)
-  const workingHit = acceptanceHit(statusFiles)
-  if (workingHit && !stagedHit) {
-    warnings.push(`未暂存：修改了 product/ 登记的验收测试「${workingHit.value}」（${workingHit.file}:${workingHit.line}）`)
+  const stagedHits = acceptanceHits(staged, (file) => showAt('HEAD', file), showIndex)
+  for (const hit of stagedHits) errors.push(`已暂存：修改了 ${describeHit(hit)}`)
+  if (stagedHits.length === 0) {
+    const workingHits = acceptanceHits(statusFiles, (file) => showAt('HEAD', file), (file) => readText(path.join(root, file)))
+    for (const hit of workingHits) warnings.push(`未暂存：修改了 ${describeHit(hit)}`)
   }
 }
 

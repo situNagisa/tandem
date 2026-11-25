@@ -184,6 +184,94 @@ test('提交规则：非 spec 提交修改 product/ 登记的验收测试即报�
   assert.match(out, /修改了 product\/ 登记的验收测试「packages\/web\/src\/lib\/sample\.test\.ts」/)
 })
 
+// 用例文件内容用函数拼：本文件也在测试名扫描范围内，写死 test('[TREE-1] …') 会被当成真实用例。
+const CASE_TITLE = '[TREE-1] 节点相同'
+const caseFile = ({ title = CASE_TITLE, body = 'assert.equal(1, 1)', between = [] } = {}) =>
+  [
+    `test(${JSON.stringify(title)}, () => {`,
+    `  ${body}`,
+    `})`,
+    '',
+    ...between,
+    `test('别的用例', () => {`,
+    `  assert.equal(2, 2)`,
+    `})`,
+    '',
+  ].join('\n')
+const CASE_FILE = 'packages/web/src/lib/sample.test.ts'
+
+const registeredCaseProduct = () => {
+  const product = productFiles()
+  product['product/session-tree.md'] =
+    '# TREE 会话树\n\n- **TREE-1** 树里所有会话的所有轮都是节点。\n\n验收测试：[TREE-1]\n'
+  return product
+}
+
+/** 在 feature 分支上改写用例文件并提交。 */
+const commitCaseFile = (root, content) => {
+  git(root, ['checkout', '-q', '-b', 'feature'])
+  writeFileSync(path.join(root, CASE_FILE), content)
+  commit(root, 'test: 改用例文件')
+}
+
+test('提交规则：同一文件新增别的用例不算改动登记用例', (t) => {
+  const root = track(t, fixture({ product: registeredCaseProduct(), files: { [CASE_FILE]: caseFile() } }))
+  const between = ["test('新增用例', () => {", '  assert.equal(3, 3)', '})', '']
+  commitCaseFile(root, caseFile({ between }))
+  const { code, out } = runCheck(root)
+  assert.equal(code, 0, out)
+})
+
+test('提交规则：改动登记用例的一个字符即报错，报错写明哪个用例', (t) => {
+  const root = track(t, fixture({ product: registeredCaseProduct(), files: { [CASE_FILE]: caseFile() } }))
+  commitCaseFile(root, caseFile({ body: 'assert.equal(1, 2)' }))
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /修改了 product\/ 登记的验收测试用例「\[TREE-1\]」/)
+  assert.match(out, new RegExp(CASE_FILE.replace(/\./g, '\\.')))
+})
+
+test('提交规则：删除登记用例即报错', (t) => {
+  const root = track(t, fixture({ product: registeredCaseProduct(), files: { [CASE_FILE]: caseFile() } }))
+  commitCaseFile(root, [`test('别的用例', () => {`, '  assert.equal(2, 2)', '})', ''].join('\n'))
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /修改了 product\/ 登记的验收测试用例「\[TREE-1\]」/)
+})
+
+test('提交规则：给登记用例改名即报错', (t) => {
+  const root = track(t, fixture({ product: registeredCaseProduct(), files: { [CASE_FILE]: caseFile() } }))
+  commitCaseFile(root, caseFile({ title: '节点相同' }))
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /修改了 product\/ 登记的验收测试用例「\[TREE-1\]」/)
+})
+
+test('提交规则：已暂存的改动同样按用例比对', (t) => {
+  const root = track(t, fixture({ product: registeredCaseProduct(), files: { [CASE_FILE]: caseFile() } }))
+  writeFileSync(path.join(root, CASE_FILE), caseFile({ body: 'assert.equal(1, 2)' }))
+  git(root, ['add', '-A'])
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /已暂存：修改了 product\/ 登记的验收测试用例「\[TREE-1\]」/)
+})
+
+test('提交规则：路径型登记改别的文件不报错', (t) => {
+  const product = productFiles()
+  product['product/session-tree.md'] =
+    '# TREE 会话树\n\n- **TREE-1** 树里所有会话的所有轮都是节点。\n\n验收测试：`packages/web/src/lib/sample.test.ts`\n'
+  const files = {
+    [CASE_FILE]: caseFile(),
+    'packages/web/src/lib/other.test.ts': "test('别的文件用例', () => {})\n",
+  }
+  const root = track(t, fixture({ product, files }))
+  git(root, ['checkout', '-q', '-b', 'feature'])
+  writeFileSync(path.join(root, 'packages/web/src/lib/other.test.ts'), "test('别的文件用例（改过）', () => {})\n")
+  commit(root, 'test: 改另一个用例文件')
+  const { code, out } = runCheck(root)
+  assert.equal(code, 0, out)
+})
+
 test('唯一实现：登记模块之外出现同类特征时警告，--strict 报错', (t) => {
   const models = {
     models: [
