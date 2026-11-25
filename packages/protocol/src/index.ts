@@ -791,17 +791,24 @@ export type ContentBlock =
   | { type: 'context'; kind: string; text: string };
 
 /** 超大工具输出被截断时的元信息（原消息在 Host 侧仍保留全文）。 */
-export interface ToolOutputTruncation {
-  /** 原始内容字节数。 */
+export interface ToolOutputTruncation {  /** 原始内容字节数。 */
   totalBytes: number;
   /** 省略的字节数。 */
   omittedBytes: number;
+}
+
+/** 引用回复：正文里选中的原文，以及针对它写下的回复（留空表示只引用、不回复）。 */
+export interface ConversationQuote {
+  text: string;
+  reply?: string;
 }
 
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: ContentBlock[];
+  /** 用户消息附带的引用条目（按添加顺序）：模型侧由服务端拼成「原文 + 对应回复 + 正文」。 */
+  quotes?: ConversationQuote[];
   createdAt: number;
   model?: string;
   /** 服务端记录的低调提示（如上游拒绝思考参数），界面以单行灰字展示。 */
@@ -840,6 +847,8 @@ export interface TurnMessageLike {
   summary?: boolean;
   /** 分页缺口占位不参与轮次。 */
   gap?: unknown;
+  /** 只有引用条目、没有正文的消息同样算一次用户发言。 */
+  quotes?: ConversationQuote[];
   content: Array<{ type: string; text?: string }>;
 }
 
@@ -872,6 +881,7 @@ export function isSystemInjectionText(text: string): boolean {
  */
 export function isUserTurnMessage(message: TurnMessageLike): boolean {
   if (message.role !== 'user' || message.summary || message.gap) return false;
+  if (message.quotes?.some((quote) => quote.text.trim())) return true;
   return message.content.some(
     (block) =>
       block.type === 'image' ||
@@ -1858,7 +1868,7 @@ export type ClientMsg =
   | { type: 'unsubscribe'; sessionId: string }
   | { type: 'subscribe_inbox'; sinceSeq?: number } // 订阅全 Host 收件箱；带 sinceSeq 时先补发
   | { type: 'unsubscribe_inbox' }
-  | { type: 'send'; sessionId: string; content: ContentBlock[]; route?: TurnRouteOverride }  // 发送用户消息；route 为本次覆盖；运行中发送则排队
+  | { type: 'send'; sessionId: string; content: ContentBlock[]; route?: TurnRouteOverride; quotes?: ConversationQuote[] }  // 发送用户消息；route 为本次覆盖；quotes 为引用回复条目；运行中发送则排队
   | { type: 'interrupt'; sessionId: string }        // 中断当前轮（Esc）
   | { type: 'retry_now'; sessionId: string }        // 等待网络重试期间立即重试
   | { type: 'permission'; requestId: string; decision: PermissionDecision; reason?: string } // reason 仅用于 ExitPlanMode 的“继续完善”反馈

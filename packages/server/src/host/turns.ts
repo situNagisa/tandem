@@ -1,6 +1,6 @@
 // 消息入口、回合调度、中断、排队与 /compact。
 import { randomUUID } from 'node:crypto';
-import type { ContentBlock, Message, Todo, TurnRouteOverride, Usage } from '@tandem/protocol';
+import type { ContentBlock, ConversationQuote, Message, Todo, TurnRouteOverride, Usage } from '@tandem/protocol';
 import { BUILTIN_NAMES, findCommandBody, parseSlashCommand } from '../agent/commands.js';
 import { runTurn, type TurnResult } from '../agent/loop.js';
 import { estimateTokens } from '../context.js';
@@ -35,20 +35,34 @@ export async function send(
   sessionId: string,
   content: ContentBlock[],
   route?: TurnRouteOverride,
+  quotes?: ConversationQuote[],
 ): Promise<void> {
   const rec = host.store.get(sessionId);
   if (!rec) throw new Error('会话不存在');
   const rt = host.ensureRuntime(sessionId);
   if (rt.deleted) return;
   const blocks = Array.isArray(content) ? content.filter(isContentBlock) : [];
-  if (blocks.length === 0) throw new Error('消息不能为空');
+  const quoted = sanitizeQuotes(quotes);
+  if (blocks.length === 0 && quoted.length === 0) throw new Error('消息不能为空');
   // 运行中发送：排队，等本轮（含工具循环）结束后执行；一次性覆盖只对立即发送的消息生效
   if (rt.running || rt.draining) {
-    rt.queue.push(blocks);
+    rt.queue.push({ content: blocks, ...(quoted.length ? { quotes: quoted } : {}) });
     persistRunState(host, rec);
     return;
   }
-  await host.handleUserContent(rec, blocks, route);
+  await host.handleUserContent(rec, blocks, route, quoted);
+}
+
+function sanitizeQuotes(quotes: ConversationQuote[] | undefined): ConversationQuote[] {
+  if (!Array.isArray(quotes)) return [];
+  return quotes
+    .filter((quote): quote is ConversationQuote => !!quote && typeof quote.text === 'string')
+    .map((quote) => {
+      const text = quote.text.trim();
+      const reply = typeof quote.reply === 'string' ? quote.reply.trim() : '';
+      return { text, ...(reply ? { reply } : {}) };
+    })
+    .filter((quote) => quote.text.length > 0);
 }
 
 export async function handleUserContent(
@@ -56,6 +70,7 @@ export async function handleUserContent(
   rec: SessionRecord,
   content: ContentBlock[],
   route?: TurnRouteOverride,
+  quotes?: ConversationQuote[],
 ): Promise<void> {
   // #记住…：直接写入项目记忆，不发给模型
   const remembered = rememberTextOf(content);
@@ -85,7 +100,7 @@ export async function handleUserContent(
       if (await host.handleCommand(rec, cmd)) return;
     }
   }
-  await host.sendToModel(rec, content, route);
+  await host.sendToModel(rec, content, route, quotes);
 }
 
 /**
@@ -119,6 +134,7 @@ export async function sendToModel(
   rec: SessionRecord,
   content: ContentBlock[],
   route?: TurnRouteOverride,
+  quotes?: ConversationQuote[],
 ): Promise<void> {
   // 用户主动发新消息：取消尚未处理的交接卡/等待计时器，按新回合继续
   if (rec.handoff && rec.handoff.status !== 'done') host.cancelHandoff(rec);
@@ -149,13 +165,15 @@ export async function sendToModel(
 
   // 首条用户消息且标题仍是默认值时，先截取正文做兜底标题，再异步让模型生成更短的标题
   const isFirstUserMessage = !rec.messages.some((m) => m.role === 'user');
-  const needsTitle = (!rec.title || rec.title === '新会话') && !!text;
-  if (needsTitle) rec.title = text.slice(0, 30);
+  const titleSeed = text || (quotes?.[0]?.text ?? '');
+  const needsTitle = (!rec.title || rec.title === '新会话') && !!titleSeed;
+  if (needsTitle) rec.title = titleSeed.slice(0, 30);
   const userUsage = estimateUserUsage(host, rec, content);
   const message: Message = {
     id: randomUUID(),
     role: 'user',
     content,
+    ...(quotes?.length ? { quotes } : {}),
     createdAt: Date.now(),
     ...(userUsage ? { usage: userUsage } : {}),
   };
@@ -296,7 +314,7 @@ export async function drainQueue(host: Host, sessionId: string): Promise<void> {
     while (rt.queue.length > 0 && !rt.deleted) {
       const next = rt.queue.shift()!;
       persistRunState(host, rec);
-      await host.handleUserContent(rec, next);
+      await host.handleUserContent(rec, next.content, undefined, next.quotes);
     }
   } finally {
     rt.draining = false;

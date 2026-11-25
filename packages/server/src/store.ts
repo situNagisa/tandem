@@ -18,7 +18,7 @@ import {
 } from 'node:fs';
 import { appendFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { PermissionMode, SessionEnv } from '@tandem/protocol';
+import type { ContentBlock, PermissionMode, SessionEnv } from '@tandem/protocol';
 import type { RunState, SessionRecord } from './types.js';
 import { isInjectedTitle, titleFromMessages } from './external.js';
 import { normalizeDelegation, normalizeRouteBias } from './routing-settings.js';
@@ -215,7 +215,19 @@ function normalizeRunState(value: unknown): RunState | undefined {
       )
     : [];
   const queue = Array.isArray(raw.queue)
-    ? raw.queue.filter((item): item is RunState['queue'][number] => Array.isArray(item))
+    ? raw.queue.flatMap((item): RunState['queue'] => {
+        // 旧版 queue 是裸的 ContentBlock[]；新版是 { content, quotes? }。
+        if (Array.isArray(item)) return [{ content: item as ContentBlock[] }];
+        if (
+          item &&
+          typeof item === 'object' &&
+          Array.isArray((item as { content?: unknown }).content)
+        ) {
+          const entry = item as { content: ContentBlock[]; quotes?: RunState['queue'][number]['quotes'] };
+          return [{ content: entry.content, ...(entry.quotes ? { quotes: entry.quotes } : {}) }];
+        }
+        return [];
+      })
     : [];
   const inFlightTools = Array.isArray(raw.inFlightTools)
     ? raw.inFlightTools.filter(
