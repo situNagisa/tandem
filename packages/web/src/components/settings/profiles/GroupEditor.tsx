@@ -268,7 +268,7 @@ export function GroupEditor({
       defaultModel: defaultName,
       ...(Number.isFinite(Number(multiplier)) ? { multiplier: Number(multiplier) } : {}),
       ...(Object.keys(price).length ? { price } : {}),
-      ...(Object.keys(modelMap).length ? { modelMap } : {}),
+      modelMap,
       ...(longContext === 'auto' ? {} : { longContext: longContext === '1m' }),
       ...(fallbackIds.length
         ? { fallbackGroupIds: fallbackIds.filter((id) => id !== existing?.id) }

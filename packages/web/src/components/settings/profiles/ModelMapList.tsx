@@ -52,7 +52,7 @@ export function ModelMapList({
                   placeholder="上游 id"
                   aria-label="上游 id"
                   size="inline"
-                  emptyText="没有匹配项，可直接输入"
+                  emptyText="没有匹配项"
                 />
               </div>
               <ArrowRight size={11} className="shrink-0 text-muted" aria-hidden />

@@ -432,7 +432,7 @@ export function ProfilesSection() {
       ...(g.fallbackGroupIds?.length
         ? { fallbackGroupIds: g.fallbackGroupIds.filter((id) => id !== g.id) }
         : {}),
-      ...(g.modelMap && Object.keys(g.modelMap).length ? { modelMap: g.modelMap } : {}),
+      modelMap: g.modelMap ?? {},
     }))
     const input: ProfileInput = {
       name,

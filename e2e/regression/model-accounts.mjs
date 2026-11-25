@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -1360,5 +1360,55 @@ desktop('分组编辑器：重新拉取保留已存映射；两项填同一个�
         2,
         '冲突后映射项被静默丢掉或编辑器被关闭',
       )
+    })
+
+desktop('分组编辑器：删光映射项保存后，重开不再出现、存储里的映射表也清掉', async (page) => {
+      // 评审 MODEL-11 实现时发现的边界（非登记用例）：映射表清空时要显式清掉旧表，不能沿用。
+      await openSession(page, 'model-map')
+      await waitModelReady(page)
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      const reopen = async () => {
+        await dialog.getByRole('button', { name: /编辑 映射账号/ }).first().click()
+        await page.waitForTimeout(300)
+        await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
+        await page.waitForTimeout(300)
+      }
+      await reopen()
+      const itemOf = (index) => dialog.locator('[data-model-map-item]').nth(index)
+      for (let index = 0; index < 10; index += 1) {
+        if ((await dialog.getByRole('button', { name: '删除映射' }).count()) === 0) break
+        await dialog.getByRole('button', { name: '删除映射' }).first().click()
+        await page.waitForTimeout(100)
+      }
+      await dialog.getByRole('button', { name: '添加映射' }).click()
+      await itemOf(0).getByLabel('上游 id').fill('claude-sonnet-5-5')
+      await itemOf(0).getByLabel('模型名').fill('temp-name')
+      await page.getByRole('button', { name: '保存分组' }).click()
+      await page.waitForTimeout(400)
+      await page.getByRole('button', { name: /下一步/ }).click()
+      await page.waitForTimeout(300)
+      await page.getByRole('button', { name: /保存账号/ }).click()
+      await page.waitForTimeout(1200)
+      const stored = async () =>
+        (await api(wsBase, token, '/api/workstation/profiles')).profiles
+          .find((p) => p.id === 'p-map')
+          ?.groups?.find((g) => g.id === 'g-map')
+      assert.deepEqual((await stored())?.modelMap, { 'temp-name': 'claude-sonnet-5-5' }, '先决条件：映射没有保存')
+
+      // 重开，删光映射项，保存。
+      await reopen()
+      assert.equal(await dialog.locator('[data-model-map-item]').count(), 1, '重开后映射项数量不对')
+      await dialog.getByRole('button', { name: '删除映射' }).first().click()
+      await page.getByRole('button', { name: '保存分组' }).click()
+      await page.waitForTimeout(400)
+      await page.getByRole('button', { name: /下一步/ }).click()
+      await page.waitForTimeout(300)
+      await page.getByRole('button', { name: /保存账号/ }).click()
+      await page.waitForTimeout(1200)
+      const group = await stored()
+      assert.ok(!group?.modelMap || Object.keys(group.modelMap).length === 0, `映射表没有清掉：${JSON.stringify(group?.modelMap)}`)
+      assert.ok(!(group?.models ?? []).includes('temp-name'), `models 里还留着被删映射的名字：${JSON.stringify(group?.models)}`)
+      await reopen()
+      assert.equal(await dialog.locator('[data-model-map-item]').count(), 0, '重开后被删的映射项又出现了')
     })
 }
