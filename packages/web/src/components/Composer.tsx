@@ -374,7 +374,13 @@ export function Composer({
   const convReply = useUiStore((s) => s.convReply)
   useEffect(() => {
     if (!convReply) return
-    const ownKey = scopeTarget ? `${scopeTarget.hostId}:${scopeTarget.sessionId}` : null
+    // 单窗格与分屏统一按真实会话 key 路由；新会话页没有引用入口。
+    const ownKey =
+      scopeTarget
+        ? `${scopeTarget.hostId}:${scopeTarget.sessionId}`
+        : activeHostId && sessionId
+          ? `${activeHostId}:${sessionId}`
+          : null
     if (convReply.key !== ownKey) return
     useUiStore.getState().consumeConvReply()
     if (disabled) return
@@ -382,7 +388,7 @@ export function Composer({
       ...prev,
       { text: convReply.text, ...(convReply.reply ? { reply: convReply.reply } : {}) },
     ])
-  }, [convReply, disabled, scopeTarget])
+  }, [convReply, disabled, scopeTarget, activeHostId, sessionId])
 
   // 选择即写入会话；新会话页由外部记住并随创建请求写入。
   const changeLongContext = (next: boolean) => {

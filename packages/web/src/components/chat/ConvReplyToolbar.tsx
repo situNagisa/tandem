@@ -13,6 +13,7 @@ import { cn } from '../../lib/cn'
 import { portalLayer } from '../../lib/overlay'
 import { useUiStore } from '../../store/useUiStore'
 import { Button, IconButton } from '../ui/Button'
+import { Input } from '../ui/Controls'
 import { popoverSurfaceClass } from '../ui/Popover'
 
 const GAP = 8
@@ -56,8 +57,11 @@ export function ConvReplyToolbar({
   const [open, setOpen] = useState(false)
   const [reply, setReply] = useState('')
   const [pos, setPos] = useState<PanelPosition | null>(null)
+  /** 选区滚出消息列可视区时隐藏浮层，但保留已输入内容。 */
+  const [offscreen, setOffscreen] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const rangeRef = useRef<Range | null>(null)
   const mouseDownRef = useRef(false)
   const openRef = useRef(false)
   openRef.current = open
@@ -69,6 +73,8 @@ export function ConvReplyToolbar({
     setOpen(false)
     setReply('')
     setPos(null)
+    setOffscreen(false)
+    rangeRef.current = null
   }, [])
 
   const readSelection = useCallback((): SelectionState | null => {
@@ -96,6 +102,38 @@ export function ConvReplyToolbar({
       right: box.right,
       center: box.left + box.width / 2,
     }
+  }, [containerRef])
+
+  /** 按保存的 Range 重新量选区；滚出消息列可视区时先隐藏浮层。 */
+  const updateAnchor = useCallback(() => {
+    const range = rangeRef.current
+    if (!range) return
+    const box = range.getBoundingClientRect()
+    const scrollBox = containerRef.current?.closest('.chat-scroll')?.getBoundingClientRect()
+    const top = scrollBox?.top ?? 0
+    const bottom = scrollBox?.bottom ?? window.innerHeight
+    if (
+      box.width <= 0 ||
+      box.height <= 0 ||
+      box.bottom <= top + 2 ||
+      box.top >= bottom - 2
+    ) {
+      setOffscreen(true)
+      return
+    }
+    setOffscreen(false)
+    setSelection((prev) =>
+      prev
+        ? {
+            ...prev,
+            top: box.top,
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+            center: box.left + box.width / 2,
+          }
+        : prev,
+    )
   }, [containerRef])
 
   // 换会话、切到移动端时收起。
@@ -137,23 +175,33 @@ export function ConvReplyToolbar({
       e.stopPropagation()
       close()
     }
-    const onViewportChange = () => {
-      if (openRef.current) close()
-    }
 
     document.addEventListener('selectionchange', onSelectionChange)
     document.addEventListener('mouseup', onMouseUp, true)
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('resize', onViewportChange)
     return () => {
       document.removeEventListener('selectionchange', onSelectionChange)
       document.removeEventListener('mouseup', onMouseUp, true)
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('resize', onViewportChange)
     }
   }, [isMobile, readSelection, close])
+
+  // 浮层打开期间滚动/改窗口尺寸：按保存的 Range 重新定位，滚出可视区先隐藏。
+  useEffect(() => {
+    if (!open) {
+      setOffscreen(false)
+      return
+    }
+    const onMove = () => updateAnchor()
+    document.addEventListener('scroll', onMove, true)
+    window.addEventListener('resize', onMove)
+    return () => {
+      document.removeEventListener('scroll', onMove, true)
+      window.removeEventListener('resize', onMove)
+    }
+  }, [open, updateAnchor])
 
   // 打开浮层后输入框自动聚焦。
   useEffect(() => {
@@ -187,6 +235,13 @@ export function ConvReplyToolbar({
     useUiStore.getState().sendConvReply(text, sessionKey, answer || undefined)
   }
 
+  const expand = () => {
+    const sel = window.getSelection()
+    rangeRef.current =
+      sel && sel.rangeCount > 0 && !sel.isCollapsed ? sel.getRangeAt(0).cloneRange() : null
+    setOpen(true)
+  }
+
   if (isMobile || !selection) return null
 
   const panel = (
@@ -207,9 +262,10 @@ export function ConvReplyToolbar({
       style={{
         left: pos?.left ?? 0,
         top: pos?.top ?? 0,
-        visibility: pos ? 'visible' : 'hidden',
+        visibility: pos && !offscreen ? 'visible' : 'hidden',
       }}
-      onMouseDown={(e) => e.preventDefault()}
+      // 折叠态：点「回复」不抢焦点、不让页面选区消失。展开态不拦截，输入框要能正常放光标。
+      onMouseDown={open ? undefined : (e) => e.preventDefault()}
     >
       {open ? (
         <>
@@ -221,13 +277,14 @@ export function ConvReplyToolbar({
             {selection.text}
           </div>
           <div className="flex items-center gap-1.5">
-            <input
+            <Input
               ref={inputRef}
+              size="sm"
               data-conv-reply-input=""
               value={reply}
               placeholder="回复或询问…"
               aria-label="回复或询问"
-              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-2 text-[13px] text-text outline-none placeholder:text-muted focus:border-border-strong"
+              className="min-w-0 flex-1"
               onChange={(e) => setReply(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -254,7 +311,7 @@ export function ConvReplyToolbar({
           size="inline"
           icon={<CornerUpLeft size={13} aria-hidden />}
           data-conv-reply-button=""
-          onClick={() => setOpen(true)}
+          onClick={expand}
         >
           回复
         </Button>

@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235]
+export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -4027,6 +4027,92 @@ desktop('[CONV-7] 只在会话正文生效：输入框、设置页、手机视�
         window.getSelection()?.removeAllRanges()
         document.dispatchEvent(new Event('selectionchange'))
       })
+    })
+
+desktop('引用回复浮层：点击输入框中间位置输入，光标落在点击处（评审发现）', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await clearComposer(page)
+
+      await selectBodyText(page, '[data-message-id="a40"] .md.chat-md p')
+      await (await waitReplyButton(page)).click()
+      const popover = replyPopover(page).first()
+      await popover.waitFor({ state: 'visible', timeout: 5_000 })
+      const input = popover.locator('[data-conv-reply-input]').first()
+      const long = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ'
+      await input.fill(long)
+      const box = await input.boundingBox()
+      assert.ok(box, '量不到回复输入框的位置')
+
+      // 点输入框中间：光标应落在点击处，而不是被面板的 mousedown preventDefault 吃掉。
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      await page.keyboard.type('X')
+      const middle = await input.evaluate((el) => ({
+        value: el.value,
+        start: el.selectionStart ?? 0,
+        focused: document.activeElement === el,
+      }))
+      assert.ok(middle.focused, '点击回复输入框后没有聚焦')
+      assert.equal(middle.value.length, long.length + 1, `点击中间输入后内容位置不对：${JSON.stringify(middle)}`)
+      assert.ok(
+        middle.start > 10 && middle.start < middle.value.length - 10,
+        `光标没有落在点击处：${JSON.stringify(middle)}`,
+      )
+
+      // 再在另一个位置点击并输入，仍按点击处插入。
+      await page.mouse.click(box.x + box.width * 0.2, box.y + box.height / 2)
+      await page.keyboard.type('Y')
+      const quarter = await input.evaluate((el) => ({
+        value: el.value,
+        start: el.selectionStart ?? 0,
+      }))
+      assert.ok(
+        quarter.start > 0 && quarter.start < quarter.value.length - 1,
+        `第二次点击位置不对：${JSON.stringify(quarter)}`,
+      )
+
+      // 双击选词后输入应替换选中的词，而不是追加到末尾。
+      await input.fill('hello world')
+      await page.mouse.dblclick(box.x + 30, box.y + box.height / 2)
+      await page.keyboard.type('Z')
+      const dbl = await input.evaluate((el) => el.value)
+      assert.ok(dbl.length < 'hello world'.length + 1, `双击没有选中文字，输入被追加：${JSON.stringify(dbl)}`)
+
+      await page.keyboard.press('Escape')
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+    })
+
+desktop('引用回复浮层：单窗格切会话时关闭，未确认的回复不带过去（评审发现）', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await clearComposer(page)
+
+      await selectBodyText(page, '[data-message-id="a40"] .md.chat-md p')
+      await (await waitReplyButton(page)).click()
+      const popover = replyPopover(page).first()
+      await popover.waitFor({ state: 'visible', timeout: 5_000 })
+      await popover.locator('[data-conv-reply-input]').first().fill('还没确认的回复')
+
+      await openSession(page, 'turns4')
+      await popover.waitFor({ state: 'hidden', timeout: 5_000 })
+      assert.equal(await replyEntries(page).count(), 0, '切会话后新会话出现了上一个窗格的回复条目')
+
+      await openSession(page, 'long')
+      await page.waitForTimeout(350)
+      assert.equal(await replyEntries(page).count(), 0, '未确认的回复被带回了原会话')
+
+      // 重新打开浮层：输入框是空的，不残留上一处选区写了一半的回复。
+      await selectBodyText(page, '[data-message-id="a40"] .md.chat-md p')
+      await (await waitReplyButton(page)).click()
+      const again = replyPopover(page).first()
+      await again.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.equal(
+        await again.locator('[data-conv-reply-input]').first().inputValue(),
+        '',
+        '切会话再回来时浮层里残留了未确认的回复',
+      )
+      await page.keyboard.press('Escape')
+      await again.waitFor({ state: 'hidden', timeout: 5_000 })
     })
 
 }

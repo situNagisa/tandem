@@ -396,9 +396,7 @@ export function ChatView() {
         <CompactConfirmDialog />
         {!readOnly && (
           <ConvReplyToolbar
-            sessionKey={
-              sessionTarget && hostId && sessionId ? `${hostId}:${sessionId}` : null
-            }
+            sessionKey={hostId && sessionId ? `${hostId}:${sessionId}` : null}
             containerRef={contentRef}
           />
         )}
