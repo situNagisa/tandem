@@ -843,11 +843,12 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     },
     {
       // MODEL-9…13：分组保存「模型名 → 上游 id」映射表。界面只出现模型名 deepseek-chat，
-      // 发给上游的是中转要求的 claude-sonnet-5-5。
+      // 发给上游的是中转要求的 claude-sonnet-5-5。baseUrl 走假上游的 /versioned，
+      // 让「自动拉取模型」拿到 claude-sonnet-5-5 / claude-opus-5-5（MODEL-11）。
       id: 'p-map',
       name: '映射账号',
       kind: 'anthropic',
-      baseUrl: `http://127.0.0.1:${mockPort}`,
+      baseUrl: `http://127.0.0.1:${mockPort}/versioned`,
       apiKey: 'reg-key-map',
       models: ['deepseek-chat', 'deepseek-reasoner'],
       defaultModel: 'deepseek-chat',

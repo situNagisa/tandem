@@ -52,8 +52,10 @@ export function createMockProvider() {
     res.end()
   }
   const server = http.createServer(async (req, res) => {
+    const pathname = (req.url ?? '').split('?')[0]
     // 反馈10#04：多代/别名/快照混在一起的模型列表，用于验证「只勾选最新一代」。
-    if (req.method === 'GET' && req.url.includes('/versioned/') && req.url.endsWith('/models')) {
+    // Anthropic 拉模型会带 ?limit=1000，按路径判断。
+    if (req.method === 'GET' && pathname.includes('/versioned/') && pathname.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         JSON.stringify({
@@ -72,7 +74,7 @@ export function createMockProvider() {
       )
       return
     }
-    if (req.method === 'GET' && req.url.endsWith('/models')) {
+    if (req.method === 'GET' && pathname.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ data: [{ id: 'mock-1', object: 'model' }] }))
       return
