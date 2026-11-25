@@ -60,11 +60,11 @@
 
 ## 模型映射表（MODEL-9…13）
 
-- 每个分组可存一张模型映射表 `modelMap`（模型名 → 发给上游的模型 id），与 `models` 无关，表里没有的模型原样发送。键值都 trim，空键空值丢弃；不传 `groups` 时保留原表，传了就整体替换。
-- `effectiveProfile` 把所选分组的 `modelMap` 合并进运行时 profile（只设映射表、不移动计价/能力判断）：`resolvePriceForModel`、`builtinCapabilities`/`applyModelCapabilities`、会话与用量明细仍然只看模型名，记账也记模型名。
+- 每个分组可存一张模型映射表 `modelMap`（模型名 → 发给上游的模型 id），与 `models` 无关，表里没有的模型原样发送。键值都 trim，空键空值丢弃；不传 `groups` 时保留原表，传了就整体替换。`effectiveProfile` 把所选分组的 `modelMap` 合并进运行时 profile（只设映射表、不移动计价/能力判断）：`resolvePriceForModel`、`builtinCapabilities`/`applyModelCapabilities`、会话与用量明细仍然只看模型名，记账也记模型名。
 - 发送时替换 `body.model` 的位置：`providers/anthropic.ts`、`providers/openai.ts`、`providers/complete.ts`（标题等一次性补全）、`providers/index.ts` 的 Key 测试、网关原样转发的 `upstream/request.ts`（路由/白名单/预算仍用模型名）。工作站代理只传模型名，由工作站侧同一套 provider 替换。
-- 界面：模型菜单、输入框芯片、会话、用量明细、自定义单价都只用模型名。分组编辑器里没有单独的映射区域：「自动拉取模型」拉到的每一项就是一行（勾选框 + 上游 id + 行尾「对应的模型名」输入框，留空表示名字就是上游 id），勾选的上游模型才进入分组；保存时分组 `models` 写名字，`modelMap` 只在名字与上游 id 不同时写入（名字 → 上游 id），默认模型也用名字。重新打开已存分组时，每个已存模型名 `n` 按 `modelMap[n] ?? n` 还原成一行并回显填过的名字；再次拉取按上游 id 与已存行合并：保留填的名字，填过名字的行保留勾选（其余行按第 36 行的规则），这次没拉到的已存行保留。手动添加的模型 ID 同样是一行、同样可填名字。`routes/profiles.ts` 的 `parseGroupInputs` 放行 `modelMap`。
-- 验证：`packages/server/test/model-map.acceptance.test.ts`（MODEL-9/12/13）、回归 `[MODEL-10]`/`[MODEL-11]`。
+- 界面：模型菜单、输入框芯片、会话、用量明细、自定义单价都只用模型名。分组编辑器里，拉取出来的模型列表按勾选 + 上游 id 展示；下面单独一张「模型映射」列表（`ModelMapList`，容器与视觉同自定义单价），每项两列「上游 id → 模型名」：上游 id 可输入、可从拉到的模型里选，也可手写；「添加映射」加一项，每项可删除；两边都填了才生效。
+- 保存规则：分组 `models` = 勾选的上游 id（原样）∪ 映射项的模型名，被映射的上游 id 只以映射名出现（勾了 `claude-sonnet-5-5` 又映射为 `deepseek-v4-pro`，`models` 里只有 `deepseek-v4-pro`）。`modelMap[模型名] = 上游 id`；默认模型从模型名（含映射名）里选；自定义单价与「已选 N 个」读形成后的模型名集合。同一个模型名对应两个不同上游 id 时保存报冲突并阻止保存（映射项之间同名、映射名与未映射模型同名都算）。
+- 重新打开已存分组：`modelMap` 的每一项回到映射列表（上游 id 与模型名都回显），`models` 里不在 `modelMap` 键中的是普通勾选行。再次拉取按上游 id 与已存行合并（「每个系列最新一代」规则不变），映射项保持不动；没拉到的已存行保留，手动添加的模型 ID 同样是勾选行。`routes/profiles.ts` 的 `parseGroupInputs` 放行 `modelMap`。验证：`packages/server/test/model-map.acceptance.test.ts`（MODEL-9/12/13）、回归 `[MODEL-10]`/`[MODEL-11]`。
 
 ## 验证
 
