@@ -1,7 +1,6 @@
 # 对话区：轮次大纲与上下文占用
 
 > 更新：2026-11-25。设计原则见 [design.md](../design.md)（P11/P12/P13/P18/P20/P22）；根因见 [feedback-ledger.md](../feedback-ledger.md) 的 R10/R14/R25/R28/R38/R58/R62/R66/R06/R73。
-
 ## 是什么
 
 桌面端对话区右缘的轮次大纲（`components/chat/TurnRail.tsx` + `turnRailScene.ts`）：静止是一列刻度，靠近后弹簧展开成大纲；手机端用顶栏「第 N / M 轮」胶囊打开底部抽屉（`TurnOutlineSheet`）。
@@ -31,6 +30,15 @@
 - 单个换行按换行显示：用户气泡启用 `remarkHardBreaks`（段落内 `\n` 变成 `<br>`），与输入框预览一致；发送给模型的原文不变，助手消息仍按 Markdown 段落折行（反馈1724#05）。
 - 数学公式：行内 `$…$` 与块级 `$$…$$` 用 KaTeX 渲染（`remark-math` 解析 + `components/MathTex.tsx` 按需加载 JS/CSS/字体），未出现公式的会话不下载；代码块与行内代码里的 `$` 保持源码。块级公式过宽时在公式块内部横向滚动，不撑开正文列；助手与用户气泡共用同一套渲染（反馈1724#04）。流式分块把独占一行的 `$$` 当作围栏，块级公式不会被切到两个 chunk。
 - 实现与回归见 [composer.md](composer.md) 的「Markdown 实时预览」与「验证」。
+
+## 正文划词：引用回复（CONV-1…7）
+
+- 在会话正文（助手/用户消息、代码块）里用鼠标选中非空文字，**松开鼠标之后**选区旁才出现「回复」按钮；选的过程中不出现，选区消失或点到别处即消失。手机、输入框、设置页与反馈浮层里选字不触发；分屏时各窗格只用自己消息列的选区。
+- 点「回复」原位展开浮层：第一行选中原文（单行截断，左侧竖线），第二行输入框（占位「回复或询问…」，已聚焦）与提交按钮；浮层放在选区上方或下方并保持间距，不遮住原文。回车或点提交确认，Esc 取消。
+- 确认后在输入框上方多出一个条目（原文截断；写了回复的带「回复」标签并显示回复，右侧 ✕ 删除）。可连续添加多处、按添加顺序排列；留空也能确认，此时只是一处引用。条目与附件/粘贴条目同一区域、同一视觉体系。
+- 条目属于输入框草稿（与正文一起按会话保存）：切会话、刷新后仍在；发送后清空。
+- 发送时条目作为用户消息的结构化字段 `quotes: { text, reply? }[]` 随消息发出，界面在消息里按顺序显示。模型侧由服务端一处拼成文本：每段原文（引用块）紧跟对应回复，最后是正文（`server/src/host/quotes.ts` 的 `composeQuotedUserText`，单测 `conv-quotes.test.ts`）。
+- 实现：`components/chat/ConvReplyToolbar.tsx`（Portal + 选区监听 + 定位 + 浮层）、`MessageList` 根节点的 `data-conv-reply-region`、`ComposerChips` 的条目、`useUiStore` 的 `convReply` 通道；草稿存 `tandem.replyDrafts.v1`。
 
 ## 正文里的文件引用（反馈0220#04 / R06）
 
@@ -68,4 +76,4 @@
 
 ## 验证
 
-回归：`e2e/regression.mjs`「反馈1603#03：审批卡宽度 352、按钮 拒绝/更多/允许一次（主按钮）贴底」。单测：`turnUsage.test.ts`、`context.test.ts`、`external.test.ts`、`format.test.ts`、`codeWrapLines.test.ts`。回归：`e2e/regression.mjs` 的轮次大纲/懒加载/外部预览/空分组/反馈16#01#02#10#11 用例；全量 `node scripts/check.mjs`。
+回归：`e2e/regression.mjs`「反馈1603#03：审批卡宽度 352、按钮 拒绝/更多/允许一次（主按钮）贴底」「[CONV-1]…[CONV-7]」引用回复用例。单测：`turnUsage.test.ts`、`context.test.ts`、`external.test.ts`、`format.test.ts`、`codeWrapLines.test.ts`、`conv-quotes.test.ts`。回归：`e2e/regression.mjs` 的轮次大纲/懒加载/外部预览/空分组/反馈16#01#02#10#11 用例；全量 `node scripts/check.mjs`。

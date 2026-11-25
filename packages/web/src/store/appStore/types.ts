@@ -127,6 +127,7 @@ export interface AppState {
     blocks: ContentBlock[],
     target?: SessionTarget,
     route?: import('@tandem/protocol').TurnRouteOverride,
+    quotes?: import('@tandem/protocol').ConversationQuote[],
   ) => boolean
   interrupt: (target?: SessionTarget) => void
   /** 网络中断等待重试期间立即重试。 */

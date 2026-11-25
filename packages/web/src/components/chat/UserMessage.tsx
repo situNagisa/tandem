@@ -40,6 +40,7 @@ export const UserMessage = memo(function UserMessage({
   const editRef = useRef<HTMLTextAreaElement>(null)
   const bubbleRef = useRef<HTMLDivElement>(null)
   const blocks = message.content.filter((b) => b.type !== 'tool_result')
+  const quotes = message.quotes ?? []
   const images = blocks.filter(
     (b): b is Extract<ContentBlock, { type: 'image' }> => b.type === 'image',
   )
@@ -79,7 +80,7 @@ export const UserMessage = memo(function UserMessage({
     el.style.height = `${el.scrollHeight}px`
   }, [editing, draft])
 
-  if (!text.trim() && images.length === 0) return null
+  if (!text.trim() && images.length === 0 && quotes.length === 0) return null
 
   const startPress = (e: ReactTouchEvent) => {
     if (readOnly || editing) return
@@ -181,6 +182,29 @@ export const UserMessage = memo(function UserMessage({
           >
             <Pin size={12} fill="currentColor" />
           </span>
+        )}
+        {quotes.length > 0 && (
+          <div className="mb-1.5 flex flex-col items-end gap-1">
+            {quotes.map((quote, i) => (
+              <div
+                key={i}
+                data-conv-reply-quote=""
+                className="max-w-full rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-left text-[13px] leading-5"
+              >
+                <div className="line-clamp-3 whitespace-pre-wrap break-words text-text-soft">
+                  {quote.text}
+                </div>
+                {quote.reply ? (
+                  <div className="mt-0.5 flex items-start gap-1.5 text-text">
+                    <span className="mt-0.5 shrink-0 rounded bg-[var(--t-bg-active)] px-1 text-[11px] leading-4 text-muted">
+                      回复
+                    </span>
+                    <span className="min-w-0 whitespace-pre-wrap break-words">{quote.reply}</span>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
         )}
         {images.length > 0 && (
           <div className="mb-1.5 flex flex-wrap justify-end gap-1.5">

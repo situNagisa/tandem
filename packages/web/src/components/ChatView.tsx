@@ -25,6 +25,7 @@ import { CompactConfirmDialog } from './chat/CompactConfirmDialog'
 import { EnvBar, type PendingHostSwitch } from './EnvBar'
 import { TurnRail } from './chat/TurnRail'
 import { TurnErrorNotice } from './chat/TurnErrorNotice'
+import { ConvReplyToolbar } from './chat/ConvReplyToolbar'
 import { SubagentSessionView } from './chat/SubagentSessionView'
 import { DemoDeviceStage } from './workstation/DemoDeviceStage'
 import { isTargetFocused, useSessionTarget, useSessionView } from './session/SessionScope'
@@ -393,6 +394,14 @@ export function ChatView() {
           </div>
         </div>
         <CompactConfirmDialog />
+        {!readOnly && (
+          <ConvReplyToolbar
+            sessionKey={
+              sessionTarget && hostId && sessionId ? `${hostId}:${sessionId}` : null
+            }
+            containerRef={contentRef}
+          />
+        )}
       </div>
     </ChatScrollScope>
   )

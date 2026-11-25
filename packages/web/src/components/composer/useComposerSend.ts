@@ -6,11 +6,11 @@ import type {
   MutableRefObject,
   SetStateAction,
 } from 'react'
-import type { ContentBlock, PermissionRequest, SessionSummary } from '@tandem/protocol'
+import type { ContentBlock, ConversationQuote, PermissionRequest, SessionSummary } from '@tandem/protocol'
 import { useAppStore } from '../../store/useAppStore'
 import { usePreviewStore } from '../../store/usePreviewStore'
 import { recordModelUse } from '../../lib/recentModels'
-import { loadSentHistory, pushSentHistory, saveDraft } from '../../lib/storage'
+import { loadSentHistory, pushSentHistory, saveDraft, saveReplyDraft } from '../../lib/storage'
 import { handleMarkdownEnter, handleMarkdownTab } from './markdownInput'
 import { tokenDeleteRange } from './richEditor'
 import type { ComposerEditorHandle } from './ComposerEditor'
@@ -34,8 +34,10 @@ interface Options {
   outgoingText: string
   selectionContext: string
   attachments: Attachment[]
+  replies: ConversationQuote[]
   setPasted: Dispatch<SetStateAction<PastedText[]>>
   setAttachments: Dispatch<SetStateAction<Attachment[]>>
+  setReplies: Dispatch<SetStateAction<ConversationQuote[]>>
   setCompletion: Dispatch<SetStateAction<Completion | null>>
   setIndex: Dispatch<SetStateAction<number>>
   completion: Completion | null
@@ -79,8 +81,10 @@ export function useComposerSend({
   outgoingText,
   selectionContext,
   attachments,
+  replies,
   setPasted,
   setAttachments,
+  setReplies,
   setCompletion,
   setIndex,
   completion,
@@ -114,9 +118,11 @@ export function useComposerSend({
     setText('')
     setPasted([])
     setAttachments([])
+    setReplies([])
     setCompletion(null)
     if (sessionId) usePreviewStore.getState().clearSelections(sessionId)
     saveDraft(draftKey, '')
+    saveReplyDraft(draftKey, [])
     window.requestAnimationFrame(() => {
       const editor = editorRef.current
       if (!editor) return
@@ -156,6 +162,11 @@ export function useComposerSend({
     const blocks: ContentBlock[] = []
     const messageText = [outgoingText, selectionContext].filter(Boolean).join('\n\n')
     if (messageText) blocks.push({ type: 'text', text: messageText })
+    // 引用条目单独作为结构化字段随消息发出；只有条目、没有正文也能发。
+    const quotes = replies.map((quote) => ({
+      text: quote.text,
+      ...(quote.reply?.trim() ? { reply: quote.reply } : {}),
+    }))
     for (const a of attachments) {
       blocks.push({ type: 'image', mediaType: a.mediaType, dataBase64: a.dataBase64 })
     }
@@ -191,7 +202,7 @@ export function useComposerSend({
         decide(request.id, 'deny', outgoingText || undefined, scopeTarget)
       }
     }
-    if (!send(blocks, scopeTarget)) return
+    if (!send(blocks, scopeTarget, undefined, quotes)) return
     rememberSent(outgoingText)
     resetInput()
   }

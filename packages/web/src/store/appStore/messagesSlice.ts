@@ -37,7 +37,7 @@ export function createMessagesSlice(
       patchView(view.hostId, view.sessionId, (a) => ({ ...a, turnError: undefined }))
     },
 
-    send: (blocks, target, route) => {
+    send: (blocks, target, route, quotes) => {
       const view = viewOf(target)
       if (!view) return false
       if (isDraftSession(view.sessionId)) {
@@ -51,6 +51,7 @@ export function createMessagesSlice(
           sessionId: view.sessionId,
           content: blocks,
           ...(route ? { route } : {}),
+          ...(quotes?.length ? { quotes } : {}),
         }) ?? false
       if (!ok) {
         toast('Host 未连接，消息未发送', 'error')
@@ -61,6 +62,7 @@ export function createMessagesSlice(
         id: `local-${newId()}`,
         role: 'user',
         content: blocks,
+        ...(quotes?.length ? { quotes } : {}),
         createdAt: Date.now(),
         local: true,
         queued: wasRunning,

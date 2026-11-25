@@ -1,3 +1,4 @@
+import type { ConversationQuote } from '@tandem/protocol'
 import type { AccountSession, GraphDirection, HostConfig, SplitState, Theme } from './types'
 import { isValidFingerprint, normalizeFingerprint } from './relay'
 import { sanitizeSplitState } from './split'
@@ -9,6 +10,7 @@ const KEYS = {
   recentDirs: 'tandem.recentDirs.v1',
   lastHost: 'tandem.lastHost.v1',
   drafts: 'tandem.drafts.v1',
+  replyDrafts: 'tandem.replyDrafts.v1',
   sentHistory: 'tandem.sentHistory.v1',
   migrations: 'tandem.migrations.v1',
   split: 'tandem.split.v1',
@@ -260,6 +262,27 @@ export function saveDraft(sessionKey: string, text: string): void {
   if (text) map[sessionKey] = text
   else delete map[sessionKey]
   writeJson(KEYS.drafts, map)
+}
+
+/** 引用回复条目也属于输入框草稿：按会话保存，切换会话或刷新后恢复。 */
+export function loadReplyDraft(sessionKey: string): ConversationQuote[] {
+  const map = readJson<Record<string, ConversationQuote[]>>(KEYS.replyDrafts, {})
+  const list = map[sessionKey]
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((item): item is ConversationQuote => !!item && typeof item.text === 'string')
+    .map((item) => ({
+      text: item.text,
+      ...(typeof item.reply === 'string' && item.reply.trim() ? { reply: item.reply } : {}),
+    }))
+    .filter((item) => item.text.trim().length > 0)
+}
+
+export function saveReplyDraft(sessionKey: string, quotes: ConversationQuote[]): void {
+  const map = readJson<Record<string, ConversationQuote[]>>(KEYS.replyDrafts, {})
+  if (quotes.length) map[sessionKey] = quotes
+  else delete map[sessionKey]
+  writeJson(KEYS.replyDrafts, map)
 }
 
 /** 每个会话最近发送的原文，供输入框空内容时按 ↑ 调出。 */
