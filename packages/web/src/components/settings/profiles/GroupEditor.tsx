@@ -20,6 +20,7 @@ import { selectLatestModels } from '../../../lib/modelSelection'
 import type { HostConfig } from '../../../lib/types'
 import { Button, IconButton } from '../../ui/Button'
 import { MenuSelect } from '../../ui/Menu'
+import { ModelMapList, type ModelMapRow } from './ModelMapList'
 import { PriceOverrides } from './PriceOverrides'
 import {
   GROUP_KIND_LABELS,
@@ -28,32 +29,30 @@ import {
   groupBaseUrlPlaceholder,
   inferGroupBaseUrl,
   inputCls,
-  labelCls,
 } from './shared'
 
-/** 拉取列表的一行：上游模型 id，以及它在界面里显示的名字（留空就是上游 id 本身）。 */
+/** 拉取列表的一行：只有上游模型 id 与是否勾选，行内不再放输入框（MODEL-11）。 */
 interface ModelRow {
   upstream: string
-  name: string
   checked: boolean
 }
 
-const rowNameCls =
-  'h-6 w-[150px] shrink-0 rounded-md border border-border bg-surface px-1.5 font-mono text-[12px] text-text outline-none transition-colors placeholder:text-muted focus:border-border-strong'
+const hasOwn = (record: Record<string, string>, key: string) =>
+  Object.prototype.hasOwnProperty.call(record, key)
 
-/** 界面与分组 `models` 里用的名字：填了就用填的，没填就是上游 id（MODEL-9/11）。 */
-const nameOf = (row: ModelRow) => row.name.trim() || row.upstream
-
-/** 由已存分组还原行：每个已存模型名 n 对应上游 `modelMap[n] ?? n`；一个上游 id 只留一行。 */
+/**
+ * 由已存分组还原拉取列表：`models` 里不在映射表键（模型名）中的才是普通勾选行；
+ * 映射表每一项单独回填到映射列表（MODEL-11）。
+ */
 function rowsFromDraft(draft: GroupDraft | undefined): ModelRow[] {
   const modelMap = draft?.modelMap ?? {}
-  const rows: ModelRow[] = []
-  for (const model of draft?.models ?? []) {
-    const upstream = modelMap[model] ?? model
-    if (rows.some((row) => row.upstream === upstream)) continue
-    rows.push({ upstream, name: model === upstream ? '' : model, checked: true })
-  }
-  return rows
+  return (draft?.models ?? [])
+    .filter((model) => !hasOwn(modelMap, model))
+    .map((upstream) => ({ upstream, checked: true }))
+}
+
+function mapRowsFromDraft(draft: GroupDraft | undefined): ModelMapRow[] {
+  return Object.entries(draft?.modelMap ?? {}).map(([name, upstream]) => ({ name, upstream }))
 }
 
 export function GroupEditor({
@@ -88,13 +87,12 @@ export function GroupEditor({
   const maskedKey = existing?.apiKeyMasked?.trim()
   const keyLast4 = maskedKey?.match(/([^*\s]{4})$/)?.[1]
   const [rows, setRows] = useState<ModelRow[]>(() => rowsFromDraft(existing))
+  /** 独立的模型映射列表：上游 id → 模型名（MODEL-11）。 */
+  const [mapRows, setMapRows] = useState<ModelMapRow[]>(() => mapRowsFromDraft(existing))
   /** 用户手动改过勾选：再次拉取时保留这些选择，只对新增模型应用「最新一代」规则。 */
   const [selectionTouched, setSelectionTouched] = useState(false)
-  /** 默认模型记的上游 id；显示时换成这一行的名字。 */
-  const [defaultUpstream, setDefaultUpstream] = useState(() => {
-    const target = existing?.defaultModel ?? existing?.models?.[0] ?? ''
-    return target ? existing?.modelMap?.[target] ?? target : ''
-  })
+  /** 默认模型记的是模型名（含映射名，MODEL-10/12）。 */
+  const [defaultModel, setDefaultModel] = useState(existing?.defaultModel ?? '')
   const [query, setQuery] = useState('')
   const [manualInput, setManualInput] = useState('')
   const [fetching, setFetching] = useState(false)
@@ -107,28 +105,41 @@ export function GroupEditor({
     existing?.longContext === undefined ? 'auto' : existing.longContext ? '1m' : '200k',
   )
 
-  /** 勾选的行形成的模型名；价格、默认模型、保存都用它（MODEL-12）。 */
+  /** 填完整的映射项：两边都填了才生效，留空/未填完整的项保存时忽略。 */
+  const completeMap = useMemo(
+    () =>
+      mapRows
+        .map((row) => ({ upstream: row.upstream.trim(), name: row.name.trim() }))
+        .filter((row) => row.upstream && row.name),
+    [mapRows],
+  )
+  const mappedUpstreams = useMemo(
+    () => new Set(completeMap.map((row) => row.upstream)),
+    [completeMap],
+  )
+
+  /**
+   * 分组 `models`（也就是界面、价格、默认模型读到的名字集合，MODEL-12）：
+   * 勾选的上游 id 原样 + 映射项的模型名；被映射的上游 id 不再以自身名字出现。
+   */
   const selectedNames = useMemo(() => {
     const names: string[] = []
     for (const row of rows) {
-      if (!row.checked) continue
-      const name = nameOf(row)
-      if (!names.includes(name)) names.push(name)
+      if (!row.checked || mappedUpstreams.has(row.upstream)) continue
+      if (!names.includes(row.upstream)) names.push(row.upstream)
     }
+    for (const row of completeMap) if (!names.includes(row.name)) names.push(row.name)
     return names
-  }, [rows])
+  }, [rows, mappedUpstreams, completeMap])
 
-  const defaultName = useMemo(() => {
-    const row = rows.find((item) => item.checked && item.upstream === defaultUpstream)
-    return row ? nameOf(row) : selectedNames[0] ?? ''
-  }, [rows, defaultUpstream, selectedNames])
+  const defaultName = selectedNames.includes(defaultModel)
+    ? defaultModel
+    : (selectedNames[0] ?? '')
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return rows
-    return rows.filter(
-      (row) => row.upstream.toLowerCase().includes(q) || row.name.toLowerCase().includes(q),
-    )
+    return rows.filter((row) => row.upstream.toLowerCase().includes(q))
   }, [rows, query])
 
   const toggleModel = (upstream: string) => {
@@ -136,10 +147,6 @@ export function GroupEditor({
     setRows((prev) =>
       prev.map((row) => (row.upstream === upstream ? { ...row, checked: !row.checked } : row)),
     )
-  }
-
-  const renameModel = (upstream: string, name: string) => {
-    setRows((prev) => prev.map((row) => (row.upstream === upstream ? { ...row, name } : row)))
   }
 
   const fetchModels = async () => {
@@ -178,20 +185,19 @@ export function GroupEditor({
         setFetchError('服务商没有返回可用模型，可以手动输入模型 ID。')
         return
       }
-      // 拉下来的每一项一行：已存行按上游 id 合并，保留填的名字；填过名字的行保留勾选，
-      // 其余按「每个系列最新一代」勾选，用户手动改过勾选后只对新出现的模型应用规则。
+      // 拉下来的每一项一行（只有勾选 + 上游 id）；已存行按上游 id 合并，随后按
+      // 「每个系列最新一代」勾选，用户手动改过勾选后只对新出现的模型应用规则。
+      // 映射项是独立的，不受重新拉取影响（MODEL-11）。
       const fetchedSet = new Set(fetched)
       setRows((prev) => {
         const fresh = selectionTouched ? fetched.filter((id) => !prev.some((row) => row.upstream === id)) : fetched
         const latest = new Set(selectLatestModels(fresh))
         const merged = fetched.map((upstream) => {
           const old = prev.find((row) => row.upstream === upstream)
-          // 填过对应名字的行是用户明确的选择：重新拉取不改它的勾选；其余按「每个系列最新一代」收敛。
-          const keep = !!old && (selectionTouched || old.name.trim() !== '')
-          const checked = keep ? old.checked : latest.has(upstream)
-          return { upstream, name: old?.name ?? '', checked }
+          const checked = old && selectionTouched ? old.checked : latest.has(upstream)
+          return { upstream, checked }
         })
-        // 这次没拉到的已存行保留，避免重新拉取丢掉已写的映射。
+        // 这次没拉到的已存行保留，避免重新拉取丢掉已勾选的模型。
         for (const row of prev) if (!fetchedSet.has(row.upstream)) merged.push(row)
         return merged
       })
@@ -211,7 +217,7 @@ export function GroupEditor({
     setRows((prev) =>
       prev.some((row) => row.upstream === id)
         ? prev.map((row) => (row.upstream === id ? { ...row, checked: true } : row))
-        : [...prev, { upstream: id, name: '', checked: true }],
+        : [...prev, { upstream: id, checked: true }],
     )
     setManualInput('')
   }
@@ -229,19 +235,26 @@ export function GroupEditor({
       setError('至少选择一个模型')
       return
     }
-    // 勾选的上游模型进入分组：models 放名字，modelMap 只在名字与上游 id 不同时写入。
-    const modelMap: Record<string, string> = {}
+    // 分组 `models` = 勾选的上游 id ∪ 映射项的模型名；被映射的上游 id 不再以自身名字出现。
+    // 模型名必须唯一对应一个上游 id，否则报冲突（不静默丢模型）。
     const owners = new Map<string, string>()
-    for (const row of rows) {
-      if (!row.checked) continue
-      const name = nameOf(row)
+    const claim = (name: string, upstream: string) => {
       const other = owners.get(name)
-      if (other !== undefined && other !== row.upstream) {
-        setError(`「${name}」同时对应 ${other} 和 ${row.upstream}，请改成不同的模型名`)
-        return
+      if (other !== undefined && other !== upstream) {
+        setError(`「${name}」同时对应 ${other} 和 ${upstream}，请改成不同的模型名`)
+        return false
       }
-      owners.set(name, row.upstream)
-      if (name !== row.upstream) modelMap[name] = row.upstream
+      owners.set(name, upstream)
+      return true
+    }
+    const modelMap: Record<string, string> = {}
+    for (const row of rows) {
+      if (!row.checked || mappedUpstreams.has(row.upstream)) continue
+      if (!claim(row.upstream, row.upstream)) return
+    }
+    for (const row of completeMap) {
+      if (!claim(row.name, row.upstream)) return
+      modelMap[row.name] = row.upstream
     }
     onSave({
       id: existing?.id,
@@ -520,9 +533,6 @@ export function GroupEditor({
               className="h-7 w-full rounded-md border border-border bg-bg pl-6 pr-2 text-[13px] outline-none focus:border-border-strong"
             />
           </div>
-          <p className="mt-1 text-[12px] leading-4 text-muted">
-            每行是上游模型 id；填上「对应的模型名」后，界面与模型菜单只显示这个名字，发请求时才换回上游 id。
-          </p>
           <div className="mt-1.5 max-h-[150px] overflow-y-auto rounded-lg border border-border bg-bg/30 p-1">
             {filtered.map((row) => {
               const checked = row.checked
@@ -550,17 +560,9 @@ export function GroupEditor({
                   <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-text-soft">
                     {row.upstream}
                   </span>
-                  {checked && row.upstream === defaultUpstream && (
+                  {checked && row.upstream === defaultName && (
                     <span className="shrink-0 rounded bg-[var(--t-bg-active)] px-1 text-[12px] text-text-secondary">默认</span>
                   )}
-                  <input
-                    value={row.name}
-                    onChange={(e) => renameModel(row.upstream, e.target.value)}
-                    placeholder="对应的模型名（可空）"
-                    spellCheck={false}
-                    aria-label={`${row.upstream} 对应的模型名`}
-                    className={rowNameCls}
-                  />
                 </label>
               )
             })}
@@ -594,6 +596,12 @@ export function GroupEditor({
         </button>
       </div>
 
+      <ModelMapList
+        candidates={rows.map((row) => row.upstream)}
+        rows={mapRows}
+        onChange={setMapRows}
+      />
+
       {selectedNames.length > 0 && (
         <div className="mt-2 flex items-center gap-2">
           <span className="text-[13px] text-muted">已选 {selectedNames.length} 个</span>
@@ -601,10 +609,7 @@ export function GroupEditor({
           <span className="text-[13px] text-muted">默认</span>
           <MenuSelect
             value={defaultName}
-            onChange={(next) => {
-              const row = rows.find((item) => item.checked && nameOf(item) === next)
-              if (row) setDefaultUpstream(row.upstream)
-            }}
+            onChange={setDefaultModel}
             aria-label="默认模型"
             size="sm"
             options={selectedNames.map((name) => ({ value: name, label: name }))}
