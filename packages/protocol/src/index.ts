@@ -118,8 +118,10 @@ export interface ProfileGroup {
   longContext?: boolean;
   /** 备用分组链（同一账号内，按顺序）：额度将尽时交接给第一个可用的分组。 */
   fallbackGroupIds?: string[];
+  /** 模型映射表：模型名（界面显示的名字）→ 发给上游的模型 id；没收录的模型原样发送。 */
+  modelMap?: Record<string, string>;
 }
-export interface ProfileGroupInput { id?: string; name: string; kind?: ProviderKind; apiKey?: string; /** 旧的单 Key 字段，等价于 apiKeys=[{apiKey}] */ apiKeys?: ProfileKeyInput[]; keyStrategy?: KeyStrategy; baseUrl?: string; models: string[]; defaultModel: string; multiplier?: number; price?: Record<string, UnitPrice>; modelCapabilities?: Record<string, ModelCapabilities>; longContext?: boolean; fallbackGroupIds?: string[] }
+export interface ProfileGroupInput { id?: string; name: string; kind?: ProviderKind; apiKey?: string; /** 旧的单 Key 字段，等价于 apiKeys=[{apiKey}] */ apiKeys?: ProfileKeyInput[]; keyStrategy?: KeyStrategy; baseUrl?: string; models: string[]; defaultModel: string; multiplier?: number; price?: Record<string, UnitPrice>; modelCapabilities?: Record<string, ModelCapabilities>; longContext?: boolean; fallbackGroupIds?: string[]; modelMap?: Record<string, string> }
 /** 余额查询平台：auto 按 baseUrl 识别已知平台；none 关闭；custom 用 url/path。 */
 export type BalancePlatform =
   | 'auto'

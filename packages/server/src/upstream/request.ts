@@ -1,6 +1,6 @@
 // 上游转发：请求构造、参数降级重试（stream_options / reasoning_effort / thinking）、错误文本提取。
 // 网关与 provider 只在“发什么 body、错误怎么呈现”上不同，传输层逻辑集中在这里。
-import { joinEndpoint, providerDefaultBaseUrl } from '../config.js';
+import { joinEndpoint, providerDefaultBaseUrl, upstreamModelFor } from '../config.js';
 import type { StoredProfile } from '../types.js';
 import { redactText } from '../share/sanitize.js';
 
@@ -104,7 +104,8 @@ export function buildPassthroughRequest(opts: {
   clientHeaders?: { anthropicVersion?: string; anthropicBeta?: string };
 }): PassthroughRequest {
   const { profile, protocol, body, model, signal } = opts;
-  const bodyOut: AnyRecord = { ...body, model };
+  // 网关原样转发同样按分组的模型映射表换成上游 id；路由、白名单与记账仍用模型名。
+  const bodyOut: AnyRecord = { ...body, model: upstreamModelFor(profile, model) };
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: body.stream === true ? 'text/event-stream' : 'application/json',

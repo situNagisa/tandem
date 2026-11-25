@@ -218,6 +218,7 @@ export function ProfilesSection() {
             ...(g.price ? { price: { ...g.price } } : {}),
             ...(typeof g.longContext === 'boolean' ? { longContext: g.longContext } : {}),
             ...(g.fallbackGroupIds?.length ? { fallbackGroupIds: [...g.fallbackGroupIds] } : {}),
+            ...(g.modelMap ? { modelMap: { ...g.modelMap } } : {}),
           }))
         : [
             // 老账号没有分组：展示为一个隐式分组，保存时迁移为显式分组
@@ -431,6 +432,7 @@ export function ProfilesSection() {
       ...(g.fallbackGroupIds?.length
         ? { fallbackGroupIds: g.fallbackGroupIds.filter((id) => id !== g.id) }
         : {}),
+      ...(g.modelMap && Object.keys(g.modelMap).length ? { modelMap: g.modelMap } : {}),
     }))
     const input: ProfileInput = {
       name,

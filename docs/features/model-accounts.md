@@ -1,6 +1,6 @@
 # 账号与模型（设置）
 
-> 更新：2026-11-18。设计原则见 [design.md](../design.md) 的 P21；根因见 [feedback-ledger.md](../feedback-ledger.md) 的 R59/R60/R42/R43/R37/R72/R81。协议字段见 `packages/protocol/src/index.ts`。
+> 更新：2026-11-25。设计原则见 [design.md](../design.md) 的 P21；根因见 [feedback-ledger.md](../feedback-ledger.md) 的 R59/R60/R42/R43/R37/R72/R81。协议字段见 `packages/protocol/src/index.ts`。
 
 ## 归属：工作站账号级（反馈12#01 · R59）
 
@@ -57,6 +57,14 @@
 - Haiku 5.5 按单次请求的提示 token 数分段计价：不超过 100K 用低价档，超过 100K 整条请求用高价档（输入 0.5 / 输出 2.5 美元每百万 token），上下文面板同时显示提示。
 - provider 返回的 `contextWindow` 仍优先：比 1M 小的窗口把默认改成 200K，但仍可手动切 1M。
 - 验证：单测 `capabilities`、`context`、`anthropic-long-context`；回归「1M 上下文开关按型号能力显示，切换后上下文卡分母变化」「旧上下文快照的分母按当前型号与 1M 开关实时计算」。
+
+## 模型映射表（MODEL-9…13）
+
+- 每个分组可存一张模型映射表 `modelMap`（模型名 → 发给上游的模型 id），与 `models` 无关，表里没有的模型原样发送。键值都 trim，空键空值丢弃；不传 `groups` 时保留原表，传了就整体替换。
+- `effectiveProfile` 把所选分组的 `modelMap` 合并进运行时 profile（只设映射表、不移动计价/能力判断）：`resolvePriceForModel`、`builtinCapabilities`/`applyModelCapabilities`、会话与用量明细仍然只看模型名，记账也记模型名。
+- 发送时替换 `body.model` 的位置：`providers/anthropic.ts`、`providers/openai.ts`、`providers/complete.ts`（标题等一次性补全）、`providers/index.ts` 的 Key 测试、网关原样转发的 `upstream/request.ts`（路由/白名单/预算仍用模型名）。工作站代理只传模型名，由工作站侧同一套 provider 替换。
+- 界面：模型菜单、输入框芯片、会话、用量明细都只用模型名。分组编辑器里「自定义单价」下方的「模型映射」逐行是模型名输入 → 上游 id 下拉（候选来自该分组已拉取的模型，含当前值），可增删行，留空表示原样发送；`routes/profiles.ts` 的 `parseGroupInputs` 放行 `modelMap`。
+- 验证：`packages/server/test/model-map.acceptance.test.ts`（MODEL-9/12/13）、回归 `[MODEL-10]`/`[MODEL-11]`。
 
 ## 验证
 

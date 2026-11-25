@@ -1,7 +1,7 @@
 // Anthropic Messages API 适配：SSE 流式、tool use、thinking、图片、prompt caching。
 import { providerHttpError } from './http-error.js';
 import type { ContentBlock, Message, Usage } from '@tandem/protocol';
-import { joinEndpoint, providerDefaultBaseUrl } from '../config.js';
+import { joinEndpoint, providerDefaultBaseUrl, upstreamModelFor } from '../config.js';
 import { isAbortError, truncateEnd } from '../util/text.js';
 import { readSse, fetchSse } from '../upstream/sse.js';
 import { postWithBodyFallbacks, summarizeUpstreamRejection } from '../upstream/request.js';
@@ -93,7 +93,8 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
   const budget = thinking ? THINKING_BUDGETS[req.effort!] : undefined;
   const adaptive = thinking && claudeThinkingMode(req.model) === 'adaptive';
   const body: AnyBlock = {
-    model: req.model,
+    // 发给上游的是映射表里的上游 id；能力判断仍用模型名（MODEL-12/13）。
+    model: upstreamModelFor(req.profile, req.model),
     max_tokens: budget ? Math.max(req.maxTokens, budget + 4096) : req.maxTokens,
     system: [
       {

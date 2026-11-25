@@ -75,6 +75,8 @@ export interface GroupDraft {
   longContext?: boolean
   /** 备用分组链（同一账号，按顺序）。 */
   fallbackGroupIds?: string[]
+  /** 模型映射表：模型名 → 发给上游的模型 id。 */
+  modelMap?: Record<string, string>
 }
 
 export function emptyGroupDraft(kind: ProviderKind = 'openai-compatible'): GroupDraft {
@@ -145,6 +147,7 @@ export function groupInputOf(group: ProfileGroup): ProfileGroupInput {
     ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
     ...(group.modelCapabilities ? { modelCapabilities: group.modelCapabilities } : {}),
     ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: group.fallbackGroupIds } : {}),
+    ...(group.modelMap ? { modelMap: group.modelMap } : {}),
     apiKeys: group.keys.map(keyInputOf),
   }
 }
