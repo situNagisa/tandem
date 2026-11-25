@@ -1207,7 +1207,7 @@ desktop('[MODEL-11] 拉取上游模型后逐行填对应的模型名，保存重
         const aria = (await inputs.nth(index).getAttribute('aria-label')) ?? ''
         const upstream = aria.replace(/ 对应的模型名$/, '')
         const want = upstream === SONNET || upstream === OPUS
-        const row = page.locator('label').filter({ has: inputs.nth(index) }).first()
+        const row = rowOf(upstream)
         const box = row.locator('input[type="checkbox"]').first()
         if ((await box.isChecked()) !== want) await row.locator('span.font-mono').first().click()
         assert.equal(await box.isChecked(), want, `${upstream} 行的勾选状态不对`)
