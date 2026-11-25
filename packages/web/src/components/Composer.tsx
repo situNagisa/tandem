@@ -2,6 +2,7 @@ import { flushSync } from 'react-dom'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ContentBlock,
+  ConversationQuote,
   DelegationStrategy,
   PermissionMode,
   Profile,
@@ -16,7 +17,7 @@ import { selectionContextText, selectionLabel, selectionSource } from '../lib/pr
 import { useSessionTarget, useSessionView } from './session/SessionScope'
 import { useIsMobile } from '../lib/hooks'
 import { cn } from '../lib/cn'
-import { loadDraft } from '../lib/storage'
+import { loadDraft, loadReplyDraft } from '../lib/storage'
 import { Button, IconButton } from './ui/Button'
 import { VoiceButton, type VoiceButtonHandle } from './voice/VoiceButton'
 import { ConfirmAction } from './ui/ConfirmAction'
@@ -149,6 +150,8 @@ export function Composer({
 
   const [text, setText] = useState(() => loadDraft(draftKey))
   const [pasted, setPasted] = useState<PastedText[]>([])
+  // 引用回复条目与正文一样属于输入框草稿（切会话、刷新后恢复，发送后清空）。
+  const [replies, setReplies] = useState<ConversationQuote[]>(() => loadReplyDraft(draftKey))
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [dragging, setDragging] = useState(false)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
@@ -210,6 +213,8 @@ export function Composer({
     prevSessionRef,
     setPasted,
     setAttachments,
+    replies,
+    setReplies,
     setCompletion,
     sessionId,
     composerResetNonce,
@@ -291,7 +296,10 @@ export function Composer({
     [previewSelections],
   )
   const outgoingText = [text.trim(), pastedText].filter(Boolean).join('\n\n')
-  const estimatedText = [outgoingText, selectionContext].filter(Boolean).join('\n\n')
+  const quotedText = replies
+    .map((quote) => [quote.text, quote.reply ?? ''].filter(Boolean).join('\n'))
+    .join('\n\n')
+  const estimatedText = [outgoingText, quotedText, selectionContext].filter(Boolean).join('\n\n')
   const inputTokens = estimateInputTokens({ text: estimatedText, attachments: attachments.length })
   const contextLimit = contextWindow ?? modelContextWindow
   const expectedContext = contextUsed + inputTokens
@@ -299,7 +307,10 @@ export function Composer({
     ? Math.min(100, (expectedContext / contextLimit) * 100)
     : undefined
   const hasContent =
-    outgoingText.length > 0 || attachments.length > 0 || previewSelections.length > 0
+    outgoingText.length > 0 ||
+    replies.length > 0 ||
+    attachments.length > 0 ||
+    previewSelections.length > 0
   const canSend = hasContent && !disabled && (onSubmit ? true : !!summary)
 
   const {
@@ -323,8 +334,10 @@ export function Composer({
     outgoingText,
     selectionContext,
     attachments,
+    replies,
     setPasted,
     setAttachments,
+    setReplies,
     setCompletion,
     setIndex,
     completion,
@@ -357,16 +370,19 @@ export function Composer({
 
   const sendState = running ? 'running' : canSend ? 'ready' : 'idle'
 
-  // 会话正文划词「引用到输入框」（反馈1125#01）：只处理发给本窗格的请求。
-  const composerQuote = useUiStore((s) => s.composerQuote)
+  // 会话正文划词「回复」（CONV-1…7）：只处理发给本窗格的请求。
+  const convReply = useUiStore((s) => s.convReply)
   useEffect(() => {
-    if (!composerQuote) return
+    if (!convReply) return
     const ownKey = scopeTarget ? `${scopeTarget.hostId}:${scopeTarget.sessionId}` : null
-    if (composerQuote.key !== ownKey) return
-    useUiStore.getState().consumeComposerQuote()
+    if (convReply.key !== ownKey) return
+    useUiStore.getState().consumeConvReply()
     if (disabled) return
-    editorRef.current?.insertQuote(composerQuote.text)
-  }, [composerQuote, disabled, scopeTarget])
+    setReplies((prev) => [
+      ...prev,
+      { text: convReply.text, ...(convReply.reply ? { reply: convReply.reply } : {}) },
+    ])
+  }, [convReply, disabled, scopeTarget])
 
   // 选择即写入会话；新会话页由外部记住并随创建请求写入。
   const changeLongContext = (next: boolean) => {
@@ -430,6 +446,8 @@ export function Composer({
           onRemoveAttachment={(id) =>
             setAttachments((prev) => prev.filter((x) => x.id !== id))
           }
+          replies={replies}
+          onRemoveReply={(index) => setReplies((prev) => prev.filter((_, i) => i !== index))}
           pasted={pasted}
           onRemovePasted={(id) => setPasted((prev) => prev.filter((x) => x.id !== id))}
           text={text}

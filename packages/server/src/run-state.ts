@@ -2,7 +2,7 @@
 // Host 崩溃或重启后据此继续运行，而不是从头再来。
 import type { ContentBlock } from '@tandem/protocol';
 import type { Host } from './host.js';
-import type { RunState, SessionRecord } from './types.js';
+import type { QueuedUserInput, RunState, SessionRecord } from './types.js';
 
 const COMPLETED_LIMIT = 100;
 
@@ -22,7 +22,7 @@ export function startRun(host: Host, rec: SessionRecord, turnMessageId?: string)
       ? { turnMessageId: turnMessageId ?? previous?.turnMessageId }
       : {}),
     completedMessages: previous?.completedMessages ?? [],
-    queue: rt.queue.map((blocks) => cloneBlocks(blocks)),
+    queue: rt.queue.map(cloneQueued),
     inFlightTools: [],
     pendingPermissions: [...rt.pending.values()].map((entry) => entry.request),
     phase: 'model',
@@ -43,7 +43,7 @@ export function persist(
     ...rec.runState,
     ...patch,
     updatedAt: Date.now(),
-    queue: rt.queue.map((blocks) => cloneBlocks(blocks)),
+    queue: rt.queue.map(cloneQueued),
     pendingPermissions: [...rt.pending.values()].map((entry) => entry.request),
     permissionMode: patch.permissionMode ?? rec.permissionMode,
   };
@@ -98,7 +98,7 @@ export function finishRun(host: Host, rec: SessionRecord): void {
       updatedAt: Date.now(),
       ...(rec.runState?.turnMessageId ? { turnMessageId: rec.runState.turnMessageId } : {}),
       completedMessages: rec.runState?.completedMessages ?? [],
-      queue: rt.queue.map((blocks) => cloneBlocks(blocks)),
+      queue: rt.queue.map(cloneQueued),
       inFlightTools: [],
       pendingPermissions: [],
       phase: 'model',
@@ -115,10 +115,19 @@ export function restoreQueue(host: Host, rec: SessionRecord): void {
   const rt = runtimeOf(host, rec);
   const queued = rec.runState?.queue ?? [];
   if (queued.length) {
-    rt.queue = [...queued.map((blocks) => cloneBlocks(blocks)), ...rt.queue];
+    // 兼容旧 run-state：queue 曾是裸的 ContentBlock[] 数组。
+    rt.queue = [
+      ...queued.map((item) => cloneQueued(normalizeQueued(item))),
+      ...rt.queue,
+    ];
   }
 }
 
-function cloneBlocks(blocks: ContentBlock[]): ContentBlock[] {
-  return JSON.parse(JSON.stringify(blocks)) as ContentBlock[];
+function normalizeQueued(item: QueuedUserInput | ContentBlock[]): QueuedUserInput {
+  return Array.isArray(item) ? { content: item } : item;
+}
+
+function cloneQueued(input: QueuedUserInput | ContentBlock[]): QueuedUserInput {
+  const normalized = normalizeQueued(input);
+  return JSON.parse(JSON.stringify(normalized)) as QueuedUserInput;
 }

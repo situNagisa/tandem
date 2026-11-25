@@ -24,6 +24,7 @@ import {
 } from '../context.js';
 import { isContextLengthError } from '../providers/http-error.js';
 import { compactHistory } from '../host/compaction.js';
+import { applyQuoteText } from '../host/quotes.js';
 import { normalizeContextSettings } from '../context-settings.js';
 import { redactMessages } from '../redact.js';
 import { withNetworkRetry } from './retry.js';
@@ -318,10 +319,12 @@ export async function runTurn(
       // 发给模型前统一打码：既防止用户粘贴的值再次上行，也让上下文占用里的预览不含明文
       const buildRequestMessages = (excludeId?: string): Message[] =>
         redactMessages(
-          trimOldToolResults(
-            rec.messages.filter((m) => !m.notice && m.id !== excludeId),
-            contextSettings,
-          ).messages,
+          applyQuoteText(
+            trimOldToolResults(
+              rec.messages.filter((m) => !m.notice && m.id !== excludeId),
+              contextSettings,
+            ).messages,
+          ),
           redact,
         );
       const measure = (systemText: string, messages: Message[]) =>

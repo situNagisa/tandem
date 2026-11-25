@@ -844,7 +844,7 @@ function MessageListInner({
     }
     if (m.role === 'user') {
       const visible = m.content.filter((b) => b.type !== 'tool_result')
-      if (visible.length === 0) continue
+      if (visible.length === 0 && !m.quotes?.length) continue
       flushRun()
       segments.push({ kind: 'message', message: m, animate: animateIds.has(m.id) })
       continue
@@ -1181,7 +1181,7 @@ function MessageListInner({
   ]
 
   return (
-    <div ref={rootRef} data-quote-source="" className="flex flex-col gap-6 pb-2">
+    <div ref={rootRef} data-conv-reply-region="" className="flex flex-col gap-6 pb-2">
       {!messagesProp && <InjectionsNote cwd={cwd} />}
       {messages.length > MAX_WINDOW && windowSize < messages.length && windowSize < windowCap && (
         <div className="px-1 text-center text-[12px] text-muted" data-loading-history="true">

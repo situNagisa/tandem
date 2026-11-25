@@ -3,6 +3,7 @@ import type { HostEnv } from './host-env.js';
 import type {
   Checkpoint,
   ContentBlock,
+  ConversationQuote,
   ExternalSource,
   Message,
   ModelCapabilities,
@@ -186,6 +187,12 @@ export interface SessionRecord extends Session {
   demoScenario?: string;
 }
 
+/** 排队中的用户消息：正文块与引用回复条目原样保留，执行时一起落成一条用户消息。 */
+export interface QueuedUserInput {
+  content: ContentBlock[];
+  quotes?: ConversationQuote[];
+}
+
 /**
  * 运行意图：每完成一个模型响应/工具结果就通过 store.saveNow 原子落盘，
  * Host 崩溃或重启后据此继续，而不是从头再来。
@@ -198,8 +205,8 @@ export interface RunState {
   turnMessageId?: string;
   /** 已完整落盘的消息 id（assistant 完整响应 / tool_result 消息），用于诊断与断点判断。 */
   completedMessages: string[];
-  /** 已排队、尚未执行的用户消息。 */
-  queue: ContentBlock[][];
+  /** 已排队、尚未执行的用户消息（含引用回复条目）。 */
+  queue: QueuedUserInput[];
   /** 正在执行中的工具调用（Host 重启后据此判断哪些不能自动重放）。 */
   inFlightTools: Array<{ id: string; name: string; startedAt: number }>;
   /** 等待用户审批的请求；重启后恢复为待审批并重新广播。 */
@@ -223,7 +230,7 @@ export interface SessionRuntime {
   draining: boolean;
   abort?: AbortController;
   /** 运行中收到的用户消息，本轮结束后依次执行。 */
-  queue: ContentBlock[][];
+  queue: QueuedUserInput[];
   pending: Map<string, PendingPermission>;
   deleted: boolean;
   /** 本轮检查点：Write/Edit 执行前把文件原内容快照进去。 */

@@ -181,7 +181,12 @@ export function registerWsRoutes(app: FastifyInstance, deps: RouteDeps): void {
             if (principal.kind === 'account') {
               await host.syncWorkstationProfiles(principal.id).catch(() => undefined);
             }
-            await host.send(msg.sessionId, msg.content, normalizeRouteOverride(msg.route));
+            await host.send(
+              msg.sessionId,
+              msg.content,
+              normalizeRouteOverride(msg.route),
+              msg.quotes,
+            );
           })()
             .catch((err: Error) => sendError(err.message));
           break;

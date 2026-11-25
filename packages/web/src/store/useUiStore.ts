@@ -104,8 +104,8 @@ interface UiState {
   /** 反馈「调整」期间收起提示条，避免压住调整面板；提示改由调整工具条状态区显示。 */
   toastSuppressed: boolean
   promptSeed: { text: string; nonce: number } | null
-  /** 会话正文划词「引用到输入框」：key 是发起引用的分屏会话（单窗格为 null）。 */
-  composerQuote: { text: string; key: string | null; nonce: number } | null
+  /** 会话正文划词「回复」：把选中原文与写下的回复交给输入框，key 是发起引用的分屏会话（单窗格为 null）。 */
+  convReply: { text: string; reply?: string; key: string | null; nonce: number } | null
   /** 右侧代理列表点击后，定位并展开消息流中的对应 Task 卡片。 */
   agentFocus: { id: string; nonce: number } | null
   /** 反馈12#05：打开某个 Task 子代理会话的只读视图（面包屑可逐层返回）。 */
@@ -201,8 +201,8 @@ interface UiState {
   setToastSuppressed: (suppressed: boolean) => void
   seedPrompt: (text: string) => void
   clearPromptSeed: () => void
-  quoteToComposer: (text: string, key?: string | null) => void
-  consumeComposerQuote: () => void
+  sendConvReply: (text: string, key?: string | null, reply?: string) => void
+  consumeConvReply: () => void
   focusAgent: (id: string) => void
   openAgentSession: (hostId: string, id: string) => void
   closeAgentSession: () => void
@@ -338,7 +338,7 @@ export const useUiStore = create<UiState>((set, get) => {
   toasts: [],
   toastSuppressed: false,
   promptSeed: null,
-  composerQuote: null,
+  convReply: null,
   agentFocus: null,
   agentSession: null,
   composerResetNonce: 0,
@@ -573,9 +573,9 @@ export const useUiStore = create<UiState>((set, get) => {
   setToastSuppressed: (suppressed) => set({ toastSuppressed: suppressed }),
   seedPrompt: (text) => set({ promptSeed: { text, nonce: Date.now() } }),
   clearPromptSeed: () => set({ promptSeed: null }),
-  quoteToComposer: (text, key = null) =>
-    set({ composerQuote: { text, key, nonce: Date.now() } }),
-  consumeComposerQuote: () => set({ composerQuote: null }),
+  sendConvReply: (text, key = null, reply) =>
+    set({ convReply: { text, key, nonce: Date.now(), ...(reply ? { reply } : {}) } }),
+  consumeConvReply: () => set({ convReply: null }),
   focusAgent: (id) =>
     set((s) => ({ agentFocus: { id, nonce: (s.agentFocus?.nonce ?? 0) + 1 } })),
   openAgentSession: (hostId, id) =>

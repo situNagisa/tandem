@@ -1,6 +1,6 @@
 import { FileText, MousePointerClick, X } from 'lucide-react'
 import { IconButton } from '../ui/Button'
-import type { PreviewSelection } from '@tandem/protocol'
+import type { ConversationQuote, PreviewSelection } from '@tandem/protocol'
 import { selectionContextText, selectionLabel, selectionSource } from '../../lib/previewElement'
 import type { Attachment, PastedText } from './composerTypes'
 
@@ -9,6 +9,8 @@ interface ComposerChipsProps {
   onRemoveSelection: (selection: PreviewSelection) => void
   attachments: Attachment[]
   onRemoveAttachment: (id: string) => void
+  replies: ConversationQuote[]
+  onRemoveReply: (index: number) => void
   pasted: PastedText[]
   onRemovePasted: (id: string) => void
 }
@@ -18,11 +20,50 @@ export function ComposerChips({
   onRemoveSelection,
   attachments,
   onRemoveAttachment,
+  replies,
+  onRemoveReply,
   pasted,
   onRemovePasted,
 }: ComposerChipsProps) {
   return (
     <>
+          {replies.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {replies.map((quote, index) => (
+                <div
+                  key={index}
+                  data-conv-reply-entry=""
+                  data-tip={quote.reply ? `${quote.text}\n\n${quote.reply}` : quote.text}
+                  className="flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-surface-2 py-1 pl-2 pr-1 text-[12px] text-text-soft"
+                >
+                  <span aria-hidden className="h-4 w-0.5 shrink-0 rounded-full bg-border-strong" />
+                  <span data-conv-reply-entry-text="" className="min-w-0 truncate">
+                    {quote.text}
+                  </span>
+                  {quote.reply ? (
+                    <>
+                      <span
+                        data-conv-reply-entry-tag=""
+                        className="shrink-0 rounded bg-[var(--t-bg-active)] px-1 text-[11px] leading-4 text-muted"
+                      >
+                        回复
+                      </span>
+                      <span className="min-w-0 truncate text-muted">{quote.reply}</span>
+                    </>
+                  ) : null}
+                  <IconButton
+                    size="sm"
+                    data-conv-reply-entry-remove=""
+                    onClick={() => onRemoveReply(index)}
+                    label="删除引用回复"
+                    className="size-6! [&_svg]:size-3"
+                  >
+                    <X size={12} />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          )}
           {previewSelections.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5" data-testid="composer-preview-selections">
               {previewSelections.map((selection) => (

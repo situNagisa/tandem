@@ -5,7 +5,7 @@ import type {
   MutableRefObject,
   SetStateAction,
 } from 'react'
-import type { PreviewSelection } from '@tandem/protocol'
+import type { ConversationQuote, PreviewSelection } from '@tandem/protocol'
 import { ComposerChips } from './ComposerChips'
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor'
 import type { Completion } from './completion'
@@ -16,6 +16,8 @@ interface ComposerInputAreaProps {
   onRemoveSelection: (selection: PreviewSelection) => void
   attachments: Attachment[]
   onRemoveAttachment: (id: string) => void
+  replies: ConversationQuote[]
+  onRemoveReply: (index: number) => void
   pasted: PastedText[]
   onRemovePasted: (id: string) => void
   text: string
@@ -38,6 +40,8 @@ export function ComposerInputArea({
   onRemoveSelection,
   attachments,
   onRemoveAttachment,
+  replies,
+  onRemoveReply,
   pasted,
   onRemovePasted,
   ...editor
@@ -49,6 +53,8 @@ export function ComposerInputArea({
         onRemoveSelection={onRemoveSelection}
         attachments={attachments}
         onRemoveAttachment={onRemoveAttachment}
+        replies={replies}
+        onRemoveReply={onRemoveReply}
         pasted={pasted}
         onRemovePasted={onRemovePasted}
       />

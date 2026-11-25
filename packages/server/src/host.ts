@@ -4,6 +4,7 @@ import type {
   Checkpoint,
   ContentBlock,
   ContextBreakdown,
+  ConversationQuote,
   DelegationStrategy,
   HookEntry,
   HookEvent,
@@ -846,16 +847,31 @@ export class Host {
 
   // ---------- 消息入口 ----------
 
-  send(sessionId: string, content: ContentBlock[], route?: TurnRouteOverride): Promise<void> {
-    return send(this, sessionId, content, route);
+  send(
+    sessionId: string,
+    content: ContentBlock[],
+    route?: TurnRouteOverride,
+    quotes?: ConversationQuote[],
+  ): Promise<void> {
+    return send(this, sessionId, content, route, quotes);
   }
 
-  handleUserContent(rec: SessionRecord, content: ContentBlock[], route?: TurnRouteOverride): Promise<void> {
-    return handleUserContent(this, rec, content, route);
+  handleUserContent(
+    rec: SessionRecord,
+    content: ContentBlock[],
+    route?: TurnRouteOverride,
+    quotes?: ConversationQuote[],
+  ): Promise<void> {
+    return handleUserContent(this, rec, content, route, quotes);
   }
 
-  sendToModel(rec: SessionRecord, content: ContentBlock[], route?: TurnRouteOverride): Promise<void> {
-    return sendToModel(this, rec, content, route);
+  sendToModel(
+    rec: SessionRecord,
+    content: ContentBlock[],
+    route?: TurnRouteOverride,
+    quotes?: ConversationQuote[],
+  ): Promise<void> {
+    return sendToModel(this, rec, content, route, quotes);
   }
 
   autoTitle(rec: SessionRecord, firstText: string, baseTitle: string): Promise<void> {
