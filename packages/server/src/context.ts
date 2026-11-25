@@ -114,11 +114,12 @@ export function isTurnStart(message: Message): boolean {
   return (
     message.role === 'user' &&
     !message.summary &&
-    message.content.some(
-      (block) =>
-        block.type === 'image' ||
-        (block.type === 'text' && !!block.text.trim() && !isSystemInjectionText(block.text)),
-    )
+    (message.quotes?.some((quote) => !!quote.text.trim()) ||
+      message.content.some(
+        (block) =>
+          block.type === 'image' ||
+          (block.type === 'text' && !!block.text.trim() && !isSystemInjectionText(block.text)),
+      ))
   );
 }
 

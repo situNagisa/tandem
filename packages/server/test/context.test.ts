@@ -210,3 +210,17 @@ test('Haiku 5.5 的上下文提示随上下文快照下发', async () => {
   });
   assert.match(value.contextNote ?? '', /100K/);
 });
+
+test('只有引用条目的用户消息算一轮开头（CONV-5）', async () => {
+  const { isTurnStart } = await import('../src/context.js');
+  const withQuotes = {
+    id: 'm1',
+    role: 'user',
+    content: [],
+    quotes: [{ text: '选中的原文' }],
+    createdAt: 1,
+  } as unknown as import('@tandem/protocol').Message;
+  assert.equal(isTurnStart(withQuotes), true);
+  const emptyQuotes = { ...withQuotes, quotes: [] } as unknown as import('@tandem/protocol').Message;
+  assert.equal(isTurnStart(emptyQuotes), false, '没有正文也没有引用条目时不算一轮');
+});

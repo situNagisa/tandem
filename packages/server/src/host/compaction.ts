@@ -16,6 +16,7 @@ import { streamChat } from '../providers/index.js';
 import { costOfUsage, priceForModel } from '../usage.js';
 import { errorMessage } from '../util/text.js';
 import { splitCompactOutput } from './helpers.js';
+import { applyQuoteText } from './quotes.js';
 
 export interface CompactHistoryOptions {
   model: string;
@@ -129,7 +130,7 @@ export async function compactHistory(
     createdAt: Date.now(),
   };
   const system = host.buildSystemFor(rec, { allowTask: false }).system;
-  const compactInput = fitForCompactor(
+  const compactInput = compactRequestMessages(
     older.filter((message) => !message.notice),
     contextWindowForModel(opts.model, profile.kind, profile.modelCapabilities, opts.longContext),
     estimateTokens(system) + estimateTokens(instructionText) + 4096,
@@ -226,6 +227,15 @@ export async function compactHistory(
     keptTurns: keepTurns,
     removedMessages: older.length,
   };
+}
+
+/** 压缩请求的输入：先按与主请求相同的入口拼好引用回复，再按上下文预算裁剪。 */
+export function compactRequestMessages(
+  messages: Message[],
+  contextWindow: number,
+  reservedTokens: number,
+): Message[] {
+  return fitForCompactor(applyQuoteText(messages), contextWindow, reservedTokens);
 }
 
 /** 压缩请求本身也可能撞上上下文上限：先裁剪/截断旧内容，保证摘要请求发得出去。 */

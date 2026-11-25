@@ -154,6 +154,17 @@ function sanitizeMessage(
 ): Message {
   return {
     ...message,
+    // 引用条目与正文走同一套脱敏（引号里同样可能出现密钥/路径）。
+    ...(message.quotes?.length
+      ? {
+          quotes: message.quotes.map((quote) => ({
+            text: sanitizeText(quote.text, cwd, options.hidePaths, envValues),
+            ...(quote.reply
+              ? { reply: sanitizeText(quote.reply, cwd, options.hidePaths, envValues) }
+              : {}),
+          })),
+        }
+      : {}),
     content: message.content.map((block) => sanitizeBlock(block, cwd, options, envValues)),
     usage: message.usage
       ? {
