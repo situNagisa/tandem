@@ -3764,6 +3764,26 @@ desktop('[CONV-3] 确认回复生成条目（原文/「回复」标签/✕），
         `条目没有挂在输入框上方（条目底 ${Math.round(entryBox.y + entryBox.height)} / 输入框顶 ${Math.round(inputBox.y)}）`,
       )
 
+      // 条目是整行：占满输入框内容区宽度，最左侧是回复图标，原文用引号包着。
+      const contentWidth = await replyInput(page).evaluate((el) => {
+        const style = getComputedStyle(el)
+        return el.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      })
+      assert.ok(
+        entryBox.width >= contentWidth * 0.9,
+        `条目没有占满一行（条目宽 ${Math.round(entryBox.width)} / 输入框内容区宽 ${Math.round(contentWidth)}）`,
+      )
+      const iconBox = await entry.locator('svg').first().boundingBox()
+      assert.ok(iconBox, '条目最左侧没有图标')
+      assert.ok(
+        iconBox.x - entryBox.x <= 16,
+        `图标不在条目最左侧（图标左 ${Math.round(iconBox.x)} / 条目左 ${Math.round(entryBox.x)}）`,
+      )
+      assert.ok(
+        entryText.startsWith('“') && entryText.trimEnd().endsWith('”'),
+        `条目原文没有用引号包着：${JSON.stringify(entryText)}`,
+      )
+
       // 2. 按 Esc 取消：不产生条目。
       await selectBodyText(page, '[data-message-id="a39"] .md.chat-md p')
       await (await waitReplyButton(page)).click()
@@ -3806,7 +3826,7 @@ desktop('[CONV-3] 确认回复生成条目（原文/「回复」标签/✕），
       await page.waitForTimeout(200)
     })
 
-desktop('[CONV-4] 连续两处选文各加一个条目：按添加顺序排列、删一个不影响另一个、正文照常书写', async (page) => {
+desktop('[CONV-4] 连续两处选文各加一个条目：上下排列、删一个不影响另一个、正文照常书写', async (page) => {
       await page.setViewportSize({ width: 1440, height: 900 })
       await openSession(page, 'long')
       await clearComposer(page)
@@ -3834,6 +3854,19 @@ desktop('[CONV-4] 连续两处选文各加一个条目：按添加顺序排列�
       const texts = await replyEntries(page).allInnerTexts()
       assert.ok(texts[0].includes(first.text.slice(0, 8)), `第一个条目不是先添加的选文：${JSON.stringify(texts[0])}`)
       assert.ok(texts[1].includes(second.text.slice(0, 8)), `第二个条目不是后添加的选文：${JSON.stringify(texts[1])}`)
+
+      // 条目上下排列、一条一行：后一条的顶在前一条的底之下，两条左边对齐。
+      const firstBox = await replyEntries(page).nth(0).boundingBox()
+      const secondBox = await replyEntries(page).nth(1).boundingBox()
+      assert.ok(firstBox && secondBox, '量不到两个条目的位置')
+      assert.ok(
+        secondBox.y >= firstBox.y + firstBox.height,
+        `两个条目没有上下排列（第二条顶 ${Math.round(secondBox.y)} / 第一条底 ${Math.round(firstBox.y + firstBox.height)}）`,
+      )
+      assert.ok(
+        Math.abs(firstBox.x - secondBox.x) <= 1,
+        `两个条目左边没有对齐（${Math.round(firstBox.x)} / ${Math.round(secondBox.x)}）`,
+      )
 
       // 删第一个，第二个保持原样。
       await replyEntries(page).first().locator('[data-conv-reply-entry-remove]').first().click()
