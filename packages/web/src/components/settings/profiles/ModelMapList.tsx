@@ -12,7 +12,7 @@ const nameInputCls =
   'h-6 min-w-0 flex-1 rounded-md border border-border bg-surface px-1.5 font-mono text-[12px] text-text outline-none transition-colors placeholder:text-muted focus:border-border-strong'
 
 /**
- * 分组编辑器里单独的一张模型映射表：需要映射就加一项，不需要就不填。
+ * 分组编辑器里单独的一张模型映射表（MODEL-11）。
  * 有映射的上游 id 自动进入分组、以右边的模型名出现。
  */
 export function ModelMapList({
