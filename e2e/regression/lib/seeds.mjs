@@ -841,6 +841,28 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       ],
       createdAt: Date.now() - 29_000,
     },
+    {
+      // MODEL-9…13：分组保存「模型名 → 上游 id」映射表。界面只出现模型名 deepseek-chat，
+      // 发给上游的是中转要求的 claude-sonnet-5-5。
+      id: 'p-map',
+      name: '映射账号',
+      kind: 'anthropic',
+      baseUrl: `http://127.0.0.1:${mockPort}`,
+      apiKey: 'reg-key-map',
+      models: ['deepseek-chat', 'deepseek-reasoner'],
+      defaultModel: 'deepseek-chat',
+      groups: [
+        {
+          id: 'g-map',
+          name: '中转',
+          apiKey: 'reg-key-map-group',
+          models: ['deepseek-chat', 'deepseek-reasoner'],
+          defaultModel: 'deepseek-chat',
+          modelMap: { 'deepseek-chat': 'claude-sonnet-5-5' },
+        },
+      ],
+      createdAt: Date.now() - 28_500,
+    },
   ]
 
   const common = {
@@ -1146,6 +1168,22 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       model: 'claude-opus-5-5',
       usage: { inputTokens: 1_000_000, outputTokens: 0, costUsd: 2 },
       updatedAt: Date.now() - 968,
+    }),
+    // MODEL-10/11：映射表的模型名与会话用量；界面只用 deepseek-chat，不出现上游 claude-sonnet-5-5。
+    mk('model-map', '模型映射会话', [
+      message('mm1', 'user', '这个会话用的是哪个模型'),
+      message('mm2', 'assistant', '按模型名显示。', {
+        model: 'deepseek-chat',
+        usage: { inputTokens: 1_000_000, outputTokens: 0, costUsd: 0.27 },
+      }),
+    ], {
+      profileId: 'p-map',
+      groupId: 'g-map',
+      // 当前用另一个模型名，便于从菜单里切到 deepseek-chat 后观察芯片变化。
+      model: 'deepseek-reasoner',
+      usage: { inputTokens: 1_000_000, outputTokens: 0, costUsd: 0.27 },
+      // 放在较早位置，避免挤进侧栏「最近」用例的排序。
+      updatedAt: Date.now() - 5 * 86_400_000,
     }),
     // 反馈2121#01：adaptive 型号的思考强度档位（无 token 预算标签）。
     mk('claude-effort', 'Claude 思考强度会话', [

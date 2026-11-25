@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -1130,5 +1130,78 @@ desktop('[MODEL-8] 用了分组倍率时注明倍率，不展示乘出来的单�
       assert.doesNotMatch(text, /\$\s*\d+(?:\.\d+)?\s*\/\s*M/, `用量明细出现单价数字：${text}`)
       assert.doesNotMatch(text, /\$\s*2(?:\.0+)?\s*\/\s*M/, `用量明细展示了乘出来的单价：${text}`)
       await page.screenshot({ path: path.join(shots, 'model-8-multiplier.png') })
+    })
+
+desktop('[MODEL-10] 模型菜单、芯片与用量明细只出现模型名 deepseek-chat，不出现上游 id', async (page) => {
+      await openSession(page, 'model-map')
+      await waitModelReady(page)
+      // 模型芯片按模型名显示（prettyModel 只做大小写/分隔符美化，仍是同一个模型名）。
+      const compact = (text) => text.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()
+      const chip = page.locator('button[aria-label^="选择模型"]').first()
+      assert.equal(compact(await chip.innerText()), 'deepseekreasoner', '芯片没有显示当前模型名')
+
+      // 清掉最近使用记录，让菜单回退到当前分组的模型名列表。
+      await page.evaluate(() => localStorage.removeItem('tandem.recentModels.v1'))
+      await chip.click()
+      const rootMenu = page.locator('[role="menu"]').first()
+      await rootMenu.waitFor()
+      const menuText = (await page.locator('[role="menu"]').allInnerTexts()).join('\n')
+      assert.match(menuText, /deepseek\s*chat/i, `模型菜单没有列出模型名：${menuText}`)
+      assert.doesNotMatch(menuText, /claude-sonnet-5-5|Sonnet 5\.5/i, `模型菜单出现了上游 id：${menuText}`)
+
+      const response = page.waitForResponse(
+        (res) => res.url().includes('/api/sessions/model-map') && res.request().method() === 'PATCH',
+        { timeout: 10_000 },
+      )
+      await rootMenu.locator('[role="menuitem"]').filter({ hasText: /deepseek\s*chat/i }).first().click()
+      await response
+      await rootMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+
+      // 选中后芯片仍是模型名，不是上游 id。
+      const selected = await chip.innerText()
+      assert.equal(compact(selected), 'deepseekchat', `选择后芯片没有显示模型名：${selected}`)
+      assert.doesNotMatch(selected, /claude-sonnet-5-5|Sonnet 5\.5/i, `芯片出现了上游 id：${selected}`)
+      const stored = await api(base, token, '/api/sessions/model-map')
+      assert.equal(stored.model, 'deepseek-chat', '会话没有按模型名落库')
+
+      // 用量明细同样只出现模型名。
+      const total = page.locator('[data-usage-total]').first()
+      await total.waitFor()
+      await total.hover()
+      const card = page.locator('[data-usage-breakdown]').first()
+      await card.waitFor({ state: 'visible', timeout: 10_000 })
+      const cardText = await card.innerText()
+      assert.doesNotMatch(cardText, /claude-sonnet-5-5|Sonnet 5\.5/i, `用量明细出现了上游 id：${cardText}`)
+      const row = (await usageRows(card)).find((item) => item.model === 'deepseek-chat')
+      assert.ok(row, `用量明细没有 deepseek-chat 行：${cardText}`)
+      assert.match(row.text, /deepseek\s*chat/i, `用量明细没有显示模型名：${row.text}`)
+      assert.doesNotMatch(row.text, /claude-sonnet-5-5|Sonnet 5\.5/i, `用量明细出现了上游 id：${row.text}`)
+    })
+
+desktop('[MODEL-11] 映射表只在编辑分组时可见，退出后会话界面看不到', async (page) => {
+      await openSession(page, 'model-map')
+      await waitModelReady(page)
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      await dialog.getByRole('button', { name: /编辑 映射账号/ }).first().click()
+      await page.waitForTimeout(300)
+      await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
+      await page.waitForTimeout(400)
+      const editorText = await dialog.innerText()
+      assert.match(editorText, /映射|上游/, `分组编辑器没有模型映射表：${editorText.slice(0, 600)}`)
+      assert.ok(editorText.includes('deepseek-chat'), '映射表没有列出模型名')
+      assert.ok(editorText.includes('claude-sonnet-5-5'), '映射表没有列出上游 id 作为可选项')
+      await page.screenshot({ path: path.join(shots, 'model-11-map-editor.png') })
+
+      await closeSettings(page)
+      for (let index = 0; index < 3; index += 1) {
+        if (!(await page.getByRole('dialog', { name: '设置' }).isVisible().catch(() => false))) break
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(200)
+      }
+      await page.waitForTimeout(300)
+      assert.equal(await page.getByText('claude-sonnet-5-5').count(), 0, '退出设置后会话界面仍出现上游 id')
+      const visible = await page.evaluate(() => document.body.innerText)
+      assert.doesNotMatch(visible, /claude-sonnet-5-5|Sonnet 5\.5/i, `会话界面出现了上游 id：${visible.slice(0, 600)}`)
+      assert.match(await page.locator('button[aria-label^="选择模型"]').first().innerText(), /deepseek\s*reasoner/i, '退出设置后模型芯片没有回到会话')
     })
 }
