@@ -21,6 +21,7 @@ import type { HostConfig } from '../../../lib/types'
 import { Button, IconButton } from '../../ui/Button'
 import { MenuSelect } from '../../ui/Menu'
 import { PriceOverrides } from './PriceOverrides'
+import { ModelMap, type ModelMapRow } from './ModelMap'
 import {
   GROUP_KIND_LABELS,
   type GroupDraft,
@@ -79,6 +80,9 @@ export function GroupEditor({
   const [fallbackIds, setFallbackIds] = useState<string[]>(existing?.fallbackGroupIds ?? [])
   const [multiplier, setMultiplier] = useState(String(existing?.multiplier ?? 1))
   const [price, setPrice] = useState<PriceMap>(existing?.price ?? {})
+  const [modelMapRows, setModelMapRows] = useState<ModelMapRow[]>(() =>
+    Object.entries(existing?.modelMap ?? {}).map(([model, upstream]) => ({ model, upstream })),
+  )
   const [longContext, setLongContext] = useState<'auto' | '1m' | '200k'>(
     existing?.longContext === undefined ? 'auto' : existing.longContext ? '1m' : '200k',
   )
@@ -177,6 +181,14 @@ export function GroupEditor({
       setError('至少选择一个模型')
       return
     }
+    // 模型名与上游 id 都填了才算一条映射；留空表示原样发送（MODEL-9）。
+    const modelMap: Record<string, string> = {}
+    for (const row of modelMapRows) {
+      const model = row.model.trim()
+      const upstream = row.upstream.trim()
+      if (!model || !upstream) continue
+      modelMap[model] = upstream
+    }
     onSave({
       id: existing?.id,
       name: name.trim(),
@@ -189,6 +201,7 @@ export function GroupEditor({
       defaultModel: selected.includes(defaultModel) ? defaultModel : selected[0],
       ...(Number.isFinite(Number(multiplier)) ? { multiplier: Number(multiplier) } : {}),
       ...(Object.keys(price).length ? { price } : {}),
+      ...(Object.keys(modelMap).length ? { modelMap } : {}),
       ...(longContext === 'auto' ? {} : { longContext: longContext === '1m' }),
       ...(fallbackIds.length
         ? { fallbackGroupIds: fallbackIds.filter((id) => id !== existing?.id) }
@@ -341,6 +354,8 @@ export function GroupEditor({
       <div data-setting-id="profiles.prices">
         <PriceOverrides models={selected} price={price} onChange={setPrice} />
       </div>
+
+      <ModelMap available={available} rows={modelMapRows} onChange={setModelMapRows} />
 
       <div className="mt-2">
         <SettingRow label="备用分组（额度将尽时按顺序交接）" stacked wide>
