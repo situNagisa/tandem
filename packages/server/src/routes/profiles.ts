@@ -75,6 +75,9 @@ function parseGroupInputs(value: unknown): ProfileGroupInput[] | undefined {
         ...(item.modelMap && typeof item.modelMap === 'object' && !Array.isArray(item.modelMap)
           ? { modelMap: item.modelMap as NonNullable<ProfileGroupInput['modelMap']> }
           : {}),
+        ...(Array.isArray(item.fallbackGroupIds)
+          ? { fallbackGroupIds: [...new Set(item.fallbackGroupIds.map((id) => str(id)).filter(Boolean))] }
+          : {}),
         ...(typeof item.longContext === 'boolean' ? { longContext: item.longContext } : {}),
         ...(item.modelCapabilities && typeof item.modelCapabilities === 'object'
           ? {
