@@ -32,13 +32,6 @@
 - 数学公式：行内 `$…$` 与块级 `$$…$$` 用 KaTeX 渲染（`remark-math` 解析 + `components/MathTex.tsx` 按需加载 JS/CSS/字体），未出现公式的会话不下载；代码块与行内代码里的 `$` 保持源码。块级公式过宽时在公式块内部横向滚动，不撑开正文列；助手与用户气泡共用同一套渲染（反馈1724#04）。流式分块把独占一行的 `$$` 当作围栏，块级公式不会被切到两个 chunk。
 - 实现与回归见 [composer.md](composer.md) 的「Markdown 实时预览」与「验证」。
 
-## 正文划词：引用到输入框（反馈1125#01）
-
-- 在会话正文（Markdown 正文、代码块、用户消息气泡）里用鼠标选中非空文字，选区上方居中弹出「引用到输入框」浮层；上方空间不足时显示在下方，不遮挡选区文字。
-- 只做引用：点击后把选中文字按 Markdown 引用块插入输入框光标处（每行前缀 `> `，空行保留为 `>` 以保留段落），引用块后留一个空行、光标落在空行并聚焦输入框；输入框已有内容时引用块与内容之间留一个空行。
-- 关闭：点击浮层外、Esc、选区被清空、滚动、窗口尺寸变化、切换会话。输入框、设置页、反馈圈选浮层与 iframe 内选中不触发；移动端不弹。
-- 实现：`components/chat/QuoteToolbar.tsx`（Portal + 选区监听 + 定位）、`lib/quoteText.ts`（引用块与插入位置，单测 `quoteText.test.ts`）、`ComposerEditor` 句柄的 `insertQuote`、`MessageList` 根节点的 `data-quote-source`。
-
 ## 正文里的文件引用（反馈0220#04 / R06）
 
 - 只有明确的文件引用才生成链接：Markdown 链接 `[名称](path)`，或行内代码 `` `path` `` 且该路径在会话工作目录下确实存在。纯文本里「长得像文件名」的字符串（`menu.cpp`、`.cppm`、`unique_ptr` 等）不再识别。
@@ -75,4 +68,4 @@
 
 ## 验证
 
-回归：`e2e/regression.mjs`「反馈1603#03：审批卡宽度 352、按钮 拒绝/更多/允许一次（主按钮）贴底」「会话正文划词浮层：引用到输入框、Esc 关闭、输入框内选中不弹（反馈1125#01）」。单测：`turnUsage.test.ts`、`context.test.ts`、`external.test.ts`、`format.test.ts`、`codeWrapLines.test.ts`、`quoteText.test.ts`。回归：`e2e/regression.mjs` 的轮次大纲/懒加载/外部预览/空分组/反馈16#01#02#10#11 用例；全量 `node scripts/check.mjs`。
+回归：`e2e/regression.mjs`「反馈1603#03：审批卡宽度 352、按钮 拒绝/更多/允许一次（主按钮）贴底」。单测：`turnUsage.test.ts`、`context.test.ts`、`external.test.ts`、`format.test.ts`、`codeWrapLines.test.ts`。回归：`e2e/regression.mjs` 的轮次大纲/懒加载/外部预览/空分组/反馈16#01#02#10#11 用例；全量 `node scripts/check.mjs`。

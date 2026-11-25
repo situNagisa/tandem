@@ -9,7 +9,6 @@ import type {
   SlashCommand,
 } from '@tandem/protocol'
 import { useAppStore } from '../store/useAppStore'
-import { useUiStore } from '../store/useUiStore'
 import { usePreviewStore } from '../store/usePreviewStore'
 import { useDemoStore } from '../store/useDemoStore'
 import { selectionContextText, selectionLabel, selectionSource } from '../lib/previewElement'
@@ -356,17 +355,6 @@ export function Composer({
   })
 
   const sendState = running ? 'running' : canSend ? 'ready' : 'idle'
-
-  // 会话正文划词「引用到输入框」（反馈1125#01）：只处理发给本窗格的请求。
-  const composerQuote = useUiStore((s) => s.composerQuote)
-  useEffect(() => {
-    if (!composerQuote) return
-    const ownKey = scopeTarget ? `${scopeTarget.hostId}:${scopeTarget.sessionId}` : null
-    if (composerQuote.key !== ownKey) return
-    useUiStore.getState().consumeComposerQuote()
-    if (disabled) return
-    editorRef.current?.insertQuote(composerQuote.text)
-  }, [composerQuote, disabled, scopeTarget])
 
   // 选择即写入会话；新会话页由外部记住并随创建请求写入。
   const changeLongContext = (next: boolean) => {

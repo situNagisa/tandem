@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 227, 229, 230, 231, 232, 233, 234, 235]
+export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -3472,127 +3472,6 @@ desktop('公式渲染：行内与块级用 KaTeX、代码里的 $ 保持源码�
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
     })
 
-desktop('会话正文划词浮层：引用到输入框、Esc 关闭、输入框内选中不弹（反馈1125#01）', async (page) => {
-      await setTheme(page, 'dark')
-      await page.setViewportSize({ width: 1440, height: 900 })
-      await openSession(page, 'long')
-      const composer = page.locator('[aria-label="消息输入框"]').first()
-      await composer.waitFor({ timeout: 10_000 })
-      await composer.click()
-      await page.keyboard.press('ControlOrMeta+a')
-      await page.keyboard.press('Backspace')
-      await page.waitForTimeout(200)
-      mkdirSync('/tmp/quote-shot', { recursive: true })
-
-      const toolbar = page.getByRole('toolbar', { name: '引用选中文字' })
-      const quoteButton = toolbar.getByRole('button', { name: '引用到输入框' })
-      const composerValue = () => composer.evaluate((el) => el.getAttribute('data-value') ?? '')
-      const selectText = (selector) =>
-        page.evaluate((sel) => {
-          const node = document.querySelector(sel)
-          if (!node) return null
-          const range = document.createRange()
-          range.selectNodeContents(node)
-          const selection = window.getSelection()
-          selection.removeAllRanges()
-          selection.addRange(range)
-          document.dispatchEvent(new Event('selectionchange'))
-          const box = range.getBoundingClientRect()
-          return { top: box.top, bottom: box.bottom, center: box.left + box.width / 2 }
-        }, selector)
-
-      // 1. 鼠标划选助手正文：浮层出现，Esc 收起。
-      const paragraph = page.locator('[data-message-id="a40"] .md.chat-md p')
-      const paraBox = await paragraph.boundingBox()
-      assert.ok(paraBox, '找不到可划选的正文段落')
-      await page.mouse.move(paraBox.x + 8, paraBox.y + paraBox.height / 2)
-      await page.mouse.down()
-      await page.mouse.move(paraBox.x + paraBox.width - 4, paraBox.y + paraBox.height / 2, {
-        steps: 8,
-      })
-      await page.mouse.up()
-      await toolbar.waitFor({ state: 'visible', timeout: 5_000 })
-      const dragged = await page.evaluate(() => window.getSelection()?.toString() ?? '')
-      assert.ok(dragged.trim().length > 0, '鼠标划选没有得到文字')
-      await page.waitForTimeout(220)
-      await page.screenshot({ path: '/tmp/quote-shot/01-选中浮层.png' })
-      await page.keyboard.press('Escape')
-      await toolbar.waitFor({ state: 'hidden', timeout: 5_000 })
-
-      // 2. 选中整段：浮层在选区上方居中。
-      const rect = await selectText('[data-message-id="a40"] .md.chat-md p')
-      assert.ok(rect, '找不到可选的正文段落')
-      await toolbar.waitFor({ state: 'visible', timeout: 5_000 })
-      await page.waitForTimeout(220)
-      const panel = await toolbar.boundingBox()
-      assert.ok(panel, '浮层没有渲染')
-      assert.ok(
-        panel.y + panel.height <= rect.top + 1,
-        `浮层没有在选区上方（浮层底 ${panel.y + panel.height} / 选区顶 ${rect.top}）`,
-      )
-      assert.ok(
-        Math.abs(panel.x + panel.width / 2 - rect.center) <= 8,
-        `浮层没有与选区水平居中（${panel.x + panel.width / 2} / ${rect.center}）`,
-      )
-      assert.equal(await toolbar.getAttribute('role'), 'toolbar')
-
-      // 3. 引用：输入框出现 `> ` 引用块，光标落到引用块后，焦点回到输入框。
-      await quoteButton.click()
-      await toolbar.waitFor({ state: 'hidden', timeout: 5_000 })
-      const first = await composerValue()
-      assert.match(first, /^> 第 40 轮的结果：一切正常。\n/, `输入框没有引用块：${JSON.stringify(first)}`)
-      assert.equal(
-        await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
-        '消息输入框',
-        '引用后焦点不在输入框',
-      )
-      await page.screenshot({ path: '/tmp/quote-shot/02-引用后输入框.png' })
-
-      // 4. 连续第二次引用：与已有引用块之间留一个空行。
-      await page.locator('[data-message-id="a39"] .md.chat-md p').scrollIntoViewIfNeeded()
-      const second = await selectText('[data-message-id="a39"] .md.chat-md p')
-      assert.ok(second, '第二次找不到正文段落')
-      await toolbar.waitFor({ state: 'visible', timeout: 5_000 })
-      await quoteButton.click()
-      await toolbar.waitFor({ state: 'hidden', timeout: 5_000 })
-      const twice = await composerValue()
-      assert.equal(
-        (twice.match(/^> 第 /gm) ?? []).length,
-        2,
-        `连续引用没有插入第二个引用块：${JSON.stringify(twice)}`,
-      )
-      assert.ok(twice.includes('> 第 39 轮的结果'), '第二次引用内容不对')
-      assert.ok(!/\n[^>\n]/.test(twice), `引用块之间没有空行分隔：${JSON.stringify(twice)}`)
-
-      // 5. Esc 关闭浮层，输入框内容不变。
-      await selectText('[data-message-id="a40"] .md.chat-md p')
-      await toolbar.waitFor({ state: 'visible', timeout: 5_000 })
-      await page.keyboard.press('Escape')
-      await toolbar.waitFor({ state: 'hidden', timeout: 5_000 })
-      assert.equal(await composerValue(), twice, 'Esc 关闭浮层时改动了输入框内容')
-
-      // 6. 输入框里已有内容：引用块与已有内容之间留一个空行。
-      await composer.click()
-      await page.keyboard.press('ControlOrMeta+a')
-      await page.keyboard.press('Backspace')
-      await composer.fill('已有内容')
-      await page.keyboard.press('End')
-      await selectText('[data-message-id="a40"] .md.chat-md p')
-      await toolbar.waitFor({ state: 'visible', timeout: 5_000 })
-      await quoteButton.click()
-      await toolbar.waitFor({ state: 'hidden', timeout: 5_000 })
-      assert.equal(
-        await composerValue(),
-        '已有内容\n\n> 第 40 轮的结果：一切正常。\n\n',
-        '已有内容与引用块之间没有留空行',
-      )
-
-      // 7. 在输入框内选中文字不弹浮层。
-      await composer.click()
-      await page.keyboard.press('ControlOrMeta+a')
-      await page.waitForTimeout(300)
-      assert.equal(await toolbar.count(), 0, '输入框内选中文字也弹出了浮层')
-    })
 
   // ------------------------------------------------------------------
   // 引用回复（product/conversation.md「引用回复」CONV-1…7）
