@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { CornerUpLeft, FileText, MousePointerClick, X } from 'lucide-react'
 import { IconButton } from '../ui/Button'
 import type { ConversationQuote, PreviewSelection } from '@tandem/protocol'
@@ -25,10 +26,22 @@ export function ComposerChips({
   pasted,
   onRemovePasted,
 }: ComposerChipsProps) {
+  const repliesRef = useRef<HTMLDivElement>(null)
+
+  // 新条目加在末尾：条目区限高后自动滚到最底，让用户看到刚加的一条。
+  useEffect(() => {
+    const el = repliesRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [replies.length])
+
   return (
     <>
           {replies.length > 0 && (
-            <div className="mb-2 flex flex-col gap-1">
+            <div
+              ref={repliesRef}
+              data-conv-reply-entries=""
+              className="mb-2 flex max-h-[11.5rem] flex-col gap-1 overflow-y-auto"
+            >
               {replies.map((quote, index) => (
                 <div
                   key={index}
@@ -67,7 +80,7 @@ export function ComposerChips({
             </div>
           )}
           {previewSelections.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1.5" data-testid="composer-preview-selections">
+            <div className="mb-2 flex max-h-[8.75rem] flex-wrap gap-1.5 overflow-y-auto" data-testid="composer-preview-selections">
               {previewSelections.map((selection) => (
                 <div
                   key={selection.id}
@@ -94,7 +107,7 @@ export function ComposerChips({
             </div>
           )}
           {attachments.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-2">
+            <div className="mb-2 flex max-h-[8.75rem] flex-wrap gap-2 overflow-y-auto">
               {attachments.map((a) => (
                 <div
                   key={a.id}
@@ -117,7 +130,7 @@ export function ComposerChips({
             </div>
           )}
           {pasted.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1.5">
+            <div className="mb-2 flex max-h-[8.75rem] flex-wrap gap-1.5 overflow-y-auto">
               {pasted.map((p) => (
                 <div
                   key={p.id}

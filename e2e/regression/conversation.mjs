@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238]
+export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -4146,6 +4146,59 @@ desktop('引用回复浮层：单窗格切会话时关闭，未确认的回复�
       )
       await page.keyboard.press('Escape')
       await again.waitFor({ state: 'hidden', timeout: 5_000 })
+    })
+
+
+desktop('引用条目超过 4 条时限高在内部滚动，输入框与发送按钮仍在视口内（反馈1126#01）', async (page) => {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openSession(page, 'long')
+      await clearComposer(page)
+
+      for (let index = 0; index < 15; index += 1) {
+        await addConvReply(page, '[data-message-id="a40"] .md.chat-md p')
+      }
+      await page.waitForTimeout(250)
+      assert.equal(await replyEntries(page).count(), 15, '15 条引用没有全部进输入框')
+
+      const metrics = await page.evaluate(() => {
+        const card = document.querySelector('.composer-card')
+        const area = document.querySelector('[data-conv-reply-entries]')
+        const send = [...document.querySelectorAll('.composer-card button')].find(
+          (el) => (el.getAttribute('aria-label') ?? '').includes('发送'),
+        )
+        const cardBox = card.getBoundingClientRect()
+        const sendBox = send?.getBoundingClientRect()
+        return {
+          cardHeight: cardBox.height,
+          cardTop: cardBox.top,
+          cardBottom: cardBox.bottom,
+          areaClient: area.clientHeight,
+          areaScroll: area.scrollHeight,
+          areaBottom: area.scrollTop + area.clientHeight,
+          sendVisible: !!sendBox && sendBox.top >= 0 && sendBox.bottom <= window.innerHeight,
+          viewport: window.innerHeight,
+        }
+      })
+      // 条目区限高（约 4 条），输入框和发送按钮不会被顶出屏幕。
+      assert.ok(
+        metrics.cardHeight <= metrics.viewport * 0.45,
+        `输入框被条目撑得太高：${metrics.cardHeight} / ${metrics.viewport}`,
+      )
+      assert.ok(metrics.areaScroll > metrics.areaClient, '条目区没有在内部滚动')
+      assert.ok(
+        metrics.cardTop >= 0 && metrics.cardBottom <= metrics.viewport,
+        `输入框超出视口：${metrics.cardTop}..${metrics.cardBottom}`,
+      )
+      assert.ok(metrics.sendVisible, '发送按钮不在视口内')
+
+      await addConvReply(page, '[data-message-id="a40"] .md.chat-md p')
+      await page.waitForTimeout(250)
+      assert.equal(await replyEntries(page).count(), 16, '第 16 条引用没有加上')
+      const atBottom = await page.evaluate(() => {
+        const area = document.querySelector('[data-conv-reply-entries]')
+        return area.scrollTop + area.clientHeight >= area.scrollHeight - 1
+      })
+      assert.ok(atBottom, '新加条目后条目区没有滚到底')
     })
 
 }
