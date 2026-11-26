@@ -191,6 +191,11 @@ export function profileInputOf(profile: Profile, groups: ProfileGroupInput[]): P
   }
 }
 
+/** 分组行显示、测试与更换的都是这个 Key：第一个未停用的，没有则第一个（反馈1323#02）。 */
+export function shownKeyOf(group: ProfileGroup): ProfileKey | undefined {
+  return group.keys.find((key) => !key.disabled) ?? group.keys[0]
+}
+
 export function keyStatus(key: ProfileKey, now: number): { text: string; tone: string } {
   if (key.disabled) return { text: '已停用', tone: 'text-muted' }
   if (key.cooldownUntil && key.cooldownUntil > now) {

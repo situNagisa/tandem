@@ -68,6 +68,7 @@ import {
   keyInputOf,
   labelCls,
   profileInputOf,
+  shownKeyOf,
 } from './profiles/shared'
 
 function Steps({ step }: { step: Step }) {
@@ -479,16 +480,14 @@ export function ProfilesSection() {
     const groups: ProfileGroupInput[] = (p.groups ?? []).map((item) => {
       if (item.id !== group.id) return groupInputOf(item)
       const prev = groupInputOf(item)
-      const first = item.keys[0]
+      // 只替换分组行上显示的那个 Key（第一个未停用的），其余 Key 按 id 原样回传（反馈1323#02）。
+      const shown = shownKeyOf(item)
       const apiKeys = nextKey
-        ? [
-            {
-              ...(first?.id ? { id: first.id } : {}),
-              ...(first?.label ? { label: first.label } : {}),
-              apiKey: nextKey,
-            },
-            ...item.keys.slice(1).map(keyInputOf),
-          ]
+        ? shown
+          ? item.keys.map((key) =>
+              key.id === shown.id ? { ...keyInputOf(key), apiKey: nextKey } : keyInputOf(key),
+            )
+          : [{ apiKey: nextKey }]
         : prev.apiKeys
       return {
         ...prev,

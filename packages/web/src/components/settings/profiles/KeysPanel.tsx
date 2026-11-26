@@ -6,7 +6,7 @@ import { useNow } from '../../../lib/hooks'
 import { cn } from '../../../lib/cn'
 import { IconButton } from '../../ui/Button'
 import { Tooltip } from '../../ui/Tooltip'
-import { groupInputOf, keyInputOf, keyStatus, profileInputOf } from './shared'
+import { groupInputOf, keyInputOf, keyStatus, profileInputOf, shownKeyOf } from './shared'
 
 /**
  * 分组 Key：每个分组只显示一个 Key（反馈1323#02）。
@@ -31,7 +31,7 @@ export function KeysPanel({
   const [busy, setBusy] = useState(false)
   const [test, setTest] = useState<{ ok: boolean; error?: string } | null>(null)
 
-  const shown: ProfileKey | undefined = group.keys.find((key) => !key.disabled) ?? group.keys[0]
+  const shown: ProfileKey | undefined = shownKeyOf(group)
   const status = shown ? keyStatus(shown, now) : null
 
   /** 只删除当前显示的 Key；其余（旧数据的隐藏 Key）原样保留。 */

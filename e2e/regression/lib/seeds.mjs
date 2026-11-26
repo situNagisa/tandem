@@ -904,6 +904,36 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       ],
       createdAt: Date.now() - 27_000,
     },
+    {
+      // 分组行显示与更换的 Key：旧数据里第一个 Key 已停用、第二个启用，两者都保留；
+      // 「无 Key」分组还没有任何 Key，点铅笔直接进入 Key 输入状态。
+      id: 'p-keypick',
+      name: 'Key 选择账号',
+      kind: 'openai-compatible',
+      baseUrl,
+      apiKey: 'reg-key-keypick',
+      models: ['keypick-model'],
+      defaultModel: 'keypick-model',
+      groups: [
+        {
+          id: 'g-keypick-mixed',
+          name: '停用在前',
+          keys: [
+            { id: 'k-keypick-off', label: '旧渠道', apiKey: 'reg-key-keypick-off', disabled: true },
+            { id: 'k-keypick-live', label: '新渠道', apiKey: 'sk-keypick-live-7777' },
+          ],
+          models: ['keypick-model'],
+          defaultModel: 'keypick-model',
+        },
+        {
+          id: 'g-keypick-empty',
+          name: '无 Key',
+          models: ['keypick-model'],
+          defaultModel: 'keypick-model',
+        },
+      ],
+      createdAt: Date.now() - 26_500,
+    },
   ]
 
   const common = {

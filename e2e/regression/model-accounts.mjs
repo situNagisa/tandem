@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -1721,6 +1721,56 @@ desktop('[MODEL-16] 从分组行铅笔改倍率保存：编辑器关闭、只改
           `同一账号下的其它分组 ${id} 被改动`,
         )
       }
+      await closeSettings(page)
+    })
+
+desktop('分组编辑：更换 Key 只改分组行显示的那个，没有 Key 的分组直接进入输入', async (page) => {
+      // 旧数据里一个分组有多个 Key 时，分组行显示第一个未停用的（反馈1323#02）；分组编辑里更换的也是
+      // 这一个，停用的那个掩码不变、仍停用，Key 数量不变。没有 Key 的分组点铅笔后「分组 Key」处
+      // 直接是输入框，不出现空的可点击框。夹具见 e2e/regression/lib/seeds.mjs 的 p-keypick。
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: 'Key 选择账号' }).first()
+      await accountRow.waitFor({ timeout: 10_000 })
+      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+      const card = dialog.locator('[data-group-card="g-keypick-mixed"]')
+      await card.waitFor({ timeout: 10_000 })
+      const rowMask = (await card.locator('[data-key-masked]').first().innerText()).trim()
+      assert.equal(rowMask, 'sk-k****7777', `分组行没有显示启用的那个 Key：${rowMask}`)
+
+      const groupOf = async () =>
+        (await api(wsBase, token, '/api/workstation/profiles')).profiles
+          .find((item) => item.id === 'p-keypick')
+          ?.groups?.find((item) => item.id === 'g-keypick-mixed')
+      const before = await groupOf()
+      assert.deepEqual(
+        before?.keys?.map((key) => [key.id, key.disabled]),
+        [
+          ['k-keypick-off', true],
+          ['k-keypick-live', undefined],
+        ],
+        '夹具应是第一个 Key 停用、第二个启用',
+      )
+
+      await card.getByRole('button', { name: '编辑分组 停用在前', exact: true }).click()
+      const editor = dialog.locator('[data-group-editor]').first()
+      await editor.waitFor({ state: 'visible', timeout: 5_000 })
+      await editor.locator('[data-group-key-mask]').first().click()
+      const keyInput = editor.locator('input[type="password"]').first()
+      await keyInput.waitFor({ state: 'visible', timeout: 5_000 })
+      await keyInput.fill('sk-keypick-new-8888')
+      await keyInput.press('Enter')
+      await page.waitForTimeout(200)
+      await editor.getByRole('button', { name: /^保存/ }).first().click()
+      await editor.waitFor({ state: 'hidden', timeout: 5_000 })
+
+      const after = await groupOf()
+      assert.equal(after?.keys?.length, 2, '更换 Key 后 Key 数量变了')
+      const live = after.keys.find((key) => key.id === 'k-keypick-live')
+      const off = after.keys.find((key) => key.id === 'k-keypick-off')
+      assert.equal(live?.apiKeyMasked, 'sk-k****8888', '启用的那个 Key 没有换成新 Key')
+      assert.equal(live?.disabled, undefined, '显示的 Key 被停用了')
+      assert.equal(off?.apiKeyMasked, 'reg-****-off', '停用的 Key 被改掉了')
+      assert.equal(off?.disabled, true, '停用的 Key 被重新启用')
       await closeSettings(page)
     })
 }
