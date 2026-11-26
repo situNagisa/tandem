@@ -645,9 +645,11 @@ desktop('账号编辑：Key 掩码不回传、拉取模型只选最新、无原�
       await page.getByRole('button', { name: /编辑分组 aws/ }).first().click()
       await page.waitForTimeout(300)
       const keyBox = dialog.locator('.setting-row').filter({ hasText: '分组 Key' }).first()
-      const keyText = await keyBox.innerText()
-      assert.match(keyText, /已保存 · ••••ghij/, `Key 没有显示掩码占位：${keyText}`)
-      assert.match(keyText, /更换 Key/, '缺少「更换 Key」入口')
+      const keyMask = keyBox.locator('[data-group-key-mask]').first()
+      await keyMask.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.match((await keyMask.innerText()).trim(), /^sk-r.*ghij$/, 'Key 没有显示掩码')
+      const editorText = await dialog.innerText()
+      assert.doesNotMatch(editorText, /已保存|更换 Key/, `分组编辑界面仍有「已保存 / 更换 Key」：${editorText.slice(-300)}`)
       assert.equal(
         await keyBox.locator('input[type="password"]').count(),
         0,
@@ -759,10 +761,19 @@ fb2102('反馈1323#02：分组只显示一个 Key，无拖动/故障切换/轮�
       }
       assert.equal((await groupOf())?.keys?.length, 2, '夹具应有两个旧 Key')
 
-      // 更换 Key：只改显示的那个，旧数据里另一个 Key 保留（不显示也不删除）。
-      await card.locator('[data-key-replace]').click()
-      await card.locator('[data-key-input]').fill('sk-new-reg-key-1234')
-      await card.getByRole('button', { name: '保存', exact: true }).click()
+      // 分组行铅笔打开分组编辑，点 Key 掩码输入新 Key、回车确认，再保存分组：
+      // 只改显示的那个，旧数据里另一个 Key 保留（不显示也不删除）。
+      await card.getByRole('button', { name: '编辑分组 生产', exact: true }).click()
+      const groupEditor = dialog.locator('[data-group-editor]').first()
+      await groupEditor.waitFor({ state: 'visible', timeout: 5_000 })
+      await groupEditor.locator('[data-group-key-mask]').first().click()
+      const keyInput = groupEditor.locator('input[type="password"]').first()
+      await keyInput.waitFor({ state: 'visible', timeout: 5_000 })
+      await keyInput.fill('sk-new-reg-key-1234')
+      await keyInput.press('Enter')
+      await page.waitForTimeout(200)
+      await groupEditor.getByRole('button', { name: /^保存/ }).first().click()
+      await groupEditor.waitFor({ state: 'hidden', timeout: 5_000 })
       await waitUntil('分组 Key 更换生效', async () => {
         const group = await groupOf()
         return group?.keys?.[0]?.id === 'k-g1-a' && /^sk-n/.test(group?.keys?.[0]?.apiKeyMasked ?? '')
