@@ -410,9 +410,6 @@ export function Sidebar({
                     <Badge tone="neutral">调试</Badge>
                   )}
                 </div>
-                <div className="truncate text-[11.5px] text-muted">
-                  {account.workspace.name} · {account.account.username}
-                </div>
               </div>
               <MenuItem icon={<UserRound size={13} />} onSelect={() => footerAction(() => openSettings('profiles'))}>
                 账号设置
