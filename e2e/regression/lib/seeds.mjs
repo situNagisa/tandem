@@ -864,6 +864,46 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       ],
       createdAt: Date.now() - 28_500,
     },
+    {
+      // MODEL-14…16：账号展开后的分组行用铅笔直接编辑单个分组。三个分组各自有独立的
+      // Key / 倍率 / 单价 / 映射表，用例只改这个账号，读回时校验其它分组与账号设置不变。
+      // 主渠道的 Key 固定为 sk-edit-main-4321（掩码 sk-e****4321），用来验证掩码显示与「不回传 Key」。
+      id: 'p-groups',
+      name: '分组编辑账号',
+      kind: 'openai-compatible',
+      baseUrl,
+      apiKey: 'reg-key-groups',
+      models: ['edit-a-model', 'edit-b-model', 'edit-c-model'],
+      defaultModel: 'edit-a-model',
+      groups: [
+        {
+          id: 'g-groups-a',
+          name: '渠道甲',
+          apiKey: 'sk-edit-main-4321',
+          models: ['edit-a-model'],
+          defaultModel: 'edit-a-model',
+          multiplier: 1,
+          modelMap: { 'edit-a-model': 'edit-a-upstream' },
+        },
+        {
+          id: 'g-groups-b',
+          name: '渠道乙',
+          apiKey: 'reg-key-groups-b',
+          models: ['edit-b-model'],
+          defaultModel: 'edit-b-model',
+          multiplier: 0.8,
+          price: { 'edit-b-model': { input: 1, output: 2 } },
+        },
+        {
+          id: 'g-groups-c',
+          name: '渠道丙',
+          apiKey: 'reg-key-groups-c',
+          models: ['edit-c-model'],
+          defaultModel: 'edit-c-model',
+        },
+      ],
+      createdAt: Date.now() - 27_000,
+    },
   ]
 
   const common = {

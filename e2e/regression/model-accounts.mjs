@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -1455,4 +1455,261 @@ desktop('Combobox 点一次输入框就展开候选，选中写入（反馈1126#
       assert.equal(await priceInput.getAttribute('aria-expanded'), 'false', '自定义单价选中后下拉没有收起')
     })
 
+desktop('[MODEL-14] 分组行的铅笔直接打开分组编辑：没有下一步/保存账号，取消回到分组列表', async (page) => {
+      // 约定（供实现者对照）：设置 → 账号与模型，展开账号后每个分组行沿用 [data-group-card=<分组 id>]，
+      // 行上的铅笔按钮 aria-label 为「编辑分组 {分组名}」（与账号编辑里的同名按钮不会同时出现：
+      // 一个在账号列表、一个在账号编辑里）；点击后打开的分组编辑界面根节点带 [data-group-editor]，
+      // 界面里是分组名称、协议类型、分组 Key、模型映射区，底部是「取消」与「保存分组」。
+      // 分组行显示 Key 掩码与可用状态，并有测试、删除按钮；没有「更换」按钮。
+      // 夹具见 e2e/regression/lib/seeds.mjs 的 p-groups（渠道甲/乙/丙）。
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '分组编辑账号' }).first()
+      await accountRow.waitFor({ timeout: 10_000 })
+      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+      const card = dialog.locator('[data-group-card="g-groups-a"]')
+      await card.waitFor({ timeout: 10_000 })
+
+      const rowText = await card.innerText()
+      assert.match(rowText, /sk-e[^\s]*4321/, `分组行没有显示 Key 掩码：${rowText}`)
+      assert.match(rowText, /可用/, `分组行没有显示可用状态：${rowText}`)
+      assert.ok((await card.getByRole('button', { name: /测试/ }).count()) >= 1, '分组行没有测试按钮')
+      assert.ok((await card.getByRole('button', { name: /删除/ }).count()) >= 1, '分组行没有删除按钮')
+      assert.equal(
+        await card.getByRole('button', { name: '更换', exact: true }).count(),
+        0,
+        '分组行仍有「更换」按钮',
+      )
+
+      const pencil = card.getByRole('button', { name: '编辑分组 渠道甲', exact: true })
+      assert.equal(await pencil.count(), 1, '分组行没有「编辑分组 渠道甲」铅笔按钮')
+
+      const puts = []
+      const onRequest = (req) => {
+        if (req.method() === 'PUT' && req.url().includes('/api/workstation/profiles/p-groups')) puts.push(req)
+      }
+      page.on('request', onRequest)
+      await pencil.click()
+      const editor = dialog.locator('[data-group-editor]').first()
+      await editor.waitFor({ state: 'visible', timeout: 5_000 })
+
+      const nameRow = editor.locator('.setting-row').filter({ hasText: '分组名称' }).first()
+      assert.equal(await nameRow.locator('input').first().inputValue(), '渠道甲', '分组编辑界面没有回显分组名称')
+      assert.ok(
+        (await editor.locator('.setting-row').filter({ hasText: '协议类型' }).first().getByRole('combobox').count()) >= 1,
+        '分组编辑界面没有协议类型',
+      )
+      assert.ok(
+        (await editor.locator('.setting-row').filter({ hasText: '分组 Key' }).count()) >= 1,
+        '分组编辑界面没有分组 Key',
+      )
+      await editor.locator('[data-model-map-list]').first().waitFor({ state: 'visible', timeout: 5_000 })
+
+      // 只是分组编辑：不进入账号的「下一步 / 保存账号」，也不出现账号名称与账号 Base URL 输入。
+      // 分组自己的可选 Base URL 属于同一个分组编辑界面，标题带「可选」，不算账号级 Base URL。
+      assert.equal(await dialog.getByRole('button', { name: /下一步/ }).count(), 0, '分组编辑界面出现了「下一步」')
+      assert.equal(await dialog.getByRole('button', { name: /保存账号/ }).count(), 0, '分组编辑界面出现了「保存账号」')
+      const exactRowLabel = (text) =>
+        dialog.evaluate(
+          (root, target) =>
+            [...root.querySelectorAll('.setting-row-label')].filter(
+              (el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim() === target,
+            ).length,
+          text,
+        )
+      assert.equal(await exactRowLabel('账号名称'), 0, '分组编辑界面出现了账号名称输入')
+      // 账号 Base URL 输入打开时会预填账号 URL；分组自己的可选 Base URL（这里为空）不算账号级输入。
+      const accountBaseUrl = (await api(wsBase, token, '/api/workstation/profiles')).profiles.find(
+        (p) => p.id === 'p-groups',
+      )?.baseUrl
+      assert.ok(accountBaseUrl, '夹具账号缺少 baseUrl')
+      const prefilledAccountUrl = await dialog.evaluate(
+        (root, url) => [...root.querySelectorAll('input')].filter((el) => el.value === url).length,
+        accountBaseUrl,
+      )
+      assert.equal(prefilledAccountUrl, 0, '分组编辑界面出现了账号 Base URL 输入')
+
+      await editor.getByRole('button', { name: '取消', exact: true }).click()
+      await editor.waitFor({ state: 'hidden', timeout: 5_000 })
+      assert.equal(puts.length, 0, '取消分组编辑时仍发出了保存请求')
+      assert.equal(
+        await card.getByRole('button', { name: '编辑分组 渠道甲', exact: true }).count(),
+        1,
+        '取消后没有回到分组列表',
+      )
+      page.off('request', onRequest)
+      await closeSettings(page)
+    })
+
+desktop('[MODEL-15] 分组编辑里 Key 默认掩码：点击才输入、回车替换、Esc/点外面放弃、未改不回传', async (page) => {
+      // 约定（供实现者对照）：分组编辑界面里已有的 Key 显示为 [data-group-key-mask]（文本形如
+      // sk-e****4321）；点击掩码出现聚焦的 input[type="password"]；回车或点确认后掩码/界面反映新 Key，
+      // 按 Esc 或点到 Key 编辑区外恢复原掩码；页面上没有「已保存」「更换 Key」字样；没有改动 Key 时
+      // 点「保存」发出的 PUT /api/workstation/profiles/<id> 里该分组没有 apiKey 字段。
+      const ORIGINAL = 'sk-e****4321'
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '分组编辑账号' }).first()
+      await accountRow.waitFor({ timeout: 10_000 })
+      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+      const card = dialog.locator('[data-group-card="g-groups-a"]')
+      await card.waitFor({ timeout: 10_000 })
+      const pencil = card.getByRole('button', { name: '编辑分组 渠道甲', exact: true })
+      assert.equal(await pencil.count(), 1, '分组行没有「编辑分组 渠道甲」铅笔按钮')
+
+      await pencil.click()
+      let editor = dialog.locator('[data-group-editor]').first()
+      await editor.waitFor({ state: 'visible', timeout: 5_000 })
+      const mask = editor.locator('[data-group-key-mask]').first()
+      await mask.waitFor({ state: 'visible', timeout: 5_000 })
+      const originalMask = (await mask.innerText()).trim()
+      assert.match(originalMask, /^sk-e.*4321$/, `Key 没有显示为掩码：${originalMask}`)
+      assert.doesNotMatch(originalMask, /edit-main/, `Key 掩码里出现了明文：${originalMask}`)
+      const editorText = await dialog.innerText()
+      assert.doesNotMatch(editorText, /已保存|更换 Key/, `分组编辑界面仍有「已保存 / 更换 Key」：${editorText.slice(-300)}`)
+
+      // 点击掩码：出现密码输入框并聚焦。
+      await mask.click()
+      let keyInput = editor.locator('input[type="password"]').first()
+      await keyInput.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.ok(await keyInput.evaluate((el) => el === document.activeElement), '点击掩码后密码输入框没有聚焦')
+
+      // 输入一半按 Esc：恢复原掩码。
+      await keyInput.fill('sk-half-written')
+      await keyInput.press('Escape')
+      await page.waitForTimeout(200)
+      assert.equal(await editor.locator('input[type="password"]').count(), 0, '按 Esc 后仍停留在输入状态')
+      assert.equal((await mask.innerText()).trim(), originalMask, '按 Esc 后没有恢复原掩码')
+
+      // 输入一半点到 Key 编辑区外：同样恢复原掩码。
+      await mask.click()
+      keyInput = editor.locator('input[type="password"]').first()
+      await keyInput.waitFor({ state: 'visible', timeout: 5_000 })
+      await keyInput.fill('sk-half-written')
+      await editor.locator('.setting-row').filter({ hasText: '分组名称' }).first().locator('.setting-row-label').first().click()
+      await page.waitForTimeout(200)
+      assert.equal(await editor.locator('input[type="password"]').count(), 0, '点到编辑区外后仍停留在输入状态')
+      assert.equal((await mask.innerText()).trim(), originalMask, '点到编辑区外后没有恢复原掩码')
+
+      // 输入新 Key 后回车：掩码或界面反映新 Key（不再停留在输入状态）。
+      await mask.click()
+      keyInput = editor.locator('input[type="password"]').first()
+      await keyInput.waitFor({ state: 'visible', timeout: 5_000 })
+      await keyInput.fill('sk-edit-new-9876')
+      await keyInput.press('Enter')
+      await page.waitForTimeout(300)
+      assert.equal(await editor.locator('input[type="password"]').count(), 0, '回车后没有退出输入状态')
+      const replacedText = await editor.innerText()
+      assert.ok(/9876/.test(replacedText) || /待保存|新 Key/.test(replacedText), `回车后界面没有反映新 Key：${replacedText.slice(-300)}`)
+
+      // 取消：新 Key 不落库。
+      await editor.getByRole('button', { name: '取消', exact: true }).click()
+      await editor.waitFor({ state: 'hidden', timeout: 5_000 })
+
+      // 重新打开：全程没有改动 Key，点保存。
+      await pencil.click()
+      editor = dialog.locator('[data-group-editor]').first()
+      await editor.waitFor({ state: 'visible', timeout: 5_000 })
+      const reopenedMask = (await editor.locator('[data-group-key-mask]').first().innerText()).trim()
+      assert.equal(reopenedMask, ORIGINAL, '取消后 Key 掩码没有回到原值')
+
+      const requestPromise = page.waitForRequest(
+        (req) => req.method() === 'PUT' && req.url().includes('/api/workstation/profiles/p-groups'),
+        { timeout: 10_000 },
+      )
+      await editor.getByRole('button', { name: /^保存/ }).first().click()
+      const request = await requestPromise
+      const body = request.postDataJSON()
+      const group = (body.groups ?? []).find((item) => item.id === 'g-groups-a')
+      assert.ok(group, `保存请求里没有目标分组：${JSON.stringify((body.groups ?? []).map((item) => item.id))}`)
+      assert.equal(group.apiKey, undefined, '没有改动 Key 时保存仍回传了 apiKey')
+      for (const key of group.apiKeys ?? []) {
+        assert.equal(key.apiKey, undefined, '没有改动 Key 时保存仍回传了 Key 明文')
+      }
+      assert.doesNotMatch(JSON.stringify(body), /edit-main-4321/, '保存请求里带了原 Key 明文')
+      await editor.waitFor({ state: 'hidden', timeout: 5_000 })
+
+      const stored = (await api(wsBase, token, '/api/workstation/profiles')).profiles.find((p) => p.id === 'p-groups')
+      const saved = stored?.groups?.find((g) => g.id === 'g-groups-a')
+      assert.equal(saved?.apiKeyMasked, ORIGINAL, '没有改动 Key 时保存把 Key 改掉了')
+      await closeSettings(page)
+    })
+
+desktop('[MODEL-16] 从分组行铅笔改倍率保存：编辑器关闭、只改这个分组，其它分组与账号不变', async (page) => {
+      // 约定同 [MODEL-14]：分组行铅笔 aria-label「编辑分组 {分组名}」，编辑界面根节点 [data-group-editor]，
+      // 底部「保存分组」只提交这一个分组；保存后编辑器关闭，不需要再点账号级的保存按钮。
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '分组编辑账号' }).first()
+      await accountRow.waitFor({ timeout: 10_000 })
+      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+      const card = dialog.locator('[data-group-card="g-groups-b"]')
+      await card.waitFor({ timeout: 10_000 })
+
+      const snapshotOf = async () =>
+        (await api(wsBase, token, '/api/workstation/profiles')).profiles.find((p) => p.id === 'p-groups')
+      const before = await snapshotOf()
+      const beforeGroup = before.groups.find((g) => g.id === 'g-groups-b')
+      assert.equal(beforeGroup?.multiplier, 0.8, '夹具的渠道乙倍率应为 0.8')
+
+      const pencil = card.getByRole('button', { name: '编辑分组 渠道乙', exact: true })
+      assert.equal(await pencil.count(), 1, '分组行没有「编辑分组 渠道乙」铅笔按钮')
+      await pencil.click()
+      const editor = dialog.locator('[data-group-editor]').first()
+      await editor.waitFor({ state: 'visible', timeout: 5_000 })
+
+      // 倍率输入沿用分组编辑器的 id 约定（group-multiplier-<分组 id>），与账号编辑里的同一个界面一致。
+      const multiplier = editor.locator('[id^="group-multiplier-"]').first()
+      assert.equal(await multiplier.count(), 1, '分组编辑界面没有倍率输入')
+      await multiplier.fill('1.6')
+
+      const puts = []
+      const onRequest = (req) => {
+        if (req.method() === 'PUT' && req.url().includes('/api/workstation/profiles/p-groups')) puts.push(req)
+      }
+      page.on('request', onRequest)
+      const requestPromise = page.waitForRequest(
+        (req) => req.method() === 'PUT' && req.url().includes('/api/workstation/profiles/p-groups'),
+        { timeout: 10_000 },
+      )
+      await editor.getByRole('button', { name: /^保存/ }).first().click()
+      await requestPromise
+      await editor.waitFor({ state: 'hidden', timeout: 5_000 })
+      assert.equal(
+        await dialog.getByRole('button', { name: /保存账号|下一步/ }).count(),
+        0,
+        '保存分组后还需要再点账号级保存按钮',
+      )
+      assert.equal(
+        await card.getByRole('button', { name: '编辑分组 渠道乙', exact: true }).count(),
+        1,
+        '保存后没有回到分组列表',
+      )
+      await page.waitForTimeout(800)
+      page.off('request', onRequest)
+      assert.equal(puts.length, 1, `保存分组只应发出一次保存请求，实际 ${puts.length} 次`)
+
+      const after = await snapshotOf()
+      const afterGroup = after.groups.find((g) => g.id === 'g-groups-b')
+      assert.equal(afterGroup?.multiplier, 1.6, '分组倍率没有保存')
+      assert.equal(after.name, before.name, '保存分组改动了账号名称')
+      assert.equal(after.baseUrl, before.baseUrl, '保存分组改动了账号 Base URL')
+      assert.deepEqual(after.models, before.models, '保存分组改动了账号的模型列表')
+      assert.equal(after.defaultModel, before.defaultModel, '保存分组改动了账号默认模型')
+      const pick = (group) => ({
+        name: group.name,
+        kind: group.kind,
+        apiKeyMasked: group.apiKeyMasked,
+        models: group.models,
+        defaultModel: group.defaultModel,
+        multiplier: group.multiplier,
+        price: group.price,
+        modelMap: group.modelMap,
+      })
+      for (const id of ['g-groups-a', 'g-groups-c']) {
+        assert.deepEqual(
+          pick(after.groups.find((g) => g.id === id)),
+          pick(before.groups.find((g) => g.id === id)),
+          `同一账号下的其它分组 ${id} 被改动`,
+        )
+      }
+      await closeSettings(page)
+    })
 }
