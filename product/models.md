@@ -44,6 +44,6 @@
 
 自由：铅笔的位置与分组行的版式、编辑界面是展开在行内还是弹层、掩码输入的具体视觉。
 
-验收测试：packages/server/test/model-map.acceptance.test.ts、[MODEL-10]、[MODEL-11]
+验收测试：packages/server/test/model-map.acceptance.test.ts、[MODEL-10]、[MODEL-11]、[MODEL-14]、[MODEL-15]、[MODEL-16]
 
 验收测试：packages/server/test/model-pricing.acceptance.test.ts、[MODEL-2]、[MODEL-5]、[MODEL-6]、[MODEL-8]
