@@ -57,6 +57,10 @@ export function Popover({
     [openProp, onOpenChange],
   )
   const close = useCallback(() => setOpen(false), [setOpen])
+  // 触发器在 Anchor 里、没走 RPopover.Trigger，Radix 不会把「触发器自己的点击/焦点」当成层内：
+  // 点已展开的 Combobox 输入框会让弹层被同一次点击收起。这里按 Trigger 的语义手动排除。
+  const isAnchorTarget = (target: EventTarget | null) =>
+    target instanceof Node && !!anchorRef.current?.contains(target)
 
   return (
     <RPopover.Root open={open} onOpenChange={setOpen} modal={false}>
@@ -104,10 +108,17 @@ export function Popover({
               e.preventDefault()
               return
             }
+            if (isAnchorTarget(e.target)) {
+              e.preventDefault()
+              return
+            }
             pointerDownOutside.current = true
           }}
           onFocusOutside={(e) => {
             if (useFeedbackStore.getState().active) e.preventDefault()
+            // 触发器自身的 focusin 不算「焦点到了层外」：打开弹层的那个 focusin 冒泡到 document 时
+            // 监听已挂上，会被当成层外焦点，弹层开完立刻收起（反馈1126#05）。
+            if (isAnchorTarget(e.target)) e.preventDefault()
           }}
           onInteractOutside={(e) => {
             if (useFeedbackStore.getState().active) {

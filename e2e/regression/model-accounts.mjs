@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -1411,4 +1411,48 @@ desktop('分组编辑器：删光映射项保存后，重开不再出现、存�
       await reopen()
       assert.equal(await dialog.locator('[data-model-map-item]').count(), 0, '重开后被删的映射项又出现了')
     })
+
+desktop('Combobox 点一次输入框就展开候选，选中写入（反馈1126#05 映射与单价）', async (page) => {
+      await openSession(page, 'model-map')
+      await waitModelReady(page)
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      await dialog.getByRole('button', { name: /编辑 映射账号/ }).first().click()
+      await page.waitForTimeout(300)
+      await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
+      await page.waitForTimeout(300)
+      await page.getByRole('button', { name: /自动拉取模型/ }).click()
+      await dialog.getByText('claude-sonnet-5-5', { exact: true }).first().waitFor({ timeout: 15_000 })
+
+      // 映射表的上游 id：点一次输入框就展开候选（不靠聚焦或方向键）。
+      await dialog.getByRole('button', { name: '添加映射' }).click()
+      const upstream = dialog.locator('[data-model-map-item]').first().getByLabel('上游 id')
+      await upstream.click()
+      await page.waitForTimeout(200)
+      assert.equal(await upstream.getAttribute('aria-expanded'), 'true', '点上游 id 输入框没有展开候选')
+      assert.ok((await page.getByRole('menuitem').count()) > 0, '上游 id 候选列表为空')
+      // 已展开时再点不应收起。
+      await upstream.click()
+      await page.waitForTimeout(200)
+      assert.equal(await upstream.getAttribute('aria-expanded'), 'true', '已展开时再点输入框把候选收起了')
+      await page.getByRole('menuitem', { name: 'claude-sonnet-5-5', exact: true }).click()
+      await page.waitForTimeout(200)
+      assert.equal(await upstream.inputValue(), 'claude-sonnet-5-5', '选中候选没有写进上游 id')
+      assert.equal(await upstream.getAttribute('aria-expanded'), 'false', '选中候选后下拉没有收起')
+      assert.equal(await page.locator('.popover-panel').count(), 0, '选中候选后候选面板还挂着')
+      assert.ok(await upstream.evaluate((el) => el === document.activeElement), '选中候选后焦点不在输入框')
+
+      // 自定义单价：同样点一次输入框就展开，点候选写入。
+      const priceInput = page.getByRole('combobox', { name: '自定义单价模型' })
+      await priceInput.click()
+      await page.waitForTimeout(200)
+      assert.equal(await priceInput.getAttribute('aria-expanded'), 'true', '点自定义单价输入框没有展开候选')
+      const priceOptions = page.getByRole('menuitem')
+      assert.ok((await priceOptions.count()) > 0, '自定义单价候选列表为空')
+      const picked = (await priceOptions.first().innerText()).trim()
+      await priceOptions.first().click()
+      await page.waitForTimeout(200)
+      assert.equal(await priceInput.inputValue(), picked, '选中候选没有写进自定义单价模型')
+      assert.equal(await priceInput.getAttribute('aria-expanded'), 'false', '自定义单价选中后下拉没有收起')
+    })
+
 }

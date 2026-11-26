@@ -1,6 +1,6 @@
 # 账号与模型（设置）
 
-> 更新：2026-11-25。设计原则见 [design.md](../design.md) 的 P21；根因见 [feedback-ledger.md](../feedback-ledger.md) 的 R59/R60/R42/R43/R37/R72/R81。协议字段见 `packages/protocol/src/index.ts`。
+> 更新：2026-11-26。设计原则见 [design.md](../design.md) 的 P21；根因见 [feedback-ledger.md](../feedback-ledger.md) 的 R59/R60/R42/R43/R37/R72/R81。协议字段见 `packages/protocol/src/index.ts`。
 
 ## 归属：工作站账号级（反馈12#01 · R59）
 
@@ -38,7 +38,7 @@
 
 ## 下拉与候选列表（反馈10#06 / R37、R01）
 
-- 所有下拉都走 `ui/MenuSelect`（设置里的 `Controls.Select` 也是它的包装）；可输入 + 候选的模型 ID 输入走 `ui/Combobox`（分组自定义单价、预算按模型）。
+- 所有下拉都走 `ui/MenuSelect`（设置里的 `Controls.Select` 也是它的包装）；可输入 + 候选的模型 ID 输入走 `ui/Combobox`（分组自定义单价、预算按模型）：点输入框一次就展开候选（触发器自身的点击/焦点不算点到层外），选中后收起并把焦点还给输入框。
 - `scripts/ui-audit.mjs` 新增 `native-datalist`、`native-input-list`，与既有的 `native-select` 一样在 `ui/` 以外直接失败，不设白名单例外。
 
 ## 额度交接与预算阻止（反馈0220#02 / R72）
