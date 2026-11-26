@@ -1771,6 +1771,23 @@ desktop('分组编辑：更换 Key 只改分组行显示的那个，没有 Key �
       assert.equal(live?.disabled, undefined, '显示的 Key 被停用了')
       assert.equal(off?.apiKeyMasked, 'reg-****-off', '停用的 Key 被改掉了')
       assert.equal(off?.disabled, true, '停用的 Key 被重新启用')
+
+      // 没有 Key 的分组：点铅笔后直接是输入框，没有空的可点击框。
+      const emptyCard = dialog.locator('[data-group-card="g-keypick-empty"]')
+      await emptyCard.waitFor({ timeout: 10_000 })
+      await emptyCard.getByRole('button', { name: '编辑分组 无 Key', exact: true }).click()
+      const emptyEditor = dialog.locator('[data-group-editor]').first()
+      await emptyEditor.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.equal(
+        await emptyEditor.locator('[data-group-key-mask]').count(),
+        0,
+        '没有 Key 时仍出现可点击的 Key 框',
+      )
+      const emptyInput = emptyEditor.locator('input[type="password"]').first()
+      await emptyInput.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.ok(await emptyInput.evaluate((el) => el === document.activeElement), '没有 Key 时输入框没有聚焦')
+      await emptyEditor.getByRole('button', { name: '取消', exact: true }).click()
+      await emptyEditor.waitFor({ state: 'hidden', timeout: 5_000 })
       await closeSettings(page)
     })
 }

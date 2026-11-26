@@ -87,6 +87,8 @@ export function GroupEditor({
   // 未修改 Key 时保存不会回传 apiKey，服务端保留原值（反馈10#05 / R39，MODEL-15）。
   const [editingKey, setEditingKey] = useState(!existing)
   const keyMask = existing?.apiKeyMasked?.trim()
+  // 没有可显示的 Key（既无掩码，也不沿用账号 Key）时始终是输入状态，避免只剩一个空的可点击框。
+  const hasKey = !!(apiKey || keyMask || existing?.inheritedKey)
   const draftMask = (key: string) =>
     key.length <= 8 ? '****' : `${key.slice(0, 4)}****${key.slice(-4)}`
   const shownMask = apiKey
@@ -334,7 +336,7 @@ export function GroupEditor({
           />
         </SettingRow>
         <SettingRow label="分组 Key" stacked wide>
-          {existing && !editingKey ? (
+          {hasKey && !editingKey ? (
             <button
               data-raw-button
               type="button"
