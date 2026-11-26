@@ -16,6 +16,7 @@ import { Spinner } from '../../ui/Spinner'
 import { SettingRow } from '../../ui/SettingRow'
 import { api } from '../../../lib/api'
 import { cn } from '../../../lib/cn'
+import { nodeContains } from '../../../lib/overlay'
 import { selectLatestModels } from '../../../lib/modelSelection'
 import type { HostConfig } from '../../../lib/types'
 import { Button, IconButton } from '../../ui/Button'
@@ -79,13 +80,20 @@ export function GroupEditor({
   const [name, setName] = useState(existing?.name ?? '')
   const [kind, setKind] = useState<ProviderKind>(existing?.kind ?? profileKind)
   const [apiKey, setApiKey] = useState('')
+  const [keyInput, setKeyInput] = useState('')
   const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? '')
   const [showKey, setShowKey] = useState(false)
-  // 已有 Key 时不渲染明文输入框，只显示掩码；点「更换 Key」才进入输入状态。
-  // 未修改 Key 时保存不会回传 apiKey，服务端保留原值（反馈10#05 / R39）。
+  // 已有 Key 只显示掩码；点掩码进入输入状态，回车/确认写入草稿，Esc 或点到外面放弃。
+  // 未修改 Key 时保存不会回传 apiKey，服务端保留原值（反馈10#05 / R39，MODEL-15）。
   const [editingKey, setEditingKey] = useState(!existing)
-  const maskedKey = existing?.apiKeyMasked?.trim()
-  const keyLast4 = maskedKey?.match(/([^*\s]{4})$/)?.[1]
+  const keyMask = existing?.apiKeyMasked?.trim()
+  const draftMask = (key: string) =>
+    key.length <= 8 ? '****' : `${key.slice(0, 4)}****${key.slice(-4)}`
+  const shownMask = apiKey
+    ? draftMask(apiKey)
+    : existing?.inheritedKey && !keyMask
+      ? '沿用账号 Key'
+      : keyMask || ''
   const [rows, setRows] = useState<ModelRow[]>(() => rowsFromDraft(existing))
   /** 独立的模型映射列表：上游 id → 模型名（MODEL-11）。 */
   const [mapRows, setMapRows] = useState<ModelMapRow[]>(() => mapRowsFromDraft(existing))
@@ -104,6 +112,27 @@ export function GroupEditor({
   const [longContext, setLongContext] = useState<'auto' | '1m' | '200k'>(
     existing?.longContext === undefined ? 'auto' : existing.longContext ? '1m' : '200k',
   )
+
+  const enterKeyEdit = () => {
+    setEditingKey(true)
+    setKeyInput('')
+    setShowKey(false)
+  }
+
+  const cancelKeyEdit = () => {
+    setEditingKey(false)
+    setKeyInput('')
+    setShowKey(false)
+  }
+
+  const commitKeyEdit = () => {
+    const next = keyInput.trim()
+    if (!next) return
+    setApiKey(next)
+    setEditingKey(false)
+    setKeyInput('')
+    setShowKey(false)
+  }
 
   /** 填完整的映射项：两边都填了才生效，留空/未填完整的项保存时忽略。 */
   const completeMap = useMemo(
@@ -277,7 +306,7 @@ export function GroupEditor({
   }
 
   return (
-    <div className="rounded-xl border border-border-strong/60 bg-bg/40 p-3">
+    <div data-group-editor="" className="rounded-xl border border-border-strong/60 bg-bg/40 p-3">
       <div className="mb-2 flex items-center gap-1.5">
         <Layers size={13} className="text-text-soft" />
         <span className="text-[13px] font-medium">
@@ -306,47 +335,60 @@ export function GroupEditor({
         </SettingRow>
         <SettingRow label="分组 Key" stacked wide>
           {existing && !editingKey ? (
-            <div className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5">
+            <button
+              data-raw-button
+              type="button"
+              onClick={enterKeyEdit}
+              data-group-key-mask=""
+              className="flex h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-left transition-colors hover:border-border-strong hover:bg-[var(--t-bg-hover)]"
+            >
               <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-text-soft">
-                {existing.inheritedKey && !maskedKey
-                  ? '沿用账号 Key'
-                  : `已保存 · ••••${keyLast4 ?? '••••'}`}
+                {shownMask}
               </span>
-              <button data-raw-button
-                type="button"
-                onClick={() => {
-                  setEditingKey(true)
-                  setApiKey('')
-                }}
-                className="shrink-0 rounded px-1 text-[12px] text-muted transition-colors hover:bg-[var(--t-bg-hover)] hover:text-text"
-              >
-                更换 Key
-              </button>
-            </div>
+            </button>
           ) : (
-            <div className="relative">
+            <div
+              className="relative"
+              onBlur={(e) => {
+                if (!existing) return
+                if (!nodeContains(e.currentTarget, e.relatedTarget)) cancelKeyEdit()
+              }}
+            >
               <input
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
+                value={existing ? keyInput : apiKey}
+                onChange={(e) =>
+                  existing ? setKeyInput(e.target.value) : setApiKey(e.target.value)
+                }
+                onKeyDown={(e) => {
+                  if (!existing) return
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    commitKeyEdit()
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    cancelKeyEdit()
+                  }
+                }}
                 type={showKey ? 'text' : 'password'}
                 placeholder={existing ? '粘贴新的 Key' : 'sk-…'}
                 spellCheck={false}
                 autoComplete="off"
-                className={cn(inputCls, 'pr-9 font-mono text-[13px]')}
+                autoFocus={!!existing}
+                className={cn(inputCls, 'pr-16 font-mono text-[13px]')}
               />
               <span className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
                 {existing && (
-                  <button data-raw-button
-                    type="button"
-                    onClick={() => {
-                      setEditingKey(false)
-                      setApiKey('')
-                      setShowKey(false)
-                    }}
-                    className="rounded px-1 text-[12px] text-muted transition-colors hover:bg-[var(--t-bg-hover)] hover:text-text"
+                  <IconButton
+                    size="sm"
+                    onClick={commitKeyEdit}
+                    label="确认 Key"
+                    disabled={!keyInput.trim()}
+                    className="size-7 [&_svg]:size-[13px]"
                   >
-                    取消
-                  </button>
+                    <Check size={13} />
+                  </IconButton>
                 )}
                 <IconButton
                   size="sm"
@@ -509,9 +551,6 @@ export function GroupEditor({
           {fetching ? <Spinner size={12} /> : <RefreshCw size={12} />}
           自动拉取模型
         </Button>
-        {existing && (
-          <span className="text-[13px] text-muted">留空 Key 时使用已保存的 Key</span>
-        )}
       </div>
       {fetchError && (
         <p className="mt-1.5 flex items-start gap-1 text-[13px] leading-4 text-danger">

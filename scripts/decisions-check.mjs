@@ -558,9 +558,16 @@ const DECISIONS = [
   {
     id: 'profile-group-single-key',
     source: '反馈1323#02（2026-11-11 原话「每个分组只会有一个key，不需要拖动」）',
-    decision: '分组只显示一个 Key（掩码 + 状态，可测试/更换/删除），无拖动、故障切换、轮询、添加 Key 与 Key/模型数量；旧多 Key 保留不显示',
-    files: [F.profileKeysPanel],
-    need: [/group\.keys\.find\(\(key\) => !key\.disabled\)/, /data-key-replace/, /data-key-delete/, /keys\.filter\(\(key\) => key\.id !== shown\?\.id\)/],
+    decision:
+      '分组只显示一个 Key（掩码 + 状态，可测试/删除；更换 Key 走分组行铅笔打开的分组编辑界面），无拖动、故障切换、轮询、添加 Key 与 Key/模型数量；旧多 Key 保留不显示',
+    files: [F.profileKeysPanel, 'packages/web/src/components/settings/profiles/GroupEditor.tsx'],
+    need: [
+      /group\.keys\.find\(\(key\) => !key\.disabled\)/,
+      /data-key-masked=/,
+      /data-key-delete/,
+      /group\.keys\.filter\(\(key\) => key\.id !== shown\.id\)/,
+      /data-group-key-mask/,
+    ],
     deny: [/拖动 Key/, /故障切换/, /轮询/, /添加 Key/, /GripVertical/, /keyStrategy/],
   },
   {

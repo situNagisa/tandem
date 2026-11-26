@@ -62,6 +62,7 @@ import {
   defaultGroupDraft,
   emptyForm,
   groupBaseUrlPlaceholder,
+  groupDraftOf,
   groupInputOf,
   inputCls,
   keyInputOf,
@@ -127,6 +128,8 @@ export function ProfilesSection() {
   const [expandedProfile, setExpandedProfile] = useState<string | null>(null)
   const [groups, setGroups] = useState<GroupDraft[]>([])
   const [groupEditor, setGroupEditor] = useState<{ index: number | 'new' } | null>(null)
+  /** 账号展开后从分组行铅笔打开的分组编辑（只改这一个分组）。 */
+  const [inlineGroup, setInlineGroup] = useState<{ profileId: string; groupId: string } | null>(null)
   const lastAutoFetch = useRef('')
   const fetchInFlight = useRef(false)
 
@@ -172,6 +175,7 @@ export function ProfilesSection() {
     setShowAdvanced(false)
     setGroups([])
     setGroupEditor(null)
+    setInlineGroup(null)
     lastAutoFetch.current = ''
   }
 
@@ -205,21 +209,7 @@ export function ProfilesSection() {
     setShowAdvanced(!!p.baseUrl && p.baseUrl !== brand?.baseUrl)
     setGroups(
       p.groups?.length
-        ? p.groups.map((g) => ({
-            id: g.id,
-            name: g.name,
-            kind: g.kind ?? p.kind,
-            apiKey: '',
-            apiKeyMasked: g.apiKeyMasked,
-            baseUrl: g.baseUrl ?? '',
-            models: g.models,
-            defaultModel: g.defaultModel || g.models[0] || '',
-            ...(g.multiplier !== undefined ? { multiplier: g.multiplier } : {}),
-            ...(g.price ? { price: { ...g.price } } : {}),
-            ...(typeof g.longContext === 'boolean' ? { longContext: g.longContext } : {}),
-            ...(g.fallbackGroupIds?.length ? { fallbackGroupIds: [...g.fallbackGroupIds] } : {}),
-            ...(g.modelMap ? { modelMap: { ...g.modelMap } } : {}),
-          }))
+        ? p.groups.map((g) => groupDraftOf(p, g))
         : [
             // 老账号没有分组：展示为一个隐式分组，保存时迁移为显式分组
             {
@@ -479,6 +469,53 @@ export function ProfilesSection() {
       setError(err instanceof Error ? err.message : '保存失败')
     } finally {
       setSaving(false)
+    }
+  }
+
+  /** 分组行铅笔保存：只替换这一个分组，其它分组与账号设置原样带回（MODEL-16）。 */
+  const saveGroup = async (p: Profile, group: ProfileGroup, draft: GroupDraft) => {
+    if (!host) return
+    const nextKey = draft.apiKey.trim()
+    const groups: ProfileGroupInput[] = (p.groups ?? []).map((item) => {
+      if (item.id !== group.id) return groupInputOf(item)
+      const prev = groupInputOf(item)
+      const first = item.keys[0]
+      const apiKeys = nextKey
+        ? [
+            {
+              ...(first?.id ? { id: first.id } : {}),
+              ...(first?.label ? { label: first.label } : {}),
+              apiKey: nextKey,
+            },
+            ...item.keys.slice(1).map(keyInputOf),
+          ]
+        : prev.apiKeys
+      return {
+        ...prev,
+        name: draft.name,
+        kind: draft.kind,
+        ...(draft.baseUrl.trim() ? { baseUrl: draft.baseUrl.trim() } : {}),
+        models: draft.models,
+        defaultModel: draft.defaultModel,
+        ...(draft.multiplier !== undefined ? { multiplier: draft.multiplier } : {}),
+        ...(draft.price ? { price: draft.price } : {}),
+        ...(typeof draft.longContext === 'boolean' ? { longContext: draft.longContext } : {}),
+        ...(draft.fallbackGroupIds?.length
+          ? { fallbackGroupIds: draft.fallbackGroupIds.filter((id) => id !== group.id) }
+          : {}),
+        modelMap: draft.modelMap ?? {},
+        ...(apiKeys ? { apiKeys } : {}),
+      }
+    })
+    try {
+      const input = profileInputOf(p, groups)
+      if (account) await workstationApi.updateProfile(account.centerUrl, account.accessToken, p.id, input)
+      else await api.updateProfile(host, p.id, input)
+      await refreshProfiles(host.id)
+      setInlineGroup(null)
+      toast('分组已保存', 'success')
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '保存分组失败', 'error')
     }
   }
 
@@ -1061,40 +1098,66 @@ export function ProfilesSection() {
                     <div className="border-t border-border px-3 pb-3 pt-2">
                       {groupCount ? (
                         <div className="space-y-1">
-                          {p.groups?.map((g) => (
-                            <div
-                              key={g.id}
-                              data-setting-id="profiles.group-key"
-                              data-group-card={g.id}
-                              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-bg/40 px-2 py-1"
-                            >
-                              <span className="max-w-[45%] min-w-0 shrink-0 truncate text-[13px] text-text">
-                                {g.name}
-                              </span>
-                              <span className="shrink-0 rounded border border-border px-1 text-[12px] text-muted">
-                                {GROUP_KIND_LABELS[g.kind ?? p.kind]}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <KeysPanel
-                                  profile={p}
-                                  group={g}
-                                  saveProfile={async (input) => {
-                                    if (account) {
-                                      await workstationApi.updateProfile(account.centerUrl, account.accessToken, p.id, input)
-                                    } else {
-                                      await api.updateProfile(host, p.id, input)
-                                    }
-                                    await refreshProfiles(host.id)
-                                  }}
-                                  testProfile={(groupId, keyId) =>
-                                    account
-                                      ? workstationApi.testProfile(account.centerUrl, account.accessToken, p.id, groupId, keyId)
-                                      : api.testProfile(host, p.id, groupId, keyId)
-                                  }
+                          {p.groups?.map((g) =>
+                            inlineGroup?.profileId === p.id && inlineGroup.groupId === g.id ? (
+                              <div key={g.id} className="py-1">
+                                <GroupEditor
+                                  host={host}
+                                  kind={p.kind}
+                                  profileId={p.id}
+                                  profileBaseUrl={p.baseUrl}
+                                  existing={groupDraftOf(p, g)}
+                                  siblingGroups={(p.groups ?? [])
+                                    .filter((item) => item.id !== g.id)
+                                    .map((item) => ({ id: item.id, name: item.name }))}
+                                  onCancel={() => setInlineGroup(null)}
+                                  onSave={(draft) => void saveGroup(p, g, draft)}
                                 />
                               </div>
-                            </div>
-                          ))}
+                            ) : (
+                              <div
+                                key={g.id}
+                                data-setting-id="profiles.group-key"
+                                data-group-card={g.id}
+                                className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-bg/40 px-2 py-1"
+                              >
+                                <span className="max-w-[45%] min-w-0 shrink-0 truncate text-[13px] text-text">
+                                  {g.name}
+                                </span>
+                                <span className="shrink-0 rounded border border-border px-1 text-[12px] text-muted">
+                                  {GROUP_KIND_LABELS[g.kind ?? p.kind]}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <KeysPanel
+                                    profile={p}
+                                    group={g}
+                                    saveProfile={async (input) => {
+                                      if (account) {
+                                        await workstationApi.updateProfile(account.centerUrl, account.accessToken, p.id, input)
+                                      } else {
+                                        await api.updateProfile(host, p.id, input)
+                                      }
+                                      await refreshProfiles(host.id)
+                                    }}
+                                    testProfile={(groupId, keyId) =>
+                                      account
+                                        ? workstationApi.testProfile(account.centerUrl, account.accessToken, p.id, groupId, keyId)
+                                        : api.testProfile(host, p.id, groupId, keyId)
+                                    }
+                                  />
+                                </div>
+                                <IconButton
+                                  size="sm"
+                                  onClick={() => setInlineGroup({ profileId: p.id, groupId: g.id })}
+                                  label={`编辑分组 ${g.name}`}
+                                  tooltip="编辑"
+                                  className="size-6 [&_svg]:size-3"
+                                >
+                                  <Pencil size={11} />
+                                </IconButton>
+                              </div>
+                            ),
+                          )}
                         </div>
                       ) : (
                         <div className="flex items-center gap-2 rounded-lg bg-bg/40 px-2 py-1.5">

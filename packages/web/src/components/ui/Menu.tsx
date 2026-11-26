@@ -820,11 +820,14 @@ export function MenuSelect<T extends string>({
   const current = options.find((option) => option.value === value)
   const currentLabel = current?.label ?? placeholder ?? value
   // 可见文字必须包含在无障碍名称里（axe label-content-name-mismatch）：
-  // 有字段名时拼成「字段名：当前值」，没有字段名则直接读可见值。
-  const triggerLabel =
-    ariaLabel && (typeof currentLabel === 'string' || typeof currentLabel === 'number')
+  // 有字段名时拼成「字段名：当前值」，没有字段名则直接读可见值（combobox 不能从内容取名）。
+  const triggerLabel = ariaLabel
+    ? typeof currentLabel === 'string' || typeof currentLabel === 'number'
       ? `${ariaLabel}：${currentLabel}`
       : ariaLabel
+    : typeof currentLabel === 'string' || typeof currentLabel === 'number'
+      ? String(currentLabel)
+      : undefined
   return (
     <Menu
       aria-label={ariaLabel}
@@ -833,6 +836,7 @@ export function MenuSelect<T extends string>({
       trigger={({ open }) => (
         <button
           type="button"
+          role="combobox"
           disabled={disabled}
           aria-label={triggerLabel}
           aria-expanded={open}

@@ -133,6 +133,25 @@ export function groupBaseUrlPlaceholder(kind: ProviderKind): string {
   }
 }
 
+/** 把已保存的分组还原成编辑器的草稿（账号编辑与分组行铅笔共用）。 */
+export function groupDraftOf(profile: Profile, group: ProfileGroup): GroupDraft {
+  return {
+    id: group.id,
+    name: group.name,
+    kind: group.kind ?? profile.kind,
+    apiKey: '',
+    apiKeyMasked: group.apiKeyMasked,
+    baseUrl: group.baseUrl ?? '',
+    models: group.models,
+    defaultModel: group.defaultModel || group.models[0] || '',
+    ...(group.multiplier !== undefined ? { multiplier: group.multiplier } : {}),
+    ...(group.price ? { price: { ...group.price } } : {}),
+    ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
+    ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: [...group.fallbackGroupIds] } : {}),
+    ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
+  }
+}
+
 export function groupInputOf(group: ProfileGroup): ProfileGroupInput {
   return {
     id: group.id,
