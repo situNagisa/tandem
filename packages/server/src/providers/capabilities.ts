@@ -407,3 +407,16 @@ export const ANTHROPIC_THINKING_BUDGETS: Partial<Record<ReasoningEffort, number>
   high: 16384,
   max: 32000,
 };
+
+/**
+ * 历史回复里要原样带回的思考凭证：按上游家族决定字段名。
+ * DeepSeek（OpenAI 兼容）要 reasoning_content；Gemini 3 要 tool_calls 的 thought_signature。
+ */
+export function reasoningReplayFor(
+  kind: ProviderKind,
+  model: string,
+): 'reasoning_content' | 'thought_signature' | undefined {
+  if (kind === 'gemini') return 'thought_signature';
+  if ((kind === 'openai' || kind === 'openai-compatible') && /^deepseek/i.test(model)) return 'reasoning_content';
+  return undefined;
+}

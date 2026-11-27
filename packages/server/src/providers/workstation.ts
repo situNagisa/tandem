@@ -35,6 +35,16 @@ export async function streamViaWorkstation(req: StreamRequest): Promise<StreamRe
             if (event.block.type === 'tool_use') inputBuf.set(event.index, '');
             break;
           }
+          case 'block_final': {
+            const block = req.blocks[event.index];
+            if (block?.type === 'thinking') {
+              if (event.signature !== undefined) block.signature = event.signature;
+              if (event.redacted !== undefined) block.redacted = event.redacted;
+            } else if (block?.type === 'tool_use' && event.thoughtSignature !== undefined) {
+              block.thoughtSignature = event.thoughtSignature;
+            }
+            break;
+          }
           case 'text': {
             const block = req.blocks[event.index];
             if (block?.type === 'text' || block?.type === 'thinking') {
