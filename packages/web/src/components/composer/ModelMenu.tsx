@@ -15,6 +15,7 @@ import { formatTokens } from '../../lib/format'
 import { prettyModel, shortModelName } from '../../lib/modelName'
 import { groupName, profileModelGroups } from '../../lib/profileModels'
 import { rankRecentModels } from '../../lib/recentModels'
+import type { ModelOutputLimit } from '../../lib/types'
 import {
   DELEGATION_META,
   DELEGATION_ORDER,
@@ -70,8 +71,8 @@ interface ModelPanelProps {
   longContextInfo?: LongContextCapability
   /** 上下文提示（如 Haiku 5.5 超 100K 价更高）。 */
   contextNote?: string
-  /** 当前模型的单次输出上限与来源（MODEL-19）；来源是默认值时标注「默认」。 */
-  outputLimit?: { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' }
+  /** 当前模型的单次输出上限与来源（MODEL-19）；没有返回时显示「未知」。 */
+  outputLimit?: ModelOutputLimit
   /** 分工与取向：与模型设置放在同一个菜单里，选择即写入当前会话。 */
   delegation: DelegationStrategy
   routeBias: RoutePreference | undefined
@@ -213,8 +214,10 @@ function useModelPanel({
         const current = !autoRoute && isCurrent(pick)
         const price = isCurrent(pick) ? prices?.[pick.model] : undefined
         const limitText =
-          current && outputLimit
-            ? `输出 ${formatTokens(outputLimit.maxOutputTokens)}${outputLimit.source === 'default' ? '（默认）' : ''}`
+          current
+            ? outputLimit
+              ? `输出 ${formatTokens(outputLimit.maxOutputTokens)}（${outputLimit.source === 'group' ? '分组' : '官方'}）`
+              : '输出 未知'
             : undefined
         const baseHint = price
           ? `${pick.model} · ${priceText(price)}`
@@ -232,22 +235,29 @@ function useModelPanel({
             hint={hint}
             onSelect={() => onSelect(pick.profileId, pick.groupId, pick.model)}
             trailing={
-              isCurrent(pick) && !price && !pricesLoading ? (
-                <button data-raw-button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label={`为 ${pick.model} 设置单价`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onPointerUp={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    onSetupPrice(pick.model, pick.groupId)
-                  }}
-                  className="pointer-events-none rounded px-0.5 text-[12px] text-muted opacity-0 outline-none transition-opacity duration-[120ms] hover:text-text group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-                >
-                  去设置
-                </button>
+              current ? (
+                <>
+                  {isCurrent(pick) && !price && !pricesLoading ? (
+                    <button data-raw-button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={`为 ${pick.model} 设置单价`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerUp={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        onSetupPrice(pick.model, pick.groupId)
+                      }}
+                      className="pointer-events-none rounded px-0.5 text-[12px] text-muted opacity-0 outline-none transition-opacity duration-[120ms] hover:text-text group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                    >
+                      去设置
+                    </button>
+                  ) : null}
+                  <span hidden data-model-output-limit="">
+                    {limitText}
+                  </span>
+                </>
               ) : undefined
             }
           >

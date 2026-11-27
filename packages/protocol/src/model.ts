@@ -190,4 +190,6 @@ export interface ModelInfo {
   maxOutputTokens?: number;
   /** 输出上限的来源：分组里的设置，或官方模型表。 */
   maxOutputTokensSource?: 'group' | 'official';
+  /** 官方模型表里这个模型名的单次输出上限，与分组是否设置无关；表里没有时不返回。 */
+  officialMaxOutputTokens?: number;
 }

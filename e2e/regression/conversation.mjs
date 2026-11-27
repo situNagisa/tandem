@@ -4368,6 +4368,30 @@ desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，�
       assert.equal(requests.length, 2, '上游拒绝后应只重试一次')
       assert.equal(requests[0].max_tokens, 128000, '首次请求应使用模型输出上限')
       assert.equal(requests[1].max_tokens, 64000, '重试应使用上游给出的最大值')
+
+      // 纠正后的值写进该分组（重开分组编辑回显，且保存进了工作站的数据）。
+      const profiles = (await api(wsBase, token, '/api/workstation/profiles')).profiles
+      const group = profiles
+        .find((item) => item.id === 'p-limit')
+        ?.groups?.find((item) => item.id === 'g-limit-reject')
+      assert.equal(
+        group?.modelCapabilities?.['claude-sonnet-5-5']?.maxOutputTokens,
+        64000,
+        '纠正后的输出上限没有写进该分组',
+      )
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
+      await accountRow.waitFor({ timeout: 10_000 })
+      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+      const card = dialog.locator('[data-group-card="g-limit-reject"]')
+      await card.waitFor({ timeout: 10_000 })
+      await card.getByRole('button', { name: '编辑分组 上限拒绝', exact: true }).click()
+      const editor = dialog.locator('[data-group-editor]').first()
+      await editor.waitFor({ state: 'visible', timeout: 5_000 })
+      const limitInput = editor.locator('input[aria-label="claude-sonnet-5-5 的输出上限"]').first()
+      await limitInput.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.equal(await limitInput.inputValue(), '64000', '重开分组编辑没有回显纠正后的输出上限')
+      await closeSettings(page)
     })
 
 desktop('思考签名经工作站代理与真实工具循环原样保存并带回上游', async (page) => {
