@@ -235,6 +235,7 @@ export function Composer({
     modelEffortNote,
     modelLongContext,
     modelContextNote,
+    modelOutputLimit,
     supportedEfforts,
     modelPrices,
     cachedPrices,
@@ -513,6 +514,7 @@ export function Composer({
           longContext={longContext}
           longContextInfo={longContextInfo}
           contextNote={modelContextNote}
+          outputLimit={modelOutputLimit}
           profilesLoading={profilesLoading}
           modelDisabled={disabled || (!sessionless && !summary)}
           modelMenuOpen={modelMenuOpen}

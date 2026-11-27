@@ -60,6 +60,7 @@ interface ComposerFooterProps {
   longContext: boolean | undefined
   longContextInfo: LongContextCapability | undefined
   contextNote: string | undefined
+  outputLimit: { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' } | undefined
   profilesLoading: boolean
   modelDisabled: boolean
   modelMenuOpen: boolean
@@ -116,6 +117,7 @@ export function ComposerFooter({
   longContext,
   longContextInfo,
   contextNote,
+  outputLimit,
   profilesLoading,
   modelDisabled,
   modelMenuOpen,
@@ -197,6 +199,7 @@ export function ComposerFooter({
             longContext={longContext}
             longContextInfo={longContextInfo}
             contextNote={contextNote}
+            outputLimit={outputLimit}
             delegation={effectiveDelegation}
             routeBias={effectiveRouteBias}
             onDelegationChange={onChangeDelegation}

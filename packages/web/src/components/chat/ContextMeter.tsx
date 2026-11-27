@@ -61,15 +61,54 @@ function AutoCompactLine({ context }: { context: ContextBreakdown }) {
 export function useContextBreakdown() {
   const hostId = useSessionView((s) => s?.hostId ?? null)
   const sessionId = useSessionView((s) => s?.sessionId ?? null)
+  const profileId = useSessionView((s) => s?.summary?.profileId ?? null)
+  const groupId = useSessionView((s) => s?.summary?.groupId ?? null)
+  const model = useSessionView((s) => s?.summary?.model ?? null)
   const live = useSessionView((s) => s?.summary?.context)
   const usage = useSessionView((s) => s?.summary?.usage)
   const messages = useSessionView((s) => s?.messages)
+  // 分组/账号的能力覆盖：保存后重拉输出上限，会话信息立刻显示新值（MODEL-19）。
+  const profiles = useAppStore((s) => (hostId ? s.runtimes[hostId]?.profiles : undefined))
+  const overrideSignature = useMemo(() => {
+    const profile = profiles?.find((item) => item.id === profileId)
+    const group = profile?.groups?.find((item) => item.id === groupId)
+    return JSON.stringify(group?.modelCapabilities ?? profile?.modelCapabilities ?? null)
+  }, [profiles, profileId, groupId])
+  const [outputLimit, setOutputLimit] = useState<
+    { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' } | undefined
+  >(undefined)
   const messageCount = messages?.length ?? 0
   const turns = useMemo(() => countTurns(messages ?? []), [messages])
   const cacheKey = hostId && sessionId ? `${hostId}:${sessionId}` : ''
   const [fetched, setFetched] = useState<ContextBreakdown | null>(() =>
     cacheKey ? (contextCache.get(cacheKey) ?? null) : null,
   )
+
+  useEffect(() => {
+    if (!hostId || !profileId || !model || model === 'auto') {
+      setOutputLimit(undefined)
+      return
+    }
+    const host = useAppStore.getState().hosts.find((h) => h.id === hostId)
+    if (!host) return
+    let cancelled = false
+    void api
+      .modelCapabilities(host, profileId, groupId ?? undefined, model)
+      .then((info) => {
+        if (cancelled) return
+        setOutputLimit(
+          info.maxOutputTokens
+            ? { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource ?? 'default' }
+            : undefined,
+        )
+      })
+      .catch(() => {
+        // 能力接口不可用时不显示输出上限
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [hostId, profileId, groupId, model, overrideSignature])
 
   useEffect(() => {
     if (!cacheKey || !sessionId || isDraftSession(sessionId)) {
@@ -117,6 +156,7 @@ export function useContextBreakdown() {
     rate,
     pct: Math.round(rate * 100),
     turns,
+    outputLimit,
   }
 }
 

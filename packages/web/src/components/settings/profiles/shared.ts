@@ -1,5 +1,6 @@
 import type {
   BalancePlatform,
+  ModelCapabilities,
   Profile,
   ProfileGroup,
   ProfileGroupInput,
@@ -77,6 +78,10 @@ export interface GroupDraft {
   fallbackGroupIds?: string[]
   /** 模型映射表：模型名 → 发给上游的模型 id。 */
   modelMap?: Record<string, string>
+  /** 分组里按模型手动覆盖的能力（当前用 maxOutputTokens 设单次输出上限）。 */
+  modelCapabilities?: Record<string, ModelCapabilities>
+  /** 拉取模型列表时上游上报的输出上限（模型名 → max_tokens）。 */
+  reportedLimits?: Record<string, number>
 }
 
 export function emptyGroupDraft(kind: ProviderKind = 'openai-compatible'): GroupDraft {
@@ -149,6 +154,8 @@ export function groupDraftOf(profile: Profile, group: ProfileGroup): GroupDraft 
     ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
     ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: [...group.fallbackGroupIds] } : {}),
     ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
+    ...(group.modelCapabilities ? { modelCapabilities: structuredClone(group.modelCapabilities) } : {}),
+    ...(group.reportedLimits ? { reportedLimits: { ...group.reportedLimits } } : {}),
   }
 }
 
@@ -165,6 +172,7 @@ export function groupInputOf(group: ProfileGroup): ProfileGroupInput {
     ...(group.price ? { price: group.price } : {}),
     ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
     ...(group.modelCapabilities ? { modelCapabilities: group.modelCapabilities } : {}),
+    ...(group.reportedLimits ? { reportedLimits: group.reportedLimits } : {}),
     ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: group.fallbackGroupIds } : {}),
     ...(group.modelMap ? { modelMap: group.modelMap } : {}),
     apiKeys: group.keys.map(keyInputOf),

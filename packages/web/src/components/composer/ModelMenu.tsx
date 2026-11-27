@@ -11,6 +11,7 @@ import { ChevronDown, Sparkles } from 'lucide-react'
 import { Spinner } from '../ui/Spinner'
 import { cn } from '../../lib/cn'
 import { EFFORT_LABEL } from '../../lib/effort'
+import { formatTokens } from '../../lib/format'
 import { prettyModel, shortModelName } from '../../lib/modelName'
 import { groupName, profileModelGroups } from '../../lib/profileModels'
 import { rankRecentModels } from '../../lib/recentModels'
@@ -69,6 +70,8 @@ interface ModelPanelProps {
   longContextInfo?: LongContextCapability
   /** 上下文提示（如 Haiku 5.5 超 100K 价更高）。 */
   contextNote?: string
+  /** 当前模型的单次输出上限与来源（MODEL-19）；来源是默认值时标注「默认」。 */
+  outputLimit?: { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' }
   /** 分工与取向：与模型设置放在同一个菜单里，选择即写入当前会话。 */
   delegation: DelegationStrategy
   routeBias: RoutePreference | undefined
@@ -106,6 +109,7 @@ function useModelPanel({
   longContext,
   longContextInfo,
   contextNote,
+  outputLimit,
   delegation,
   routeBias,
   onDelegationChange,
@@ -208,13 +212,18 @@ function useModelPanel({
         const friendly = prettyModel(pick.model)
         const current = !autoRoute && isCurrent(pick)
         const price = isCurrent(pick) ? prices?.[pick.model] : undefined
-        const hint = price
+        const limitText =
+          current && outputLimit
+            ? `输出 ${formatTokens(outputLimit.maxOutputTokens)}${outputLimit.source === 'default' ? '（默认）' : ''}`
+            : undefined
+        const baseHint = price
           ? `${pick.model} · ${priceText(price)}`
           : isCurrent(pick) && pricesLoading
             ? `${pick.model} · 单价读取中…`
             : isCurrent(pick)
               ? `${pick.model} · 该型号尚未收录官方价，可在分组里设置单价`
               : `${pick.model} · ${profile?.name ?? ''}${groupLabel ? ` › ${groupLabel}` : ''}`
+        const hint = limitText ? `${baseHint} · ${limitText}` : baseHint
         return (
           <Menu.Item
             key={`${pick.profileId}:${pick.groupId ?? ''}:${pick.model}`}
@@ -408,6 +417,7 @@ export function ModelMenu({
   longContext,
   longContextInfo,
   contextNote,
+  outputLimit,
   delegation,
   routeBias,
   onDelegationChange,
@@ -478,6 +488,7 @@ export function ModelMenu({
     longContext,
     longContextInfo,
     contextNote,
+    outputLimit,
     delegation,
     routeBias,
     onDelegationChange,

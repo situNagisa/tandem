@@ -424,6 +424,8 @@ export function ProfilesSection() {
         ? { fallbackGroupIds: g.fallbackGroupIds.filter((id) => id !== g.id) }
         : {}),
       modelMap: g.modelMap ?? {},
+      ...(g.modelCapabilities ? { modelCapabilities: g.modelCapabilities } : {}),
+      ...(g.reportedLimits ? { reportedLimits: g.reportedLimits } : {}),
     }))
     const input: ProfileInput = {
       name,
@@ -503,6 +505,8 @@ export function ProfilesSection() {
           ? { fallbackGroupIds: draft.fallbackGroupIds.filter((id) => id !== group.id) }
           : {}),
         modelMap: draft.modelMap ?? {},
+        ...(draft.modelCapabilities ? { modelCapabilities: draft.modelCapabilities } : {}),
+        ...(draft.reportedLimits ? { reportedLimits: draft.reportedLimits } : {}),
         ...(apiKeys ? { apiKeys } : {}),
       }
     })

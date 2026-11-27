@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type {
   DelegationStrategy,
   LongContextCapability,
@@ -95,8 +95,17 @@ export function useComposerModelControls({
   const [modelEffortNote, setModelEffortNote] = useState<string | undefined>(undefined)
   const [modelLongContext, setModelLongContext] = useState<LongContextCapability | undefined>(undefined)
   const [modelContextNote, setModelContextNote] = useState<string | undefined>(undefined)
+  const [modelOutputLimit, setModelOutputLimit] = useState<
+    { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' } | undefined
+  >(undefined)
   const supportedEfforts = modelEfforts ?? offlineEffortsFor(currentKind)
   const capabilitiesKey = `${currentProfileId}:${currentGroupId ?? ''}:${currentModel}`
+  // 分组/账号能力覆盖变化时重拉能力：保存分组后模型菜单与会话信息立刻显示新的输出上限（MODEL-19）。
+  const overrideSignature = useMemo(() => {
+    const profile = profiles.find((item) => item.id === currentProfileId)
+    const group = profile?.groups?.find((item) => item.id === currentGroupId)
+    return JSON.stringify(group?.modelCapabilities ?? profile?.modelCapabilities ?? null)
+  }, [profiles, currentProfileId, currentGroupId])
 
   const [priceCache, setPriceCache] = useState<
     Record<string, Record<string, ModelPriceInfo> | 'loading'>
@@ -112,6 +121,7 @@ export function useComposerModelControls({
     setModelEffortNote(undefined)
     setModelLongContext(undefined)
     setModelContextNote(undefined)
+    setModelOutputLimit(undefined)
     if (!effectiveHostId || !currentProfileId || !currentModel || autoRoute) return
     const host = useAppStore.getState().hosts.find((h) => h.id === effectiveHostId)
     if (!host) return
@@ -128,6 +138,11 @@ export function useComposerModelControls({
         setModelEffortNote(info.effortNote)
         setModelLongContext(info.longContext)
         setModelContextNote(info.contextNote)
+        setModelOutputLimit(
+          info.maxOutputTokens
+            ? { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource ?? 'default' }
+            : undefined,
+        )
       })
       .catch(() => {
         /* 能力未知时保留离线兜底档位 */
@@ -135,7 +150,7 @@ export function useComposerModelControls({
     return () => {
       cancelled = true
     }
-  }, [effectiveHostId, currentProfileId, currentGroupId, currentModel, autoRoute])
+  }, [effectiveHostId, currentProfileId, currentGroupId, currentModel, autoRoute, overrideSignature])
 
   const changeMode = (next: PermissionMode) => {
     if (sessionless) onPermissionModeChange?.(next)
@@ -317,6 +332,7 @@ export function useComposerModelControls({
     modelEffortNote,
     modelLongContext,
     modelContextNote,
+    modelOutputLimit,
     supportedEfforts,
     modelPrices,
     cachedPrices,
