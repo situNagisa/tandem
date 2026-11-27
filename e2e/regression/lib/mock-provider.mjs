@@ -645,6 +645,130 @@ export function createMockProvider() {
       return
     }
 
+    // ---------- 运行中发送（product/features/send-while-running.md CONV-8…19） ----------
+    // 魔法串只用于选定「这一轮用哪种步骤」；插队/排队消息按最后一条用户消息的文字回复。
+    if (body.stream === true) {
+      const swrMessages = body.messages ?? []
+      const swrText = (message) =>
+        typeof message?.content === 'string'
+          ? message.content
+          : (message?.content ?? [])
+              .filter((part) => part?.type === 'text')
+              .map((part) => part.text ?? '')
+              .join('\n')
+      const swrLastUser = [...swrMessages]
+        .reverse()
+        .find((message) => message.role === 'user' && swrText(message).trim())
+      const swrLatest = swrLastUser ? swrText(swrLastUser) : ''
+      const swrHas = (needle) =>
+        swrMessages.some((message) => message.role === 'user' && swrText(message).includes(needle))
+      const swrToolCount = swrMessages.filter((message) => message.role === 'tool').length
+      // 同一会话里重复发触发文本（回归重跑）时按「触发次数 vs 工具次数」判断这一步是否已经调过工具。
+      const swrTriggerCount = (needle) =>
+        swrMessages.filter((message) => message.role === 'user' && swrText(message).includes(needle)).length
+      const swrStart = () => {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive',
+        })
+      }
+      const swrChunk = (delta, finish = null) =>
+        res.write(
+          `data: ${JSON.stringify({
+            id: 'chatcmpl-swr',
+            object: 'chat.completion.chunk',
+            choices: [{ index: 0, delta, finish_reason: finish }],
+          })}\n\n`,
+        )
+      const swrDone = () => {
+        res.write(
+          `data: ${JSON.stringify({
+            id: 'chatcmpl-swr',
+            object: 'chat.completion.chunk',
+            choices: [],
+            usage: { prompt_tokens: 40, completion_tokens: 10, total_tokens: 50 },
+          })}\n\n`,
+        )
+        res.write('data: [DONE]\n\n')
+        res.end()
+      }
+      const swrSay = async (text) => {
+        swrStart()
+        swrChunk({ role: 'assistant', content: text })
+        swrChunk({}, 'stop')
+        swrDone()
+      }
+      const swrTool = async (content, command, description) => {
+        swrStart()
+        swrChunk({ role: 'assistant', content })
+        await sleep(300)
+        swrChunk({
+          tool_calls: [
+            {
+              index: 0,
+              id: `call_swr_${Date.now()}`,
+              type: 'function',
+              function: { name: 'Bash', arguments: JSON.stringify({ command, description }) },
+            },
+          ],
+        })
+        swrChunk({}, 'tool_calls')
+        swrDone()
+      }
+
+      // 慢工具有工具卡、有「已运行 Ns」，插队/排队可以在这段时间里发出。
+      if (swrHas('[#swr-step]')) {
+        if (swrLatest.includes('插队')) return swrSay(`插队已送达，继续完成：${swrLatest}`)
+        if (swrLatest.includes('排队')) return swrSay(`排队已收到：${swrLatest}`)
+        if (swrToolCount >= swrTriggerCount('[#swr-step]')) return swrSay('步骤一完成。')
+        swrStart()
+        swrChunk({ role: 'assistant', content: '第一步开始。' })
+        await sleep(400)
+        swrChunk({ content: ' 正在执行慢步骤。' })
+        await sleep(400)
+        swrChunk({
+          tool_calls: [
+            {
+              index: 0,
+              id: `call_swr_${Date.now()}`,
+              type: 'function',
+              function: { name: 'Bash', arguments: JSON.stringify({ command: 'sleep 6', description: '慢步骤' }) },
+            },
+          ],
+        })
+        swrChunk({}, 'tool_calls')
+        swrDone()
+        return
+      }
+      if (swrHas('[#swr-queue]')) {
+        if (swrLatest.includes('排队一')) return swrSay('排队一完成。')
+        if (swrLatest.includes('排队二')) return swrSay('排队二完成。')
+        if (swrLatest.includes('排队三')) return swrSay('排队三已立刻处理。')
+        if (swrToolCount >= swrTriggerCount('[#swr-queue]')) return swrSay('本轮完成。')
+        return swrTool('先跑一个慢步骤。', 'sleep 3', '排队步骤')
+      }
+      if (swrHas('[#swr-final]')) {
+        if (swrLatest.includes('插队')) return swrSay('插队作为新一轮收到。')
+        if (swrLatest.includes('排队')) return swrSay('排队作为新一轮收到。')
+        swrStart()
+        swrChunk({ role: 'assistant', content: '最后一步开始。' })
+        for (let i = 0; i < 4; i++) {
+          await sleep(400)
+          swrChunk({ content: ` 第${i + 1}段。` })
+        }
+        swrChunk({}, 'stop')
+        swrDone()
+        return
+      }
+      if (swrHas('[#swr-stop]')) {
+        if (swrLatest.includes('插队')) return swrSay('停止后先发插队。')
+        if (swrLatest.includes('排队')) return swrSay('停止后后发排队。')
+        if (swrToolCount >= swrTriggerCount('[#swr-stop]')) return swrSay('停止后本轮完成。')
+        return swrTool('开始一个很慢的步骤。', 'sleep 30', '停止步骤')
+      }
+    }
+
     // ---------- 看板 v2：卡片会话里的工具调用 ----------
     const lastRole = body.messages?.at(-1)?.role
     const userTexts = (body.messages ?? [])

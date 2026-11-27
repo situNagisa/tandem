@@ -1567,6 +1567,21 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       message('ou4', 'assistant', '仍然要看见。', { model: 'mock-1' }),
     ], { updatedAt: Date.now() - 11 * 86_400_000, unread: true }),
   ]
+  // 运行中发送（product/features/send-while-running.md CONV-8…19）：每条用例一个固定会话，
+  // 避免同一会话的历史互相干扰。触发文本里的魔法串见 ./mock-provider.mjs。
+  for (let n = 8; n <= 19; n++) {
+    sessions.push(
+      mk(
+        `swr${n}`,
+        `运行中发送 ${n}`,
+        [
+          message(`swr${n}u`, 'user', `准备第 ${n} 条：先打个招呼`),
+          message(`swr${n}a`, 'assistant', '好的。', { model: 'mock-1' }),
+        ],
+        { updatedAt: Date.now() - 45_000 - n, permissionMode: 'bypassPermissions' },
+      ),
+    )
+  }
   // 待审批会话：Host 启动时按 resumeState 恢复并重新广播权限请求，供手机审批卡走查。
   const approveAt = Date.now() - 1200
   sessions.push({
