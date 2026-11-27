@@ -136,11 +136,14 @@ export function targetElement(box: HTMLElement, target: JumpTarget): HTMLElement
   return null
 }
 
+/** 补行时一次向前/向后量的一小段行数。 */
+const LANDING_STEP = 8
+
 /**
  * 远跳之前把落点视口里会露出的行按真实内容渲染：从目标行起向后盖满视口下沿、
  * 向前盖住视口上沿（贴顶时是目标上方露出的那一条，居中时是上半屏），两端各多留
- * 第一帧那一小段（margin）。每轮按当前布局一次量完、整批标记，量出的覆盖不够再补一轮，
- * 返回按真实高度算的落点。
+ * 第一帧那一小段（margin）。一直补到这一轮没有新行要标为止；每次只量从端点往外的
+ * 一小段，不量窗口里的其余行。返回按真实高度算的落点。
  */
 export function renderLanding(box: HTMLElement, el: HTMLElement, align: JumpAlign, margin = 0): number {
   clearLanding(box)
@@ -148,25 +151,55 @@ export function renderLanding(box: HTMLElement, el: HTMLElement, align: JumpAlig
   const targetRow = el.closest<HTMLElement>('.msg-row[data-message-id]')
   const index = targetRow ? rows.indexOf(targetRow) : -1
   if (!targetRow || index < 0) return goalOf(box, el, align)
-  let goal = goalOf(box, el, align)
-  for (let round = 0; round < 3; round += 1) {
-    goal = goalOf(box, el, align)
+  targetRow.setAttribute(LANDING_ATTR, '')
+  let start = index
+  let end = index
+  for (let round = 0; round < 64; round += 1) {
+    const goal = goalOf(box, el, align)
     const base = box.scrollTop - box.getBoundingClientRect().top
-    const rects = rows.map((row) => row.getBoundingClientRect())
-    const needsBottom = goal + box.clientHeight + margin
-    let end = index
-    while (end + 1 < rows.length && rects[end]!.bottom + base < needsBottom) end += 1
-    let start = index
-    while (start > 0 && rects[start]!.top + base > goal - margin) start -= 1
     let added = false
-    for (let i = start; i <= end; i += 1) {
-      if (rows[i]!.hasAttribute(LANDING_ATTR)) continue
-      rows[i]!.setAttribute(LANDING_ATTR, '')
+    // 向后：端点这一行没盖住下沿时，往后量一小段、把这段里需要的那几行整批标上。
+    while (end + 1 < rows.length) {
+      const edge = rows[end]!.getBoundingClientRect().bottom + base
+      if (edge >= goal + box.clientHeight + margin) break
+      const chunk = rows.slice(end + 1, end + 1 + LANDING_STEP)
+      const rects = chunk.map((row) => row.getBoundingClientRect())
+      let take = chunk.length
+      for (let i = 0; i < chunk.length; i += 1) {
+        const before = i === 0 ? edge : rects[i - 1]!.bottom + base
+        if (before >= goal + box.clientHeight + margin) {
+          take = i
+          break
+        }
+      }
+      for (let i = 0; i < take; i += 1) chunk[i]!.setAttribute(LANDING_ATTR, '')
+      end += take
+      if (take === 0) break
+      added = true
+    }
+    // 向前：端点这一行没盖住上沿时，往前量一小段、整批标上。
+    while (start > 0) {
+      const edge = rows[start]!.getBoundingClientRect().top + base
+      if (edge <= goal - margin) break
+      const from = Math.max(0, start - LANDING_STEP)
+      const chunk = rows.slice(from, start)
+      const rects = chunk.map((row) => row.getBoundingClientRect())
+      let take = chunk.length
+      for (let i = chunk.length - 1; i >= 0; i -= 1) {
+        const after = i === chunk.length - 1 ? edge : rects[i + 1]!.top + base
+        if (after <= goal - margin) {
+          take = chunk.length - 1 - i
+          break
+        }
+      }
+      for (let i = chunk.length - take; i < chunk.length; i += 1) chunk[i]!.setAttribute(LANDING_ATTR, '')
+      start -= take
+      if (take === 0) break
       added = true
     }
     if (!added) return goal
   }
-  return goal
+  return goalOf(box, el, align)
 }
 
 /** 跳转结束（到达、被打断、被替换）后去掉落点渲染标记；contain-intrinsic-size 会记住真实高度。 */
