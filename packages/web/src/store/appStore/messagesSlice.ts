@@ -1,6 +1,7 @@
 import type { StoreApi } from 'zustand'
 import { api } from '../../lib/api'
 import { permissionTarget } from '../../lib/permissionLabel'
+import type { PendingSend } from '@tandem/protocol'
 import type { SessionTarget, UiMessage } from '../../lib/types'
 import { isDraftSession } from '../../lib/draftSession'
 import { connections, newId, toast, viewKeyOf } from './helpers'
@@ -11,6 +12,8 @@ export type MessagesSlice = Pick<
   AppState,
   | 'clearTurnError'
   | 'send'
+  | 'cancelPending'
+  | 'sendPendingNow'
   | 'interrupt'
   | 'retryNow'
   | 'resumePaused'
@@ -37,13 +40,19 @@ export function createMessagesSlice(
       patchView(view.hostId, view.sessionId, (a) => ({ ...a, turnError: undefined }))
     },
 
-    send: (blocks, target, route, quotes) => {
+    send: (blocks, target, route, quotes, mode) => {
       const view = viewOf(target)
       if (!view) return false
       if (isDraftSession(view.sessionId)) {
         toast('会话正在创建，请稍候', 'info')
         return false
       }
+      const wasRunning = view.running
+      // 命令与记忆指令不插队（与服务端同一口径）：运行中一律作为排队消息，也不出现插队气泡。
+      const text =
+        blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text.trim() : ''
+      const commandLike = text.startsWith('/') || text.startsWith('#记住')
+      const queueMode = wasRunning && (mode === 'queue' || commandLike)
       const conn = ensureConnection(view.hostId)
       const ok =
         conn?.send({
@@ -52,29 +61,51 @@ export function createMessagesSlice(
           content: blocks,
           ...(route ? { route } : {}),
           ...(quotes?.length ? { quotes } : {}),
+          ...(wasRunning ? { mode: queueMode ? 'queue' : 'steer' } : {}),
         }) ?? false
       if (!ok) {
         toast('Host 未连接，消息未发送', 'error')
         return false
       }
-      const wasRunning = view.running
-      const local: UiMessage = {
-        id: `local-${newId()}`,
-        role: 'user',
-        content: blocks,
-        ...(quotes?.length ? { quotes } : {}),
-        createdAt: Date.now(),
-        local: true,
-        queued: wasRunning,
+      if (queueMode) {
+        // 排队消息不进对话流：先在队列条里乐观显示，Host 推 pending 后以服务端为准
+        const queued = view.pendingSends?.queued ?? []
+        const optimistic: PendingSend = {
+          id: `local-${newId()}`,
+          content: blocks,
+          ...(quotes?.length ? { quotes } : {}),
+          createdAt: Date.now(),
+        }
+        patchView(view.hostId, view.sessionId, (a) => ({
+          ...a,
+          pendingSends: {
+            steer: a.pendingSends?.steer ?? [],
+            queued: [...(a.pendingSends?.queued ?? queued), optimistic],
+          },
+          running: true,
+          stopping: false,
+          turnError: undefined,
+          summary: a.summary ? { ...a.summary, status: 'running', updatedAt: Date.now() } : null,
+        }))
+      } else {
+        const local: UiMessage = {
+          id: `local-${newId()}`,
+          role: 'user',
+          content: blocks,
+          ...(quotes?.length ? { quotes } : {}),
+          createdAt: Date.now(),
+          local: true,
+          ...(wasRunning ? { delivery: 'pending-steer' as const } : {}),
+        }
+        patchView(view.hostId, view.sessionId, (a) => ({
+          ...a,
+          messages: [...a.messages, local],
+          running: true,
+          stopping: false,
+          turnError: undefined,
+          summary: a.summary ? { ...a.summary, status: 'running', updatedAt: Date.now() } : null,
+        }))
       }
-      patchView(view.hostId, view.sessionId, (a) => ({
-        ...a,
-        messages: [...a.messages, local],
-        running: true,
-        stopping: false,
-        turnError: undefined,
-        summary: a.summary ? { ...a.summary, status: 'running', updatedAt: Date.now() } : null,
-      }))
       if (view.summary) {
         applySessionSummary(view.hostId, {
           ...view.summary,
@@ -83,6 +114,29 @@ export function createMessagesSlice(
         })
       }
       return true
+    },
+
+    cancelPending: async (target, pendingId) => {
+      const view = viewOf(target)
+      if (!view) return undefined
+      const host = getHost(view.hostId)
+      if (!host) return undefined
+      try {
+        return await api.cancelPending(host, view.sessionId, pendingId)
+      } catch (err) {
+        toast(err instanceof Error ? err.message : '取消失败', 'error')
+        return undefined
+      }
+    },
+
+    sendPendingNow: (target, pendingId) => {
+      const view = viewOf(target)
+      if (!view) return
+      const host = getHost(view.hostId)
+      if (!host) return
+      void api.sendPendingNow(host, view.sessionId, pendingId).catch((err: unknown) => {
+        toast(err instanceof Error ? err.message : '发送失败', 'error')
+      })
     },
 
     interrupt: (target) => {

@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState, type TouchEvent as ReactTouchEvent } from 'react'
 import type { ContentBlock } from '@tandem/protocol'
-import { Check, Copy, GitFork, MoreHorizontal, PencilLine, Pin, Undo2 } from 'lucide-react'
+import { Check, Copy, GitFork, MoreHorizontal, PencilLine, Pin, SendHorizontal, Undo2 } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
+import { useUiStore } from '../../store/useUiStore'
 import { useSessionTarget, useSessionView } from '../session/SessionScope'
 import { cn } from '../../lib/cn'
 import { formatCost, formatTokens } from '../../lib/format'
@@ -145,6 +146,27 @@ export const UserMessage = memo(function UserMessage({
     setEditing(true)
   }
 
+  // 插队消息的气泡操作：复制 / 取消并编辑 / 立即插队（CONV-9、12、13）。
+  const cancelAndEdit = async () => {
+    const removed = await useAppStore.getState().cancelPending(scopeTarget, message.id)
+    if (!removed) return
+    const removedText = removed.content
+      .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
+      .map((b) => b.text)
+      .join('\n\n')
+    const images = removed.content
+      .filter((b): b is Extract<ContentBlock, { type: 'image' }> => b.type === 'image')
+      .map((b) => ({ mediaType: b.mediaType, dataBase64: b.dataBase64 }))
+    useUiStore.getState().seedPrompt(removedText, {
+      ...(images.length ? { images } : {}),
+      ...(removed.quotes?.length ? { quotes: removed.quotes } : {}),
+    })
+  }
+
+  const sendNow = () => {
+    useAppStore.getState().sendPendingNow(scopeTarget, message.id)
+  }
+
   const submitEdit = () => {
     const next = draft.trim()
     if (!next) return
@@ -260,7 +282,7 @@ export const UserMessage = memo(function UserMessage({
             </div>
           )
         )}
-        {text.trim() && !editing && (
+        {text.trim() && !editing && message.delivery !== 'pending-steer' && (
           <>
             <div className="mt-0.5 flex h-7 items-center justify-end gap-1">
               <div className="msg-actions flex items-center gap-0.5">
@@ -399,8 +421,41 @@ export const UserMessage = memo(function UserMessage({
             </div>
           </>
         )}
-        {message.queued && (
-          <div className="mt-1 text-right text-[12px] text-muted">已排队，当前回合结束后发送</div>
+        {message.delivery === 'pending-steer' && (
+          <div className="mt-0.5 flex h-7 items-center justify-end gap-0.5" data-conv-steer-actions="">
+            <IconButton
+              size="sm"
+              onClick={copyTextAll}
+              label="复制"
+              tooltip={copied ? '已复制' : '复制'}
+              className="[&_svg]:size-[12px]"
+            >
+              {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+            </IconButton>
+            <IconButton
+              size="sm"
+              onClick={() => void cancelAndEdit()}
+              label="取消并编辑"
+              tooltip="取消并编辑"
+              className="[&_svg]:size-[12px]"
+            >
+              <PencilLine size={12} />
+            </IconButton>
+            <IconButton
+              size="sm"
+              onClick={sendNow}
+              label="立即插队"
+              tooltip="立即插队"
+              className="[&_svg]:size-[12px]"
+            >
+              <SendHorizontal size={12} />
+            </IconButton>
+          </div>
+        )}
+        {message.delivery === 'steered' && (
+          <div className="mt-1 text-right text-[12px] text-muted" data-conv-steer-delivered="">
+            已插队
+          </div>
         )}
       </div>
       {rewindOpen && (

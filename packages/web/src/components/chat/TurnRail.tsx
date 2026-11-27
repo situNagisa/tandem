@@ -974,18 +974,6 @@ export function TurnRail({
               if (!dragRef.current) closePanel()
             }}
           />
-          <ol className="sr-only" data-testid="turn-readout" aria-label="轮次大纲全文">
-            {turns.map((mark) => {
-              const heat = sceneTurns[mark.turn - 1]?.heat ?? 1
-              return (
-                <li key={`${mark.turn}:${mark.id}`}>
-                  {mark.summary
-                    ? `摘要（${heatLabel(heat)}）`
-                    : `第 ${mark.no ?? mark.turn} 轮：${mark.full}（${heatLabel(heat)}）`}
-                </li>
-              )
-            })}
-          </ol>
           <span className="turn-count" aria-hidden>
             {pinnedView
               ? `仅看已固定 · ${pinnedMarks.length} 轮`
@@ -1011,6 +999,21 @@ export function TurnRail({
             </button>
           )}
         </nav>
+      )}
+      {/* 读屏用的轮次全文：只依赖轮次本身，不随可视导航（轮数不足时收起）消失。 */}
+      {turns.length > 0 && (
+        <ol className="sr-only" data-testid="turn-readout" aria-label="轮次大纲全文">
+          {turns.map((mark) => {
+            const heat = sceneTurns[mark.turn - 1]?.heat ?? 1
+            return (
+              <li key={`${mark.turn}:${mark.id}`}>
+                {mark.summary
+                  ? `摘要（${heatLabel(heat)}）`
+                  : `第 ${mark.no ?? mark.turn} 轮：${mark.full}（${heatLabel(heat)}）`}
+              </li>
+            )
+          })}
+        </ol>
       )}
       {isMobile && (
         <TurnOutlineSheet

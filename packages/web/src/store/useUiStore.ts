@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { MemoryScope } from '@tandem/protocol'
+import type { ConversationQuote, MemoryScope } from '@tandem/protocol'
 import {
   DEFAULT_SESSION_FILTER,
   type GraphDirection,
@@ -103,7 +103,14 @@ interface UiState {
   toasts: Toast[]
   /** 反馈「调整」期间收起提示条，避免压住调整面板；提示改由调整工具条状态区显示。 */
   toastSuppressed: boolean
-  promptSeed: { text: string; nonce: number } | null
+  promptSeed: {
+    text: string
+    /** 取回输入框的图片（取消并编辑排队 / 插队消息时一并带回）。 */
+    images?: Array<{ mediaType: string; dataBase64: string }>
+    /** 取回输入框的引用回复条目。 */
+    quotes?: ConversationQuote[]
+    nonce: number
+  } | null
   /** 会话正文划词「回复」：把选中原文与写下的回复交给输入框，key 是发起引用的分屏会话（单窗格为 null）。 */
   convReply: { text: string; reply?: string; key: string | null; nonce: number } | null
   /** 右侧代理列表点击后，定位并展开消息流中的对应 Task 卡片。 */
@@ -199,7 +206,10 @@ interface UiState {
   dismissToast: (id: number) => void
   clearToasts: () => void
   setToastSuppressed: (suppressed: boolean) => void
-  seedPrompt: (text: string) => void
+  seedPrompt: (
+    text: string,
+    extra?: { images?: Array<{ mediaType: string; dataBase64: string }>; quotes?: ConversationQuote[] },
+  ) => void
   clearPromptSeed: () => void
   sendConvReply: (text: string, key?: string | null, reply?: string) => void
   consumeConvReply: () => void
@@ -571,7 +581,15 @@ export const useUiStore = create<UiState>((set, get) => {
     set({ toasts: [] })
   },
   setToastSuppressed: (suppressed) => set({ toastSuppressed: suppressed }),
-  seedPrompt: (text) => set({ promptSeed: { text, nonce: Date.now() } }),
+  seedPrompt: (text, extra) =>
+    set({
+      promptSeed: {
+        text,
+        ...(extra?.images?.length ? { images: extra.images } : {}),
+        ...(extra?.quotes?.length ? { quotes: extra.quotes } : {}),
+        nonce: Date.now(),
+      },
+    }),
   clearPromptSeed: () => set({ promptSeed: null }),
   sendConvReply: (text, key = null, reply) =>
     set({ convReply: { text, key, nonce: Date.now(), ...(reply ? { reply } : {}) } }),

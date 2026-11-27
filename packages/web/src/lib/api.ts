@@ -82,6 +82,7 @@ import type {
   SandboxStatus,
   SessionUsageBreakdown,
   PermissionRuleDraft,
+  PendingSend,
   PermissionRequest,
   PrActionResult,
   PrMergeMethod,
@@ -624,6 +625,18 @@ export const api = {
 
   checkpoints: (h: HostConfig, id: string) =>
     request<Checkpoint[]>(h, `/api/sessions/${encodeURIComponent(id)}/checkpoints`),
+  cancelPending: (h: HostConfig, id: string, pendingId: string) =>
+    request<PendingSend>(
+      h,
+      `/api/sessions/${encodeURIComponent(id)}/pending/${encodeURIComponent(pendingId)}/cancel`,
+      { method: 'POST' },
+    ),
+  sendPendingNow: (h: HostConfig, id: string, pendingId: string) =>
+    request<void>(
+      h,
+      `/api/sessions/${encodeURIComponent(id)}/pending/${encodeURIComponent(pendingId)}/send-now`,
+      { method: 'POST' },
+    ),
   rewind: (h: HostConfig, id: string, input: RewindInput) =>
     request<Session>(h, `/api/sessions/${encodeURIComponent(id)}/rewind`, {
       method: 'POST',

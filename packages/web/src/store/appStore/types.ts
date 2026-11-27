@@ -128,7 +128,16 @@ export interface AppState {
     target?: SessionTarget,
     route?: import('@tandem/protocol').TurnRouteOverride,
     quotes?: import('@tandem/protocol').ConversationQuote[],
+    /** 运行中发送：缺省为插队（Enter），'queue' 为排队（Ctrl+Enter）。 */
+    mode?: 'steer' | 'queue',
   ) => boolean
+  /** 取消一条待送达消息（取消并编辑 / 编辑 / 删除），返回内容供回填输入框。 */
+  cancelPending: (
+    target: SessionTarget | undefined,
+    pendingId: string,
+  ) => Promise<import('@tandem/protocol').PendingSend | undefined>
+  /** 立即插队 / 立即发送。 */
+  sendPendingNow: (target: SessionTarget | undefined, pendingId: string) => void
   interrupt: (target?: SessionTarget) => void
   /** 网络中断等待重试期间立即重试。 */
   retryNow: (target?: SessionTarget) => void

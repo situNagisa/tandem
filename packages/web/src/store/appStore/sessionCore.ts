@@ -375,6 +375,7 @@ export function createSessionCore(
         summary,
         messages: session.messages,
         pending: pendingPermissions,
+        pendingSends: session.pending ?? { steer: [], queued: [] },
         todos: session.todos ?? [],
         loading: false,
         error: undefined,

@@ -4,6 +4,7 @@ import type {
   ContentBlock,
   ConversationQuote,
   DelegationStrategy,
+  PendingSend,
   PermissionMode,
   Profile,
   ReasoningEffort,
@@ -28,6 +29,7 @@ import { ComposerCard } from './composer/ComposerCard'
 import { useComposerStore } from './composer/useComposerStore'
 import type { ComposerProps } from './composer/ComposerProps'
 import { ComposerInputArea } from './composer/ComposerInputArea'
+import { QueueBar } from './composer/QueueBar'
 import type { ComposerEditorHandle } from './composer/ComposerEditor'
 import { ComposerFooter } from './composer/ComposerFooter'
 import { ModelSwitchConfirm } from './composer/ModelSwitchConfirm'
@@ -369,6 +371,51 @@ export function Composer({
     clearSelections: (id) => usePreviewStore.getState().clearSelections(id),
   })
 
+  // 排队消息（输入框上方的队列条）：服务端权威状态，随 session.pending / pending 事件同步。
+  const queuedSends = useSessionView((s) => s?.pendingSends?.queued)
+
+  // 把一条待送达消息取回输入框（编辑）：文字追加到草稿后，图片与引用条目一并带回。
+  const refillFromPending = (entry: PendingSend) => {
+    const text = entry.content
+      .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+      .map((block) => block.text)
+      .join('\n\n')
+    setText((prev) => (prev.trim() ? `${prev}\n\n${text}` : text))
+    setPasted([])
+    const images = entry.content.filter(
+      (block): block is Extract<ContentBlock, { type: 'image' }> => block.type === 'image',
+    )
+    if (images.length) {
+      setAttachments((prev) => [
+        ...prev,
+        ...images.map((block, i) => ({
+          id: `refill-${Date.now()}-${i}`,
+          mediaType: block.mediaType,
+          dataBase64: block.dataBase64,
+          name: `图片 ${prev.length + i + 1}`,
+        })),
+      ])
+    }
+    if (entry.quotes?.length) setReplies((prev) => [...prev, ...entry.quotes!])
+    setCompletion(null)
+    window.requestAnimationFrame(() => {
+      const editor = editorRef.current
+      if (!editor) return
+      editor.focus()
+      const end = textRef.current.length
+      editor.setSelection(end)
+    })
+  }
+
+  const editQueued = (entry: PendingSend) => {
+    void useAppStore
+      .getState()
+      .cancelPending(scopeTarget, entry.id)
+      .then((removed) => {
+        if (removed) refillFromPending(removed)
+      })
+  }
+
   const sendState = running ? 'running' : canSend ? 'ready' : 'idle'
 
   // 会话正文划词「回复」（CONV-1…7）：只处理发给本窗格的请求。
@@ -444,6 +491,16 @@ export function Composer({
         disabled={disabled}
         onDrop={onDrop}
       >
+        {!sessionless && queuedSends && queuedSends.length > 0 && (
+          <div className="px-3.5 pt-3">
+            <QueueBar
+              items={queuedSends}
+              onSendNow={(id) => useAppStore.getState().sendPendingNow(scopeTarget, id)}
+              onEdit={editQueued}
+              onRemove={(id) => void useAppStore.getState().cancelPending(scopeTarget, id)}
+            />
+          </div>
+        )}
         <ComposerInputArea
           previewSelections={previewSelections}
           onRemoveSelection={(selection) => {
@@ -478,7 +535,7 @@ export function Composer({
           stopping={stopping}
           canSend={canSend}
           sendState={sendState}
-          onSend={() => void handleSend()}
+          onSend={() => void handleSend(running ? 'steer' : undefined)}
           onStop={stop}
           compact={compact}
           isMobile={isMobile}
