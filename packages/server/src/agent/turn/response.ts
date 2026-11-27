@@ -32,7 +32,13 @@ export async function settleResponse(
   // 助手消息里可能只剩没有签名的思考块：发给上游时会被跳过，前后两条用户消息按既有
   // 逻辑合并成一条（模型同时看到未得到回答的上一条和新消息），不加任何占位。
   const truncated = !!result && truncatedByLimit(result.stopReason);
-  const truncatedMaxTokens = truncated ? (result!.maxTokens ?? target.outputLimit.maxOutputTokens) : 0;
+  // 上游报告了这次的实际上限就用它；没报告的按请求里带的输出上限解释（截断就发生在那里）。
+  const reportedMax = result?.maxTokens;
+  const truncatedMaxTokens = truncated
+    ? reportedMax !== undefined
+      ? reportedMax
+      : target.outputLimit.maxOutputTokens
+    : 0;
   const truncatedPartial = truncated
     ? assistant.content.some((b) => (b.type === 'text' && b.text.trim()) || b.type === 'tool_use')
     : false;
@@ -49,7 +55,7 @@ export async function settleResponse(
       assistant.content.some((b) => b.type === 'tool_use') ? 'tools' : 'model',
     );
   }
-  // 「立即插队」中断了这一步：上游可能把已发出的片段当成完整响应，也不再执行它的工具调用；
+  // 「立即插队」中断了这一步：上游可能把已发出的片段当成完整响应，它的工具调用不执行；
   // 已产生的内容保留，送达插队消息后在同一轮里继续（CONV-13）
   if (step.cancelled() && !abort.signal.aborted) {
     closeOrphanedSteer(ctx, assistant);

@@ -41,8 +41,7 @@ export async function resolveRequestTarget(ctx: TurnContext): Promise<ResolveOut
   const selection = host.keyCandidates(requestProfileId, requestGroupId, keyOptions);
   const profile = selection.effective ?? host.profileFor(requestProfileId, requestGroupId);
   if (!profile) throw new Error('当前会话的账号不存在，请在界面上重新选择账号');
-  const model = routed?.model || rec.model || profile.defaultModel;
-  if (!model) throw new Error('当前账号没有配置模型');
+  const model = modelForTurn(rec, profile, routed);
   // 单次输出上限未知（MODEL-17）：发出任何上游请求之前让这一轮以出错结束。
   const outputLimit = outputLimitFor(model, profile.modelCapabilities);
   if (!outputLimit) {
@@ -96,6 +95,23 @@ export async function resolveRequestTarget(ctx: TurnContext): Promise<ResolveOut
       retryCoolingKeys,
     },
   };
+}
+
+/** 本次请求用的模型：自动路由的决定优先，其次会话选的模型，最后账号默认模型。 */
+function modelForTurn(
+  rec: SessionRecord,
+  profile: StoredProfile,
+  routed: ModelRouteDecision | undefined,
+): string {
+  if (routed !== undefined) {
+    if (routed.model === '') throw new Error(`自动路由没有给出模型（会话 ${rec.id}）`);
+    return routed.model;
+  }
+  if (rec.model !== undefined && rec.model !== '') return rec.model;
+  if (profile.defaultModel !== '') return profile.defaultModel;
+  throw new Error(
+    `会话 ${rec.id} 没有可用模型：会话未选择模型，账号 ${profile.id} 也没有默认模型`,
+  );
 }
 
 async function handoff(
