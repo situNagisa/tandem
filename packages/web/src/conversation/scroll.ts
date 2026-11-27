@@ -250,6 +250,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
       this.settleFrames = 0
       this.schedule()
     } else if (this.state.kind === 'detached') {
+      if (this.anchor.active()) this.anchor.compensateNow()
       this.anchor.refreshLater(() => this.state.kind === 'detached')
     }
   }

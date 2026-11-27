@@ -52,6 +52,11 @@ export class ScrollAnchor {
     return this.temp !== null
   }
 
+  /** 内容重排时立刻补一次（尺寸变化会连续触发几次，每次都在下一次绘制前补回）。 */
+  compensateNow(): void {
+    this.compensate()
+  }
+
   release(): void {
     this.temp = null
     this.frames = 0
