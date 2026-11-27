@@ -1,10 +1,47 @@
 // 型号按家族 + 版本判定：思考档位、Claude 思考协议、单价。单价只认逐型号收录的官方价。
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
 import type { ProviderKind } from '@tandem/protocol';
+import { loadModelPrices } from '../src/model/index.js';
 import { builtinCapabilities, claudeThinkingMode } from '../src/providers/capabilities.js';
 import { resolvePriceForModel } from '../src/usage.js';
 import type { StoredProfile } from '../src/types.js';
+
+/** 这个文件自备模型表：不依赖内置快照里随官方页面变动的内容。 */
+const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-model-families-'));
+before(() => {
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: 2,
+      vendors: [
+        {
+          id: 'test-vendor',
+          label: '测试厂商',
+          source: 'https://example.test/pricing',
+          updatedAt: '2026-11-27',
+          rules: [],
+          models: [
+            { model: 'claude-opus-5-5', input: 4, output: 20 },
+            { model: 'claude-sonnet-5-5', input: 2, output: 10 },
+            { model: 'claude-opus-4-7', input: 5, output: 25 },
+            { model: 'claude-fable-5-1', input: 10, output: 50 },
+            { model: 'claude-opus-4-5', input: 5, output: 25 },
+            { model: 'claude-sonnet-4-5', input: 3, output: 15 },
+            { model: 'claude-3-5-sonnet', input: 3, output: 15 },
+            { model: 'gpt-6-luna', input: 0.1, output: 0.5 },
+            { model: 'gpt-4o', input: 2.5, output: 10 },
+          ],
+        },
+      ],
+    }),
+  );
+  loadModelPrices(home);
+});
+after(() => rmSync(home, { recursive: true, force: true }));
 
 const MANUAL = ['off', 'low', 'medium', 'high', 'max'];
 const ADAPTIVE = ['low', 'medium', 'high', 'xhigh', 'max'];
