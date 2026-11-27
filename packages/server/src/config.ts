@@ -34,6 +34,14 @@ export function tandemHome(): string {
 }
 
 /** 是否用户的默认数据目录；测试/多实例目录不应占用默认端口。 */
+/** 补全 Host 配置里必须有值的字段：外部调用方可能只给 hostId 与 token。 */
+export function withHostDefaults(config: HostConfig): HostConfig {
+  return {
+    ...config,
+    idleTimeoutSec: config.idleTimeoutSec ?? DEFAULT_IDLE_TIMEOUT_SEC,
+  };
+}
+
 export function isDefaultHome(home: string): boolean {
   return path.resolve(home) === path.join(os.homedir(), '.tandem');
 }
