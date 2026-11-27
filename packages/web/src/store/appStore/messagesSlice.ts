@@ -1,7 +1,7 @@
 import type { StoreApi } from 'zustand'
 import { api } from '../../lib/api'
 import { permissionTarget } from '../../lib/permissionLabel'
-import type { PendingSend } from '@tandem/protocol'
+import { isCommandLikeContent, type PendingSend } from '@tandem/protocol'
 import type { SessionTarget, UiMessage } from '../../lib/types'
 import { isDraftSession } from '../../lib/draftSession'
 import { connections, newId, toast, viewKeyOf } from './helpers'
@@ -48,10 +48,8 @@ export function createMessagesSlice(
         return false
       }
       const wasRunning = view.running
-      // 命令与记忆指令不插队（与服务端同一口径）：运行中一律作为排队消息，也不出现插队气泡。
-      const text =
-        blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text.trim() : ''
-      const commandLike = text.startsWith('/') || text.startsWith('#记住')
+      // 命令与记忆指令不插队（与服务端共用协议里的同一判断）：运行中只排队，也不出现插队气泡。
+      const commandLike = isCommandLikeContent(blocks)
       const queueMode = wasRunning && (mode === 'queue' || commandLike)
       const conn = ensureConnection(view.hostId)
       const ok =

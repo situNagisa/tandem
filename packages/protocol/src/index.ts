@@ -923,6 +923,18 @@ export function isSystemInjectionText(text: string): boolean {
  * 插队消息的轮次口径：待送达的插队消息与并入进行中那一轮的插队消息都不算新一轮。
  * 轮次条、大纲、会话图与上下文面板共用这一个判断。
  */
+/**
+ * 运行中发送时「只能排队、不插队」的内容：以 / 开头的命令与 #记住 记忆指令。
+ * 前端（排队输入与乐观显示）与服务端（send 的排队判定）共用这一个口径，
+ * 未识别的 /xxx 也按命令处理，保证两端判断一致。
+ */
+export function isCommandLikeContent(content: ReadonlyArray<{ type: string; text?: string }>): boolean {
+  if (content.length !== 1 || content[0]?.type !== 'text') return false;
+  const value = (content[0].text ?? '').trim();
+  if (value.startsWith('#记住')) return true;
+  return /^\/[A-Za-z0-9_]/.test(value);
+}
+
 export function isSteerDelivery(message: TurnMessageLike): boolean {
   return message.delivery === 'pending-steer' || message.inTurn === true;
 }

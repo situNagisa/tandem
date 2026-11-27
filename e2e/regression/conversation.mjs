@@ -1796,7 +1796,7 @@ desktop('反馈16#11：运行中 Enter 发出的插队消息送达后留在所�
       await page.waitForTimeout(1200)
       assert.equal(await steer.count(), 1, '工具返回后插队消息从对话流里消失了')
       // 送达：操作消失、显示「已插队」，消息留在它所在的那一轮里。
-      await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 40_000 })
+      await page.locator('[data-conv-steer-delivered]').first().waitFor({ state: 'visible', timeout: 40_000 })
       await page.waitForFunction(
         () => document.querySelectorAll('[data-conv-steer-actions]').length === 0,
         null,
@@ -4622,8 +4622,8 @@ desktop('[CONV-9] 插队消息气泡下有三个操作，且不打断模型当�
       `插队气泡缺少「${name}」操作`,
     )
   }
-  // 不打断当前这一步：工具继续运行到完成，随后才送达插队消息。
-  await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 40_000 })
+  // 不打断当前这一步：工具继续运行到完成，随后才送达插队消息（气泡显示「已插队」）。
+  await page.locator('[data-conv-steer-delivered]').first().waitFor({ state: 'visible', timeout: 40_000 })
   assert.ok(
     (await page.getByText('第一步开始。', { exact: false }).count()) >= 1,
     '发送插队消息后当前这一步已经产生的输出丢失了',
@@ -4641,13 +4641,30 @@ desktop('[CONV-10] 这一步结束后插队消息送达：气泡操作消失、�
   const row = swrRow(page, '插队乙').last()
   await row.locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 8_000 })
 
-  await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 40_000 })
+  // 送达后这条回复的文案里也带「插队乙」，按气泡标记定位插队消息本身。
+  const delivered = page
+    .locator('.msg-row')
+    .filter({ has: page.locator('[data-conv-steer-delivered]') })
+    .first()
+  await delivered.waitFor({ state: 'visible', timeout: 40_000 })
   await page
     .waitForFunction(() => document.querySelectorAll('[data-conv-steer-actions]').length === 0, null, {
       timeout: 10_000,
     })
-  await row.locator('[data-conv-steer-delivered]').first().waitFor({ state: 'visible', timeout: 8_000 })
-  assert.match(await row.innerText(), /已插队/, '送达后没有显示「已插队」')
+  assert.match(await delivered.innerText(), /已插队/, '送达后没有显示「已插队」')
+
+  // 界面顺序与服务端历史一致：这一步的工具结果之后、这条回复之前，不做按轮重排。
+  const order = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.msg-row')]
+    return {
+      step: rows.findIndex((row) => (row.textContent ?? '').includes('第一步开始。')),
+      steer: rows.findIndex((row) => !!row.querySelector('[data-conv-steer-delivered]')),
+      reply: rows.findIndex((row) => (row.textContent ?? '').includes('插队已送达，继续完成')),
+    }
+  })
+  assert.ok(order.steer >= 0, '对话流里找不到插队消息')
+  assert.ok(order.step >= 0 && order.steer > order.step, '插队消息应排在这一步（含工具卡）之后')
+  assert.ok(order.reply > order.steer, '插队消息应排在这条回复之前（与模型所见一致）')
 
   // 服务端顺序：工具结果之后、下一次助手回复之前。
   const messages = await swrSessionMessages('swr10')
@@ -4762,11 +4779,15 @@ desktop('[CONV-13] 立即插队：当前这一步被中断（已产生内容保�
     (await page.getByText('第一步开始。', { exact: false }).count()) >= 1,
     '中断当前这一步后，已产生的输出丢失了',
   )
-  await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 30_000 })
+  const delivered = page
+    .locator('.msg-row')
+    .filter({ has: page.locator('[data-conv-steer-delivered]') })
+    .first()
+  await delivered.waitFor({ state: 'visible', timeout: 30_000 })
   await page.waitForFunction(() => document.querySelectorAll('[data-conv-steer-actions]').length === 0, null, {
     timeout: 10_000,
   })
-  assert.match(await row.innerText(), /已插队/, '立即插队后没有显示「已插队」')
+  assert.match(await delivered.innerText(), /已插队/, '立即插队后没有显示「已插队」')
   assert.equal(await swrTurnCount(page), before + 1, '立即插队把同一轮拆成了多轮')
   await swrWaitIdle(page)
 })

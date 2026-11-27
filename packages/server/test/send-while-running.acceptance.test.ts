@@ -757,7 +757,7 @@ test(
       if (request.lastUserText.includes('本步就是最后一步')) {
         beginTextStep(res, '这是本轮的最终回答。');
         held.resolve();
-        await Promise.race([gate, closed(res)]);
+        await Promise.race([gate.promise, closed(res)]);
         if (res.destroyed || res.writableEnded) return;
         finishText(res);
         return;

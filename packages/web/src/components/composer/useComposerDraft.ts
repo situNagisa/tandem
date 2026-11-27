@@ -11,7 +11,7 @@ import type { ComposerEditorHandle } from './ComposerEditor'
 interface Options {
   draftKey: string
   text: string
-  setText: (text: string) => void
+  setText: Dispatch<SetStateAction<string>>
   textRef: MutableRefObject<string>
   editorRef: MutableRefObject<ComposerEditorHandle | null>
   prevSessionRef: MutableRefObject<string | null>
@@ -105,19 +105,21 @@ export function useComposerDraft({
 
   useEffect(() => {
     if (!seed || !isTargetFocused(scopeTarget ?? null)) return
-    setText(seed.text)
+    // 取消并编辑 / 编辑取回内容：不覆盖已有草稿，现有草稿在前、取回的内容在后。
+    setText((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${seed.text}` : seed.text))
     setPasted([])
     if (seed.images?.length) {
-      setAttachments(
-        seed.images.map((image, i) => ({
+      setAttachments((prev) => [
+        ...prev,
+        ...seed.images!.map((image, i) => ({
           id: `seed-${Date.now()}-${i}`,
           mediaType: image.mediaType,
           dataBase64: image.dataBase64,
-          name: `图片 ${i + 1}`,
+          name: `图片 ${prev.length + i + 1}`,
         })),
-      )
+      ])
     }
-    if (seed.quotes?.length) setReplies(seed.quotes)
+    if (seed.quotes?.length) setReplies((prev) => [...prev, ...seed.quotes!])
     clearPromptSeed()
     window.requestAnimationFrame(() => {
       const editor = editorRef.current
