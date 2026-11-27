@@ -4,7 +4,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { Button } from '../ui/Button'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
-import { useConversation, useCurrentTurn } from '../../conversation'
+import { useCurrentTurn, useTurnList } from '../../conversation'
 import { useSessionView } from '../session/SessionScope'
 import { focusMessage } from '../../lib/jump'
 import { graphFromTree, graphFromTurns } from './data'
@@ -34,7 +34,7 @@ export function SessionGraphCard({
   const openAgentSession = useUiStore((s) => s.openAgentSession)
   const closeAgentSession = useUiStore((s) => s.closeAgentSession)
   const agentSession = useUiStore((s) => s.agentSession)
-  const conversation = useConversation()
+  const conversation = useTurnList()
   const currentTurn = useCurrentTurn(conversation)
   const running = isExecutingStatus(summary?.status)
   const waiting = isWaitingStatus(summary?.status)
@@ -70,10 +70,9 @@ export function SessionGraphCard({
       if (!node.turnId) return
       // 反馈1926#03：在子代理只读视图里点主线节点，先退回主会话再定位该轮。
       if (agentSession) closeAgentSession()
-      // 这一轮在本会话的大纲里：走统一的跳转入口（当前轮随之变成它）。
+      // 这一轮在本会话的大纲里：当前轮随之变成它，落点仍是会话图的居中。
       if (conversation.turns.some((turn) => turn.id === node.turnId)) {
-        conversation.jumpToTurn(node.turnId)
-        return
+        conversation.selectTurn(node.turnId)
       }
       focusMessage(node.turnId)
     },

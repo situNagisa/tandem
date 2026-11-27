@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useUiStore } from '../store/useUiStore'
-import { useConversation, useCurrentTurn, useTurnNav } from '../conversation'
+import { useCurrentTurn, useTurnList, useTurnNav } from '../conversation'
 import { useTaskStore } from '../store/useTaskStore'
 import { useIsMobile, useNow } from '../lib/hooks'
 import { useSessionChanges } from '../lib/useChanges'
@@ -400,7 +400,7 @@ export function TopBar() {
   const togglePanel = useUiStore((s) => s.togglePanel)
   const setMobilePanel = useUiStore((s) => s.setMobilePanel)
   const retryHost = useAppStore((s) => s.retryHost)
-  const conversation = useConversation()
+  const conversation = useTurnList()
   const currentTurn = useCurrentTurn(conversation)
   const turnTotal = conversation.turns.length
   const turnActive = currentTurn?.no ?? 0

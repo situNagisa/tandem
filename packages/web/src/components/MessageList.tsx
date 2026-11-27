@@ -85,6 +85,7 @@ const GapBand = memo(function GapBand({
       className="msg-gap-band"
       data-message-gap={gapId}
       data-unmounted={gap.unmounted ? 'true' : undefined}
+      data-turn-from={fromTurn}
     >
       <span className="msg-gap-label">
         <span aria-hidden>⋯</span> {label}

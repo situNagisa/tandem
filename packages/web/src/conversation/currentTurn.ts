@@ -15,6 +15,7 @@ export function currentTurnNo(options: {
   const { topTurnNo, total, atBottom } = options
   if (total <= 0) return 0
   if (atBottom) return total
+  // 顶部在第一轮之前时是第一轮（CONV-27）。
   const no = topTurnNo ?? 1
   return Math.min(total, Math.max(1, no))
 }
@@ -35,6 +36,11 @@ export function topTurnNoAt(
   return top
 }
 
+/** 轮次导航自身的操作（点一行、按 Home/End）不是用户滚动视口。 */
+function isTurnNavTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('.turn-rail, .turn-sheet-root')
+}
+
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   return (
@@ -47,7 +53,7 @@ function isTyping(target: EventTarget | null): boolean {
 
 /**
  * 量视口顶部所在的轮并写进这个视图的轮次导航状态。
- * 滚轮、触摸、拖动滚动条与滚动类按键视为用户接管：跳转目标不再锁定当前轮。
+ * 滚轮、触摸、拖动滚动条与滚动类按键视为用户接管：当前轮重新跟随视口。
  */
 export function useCurrentTurnTracking(options: {
   scopeKey: string
@@ -95,10 +101,13 @@ export function useCurrentTurnTracking(options: {
       schedule()
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(event.key) && !isTyping(event.target)) onUserScroll()
+      if (!SCROLL_KEYS.has(event.key) || isTyping(event.target) || isTurnNavTarget(event.target)) return
+      onUserScroll()
     }
     const existing = useTurnNav.getState().progress[scopeKey]
-    if (!existing || !turns.some((turn) => turn.id === existing.currentId)) {
+    const fresh = !existing || !turns.some((turn) => turn.id === existing.currentId)
+    if (fresh) {
+      // 打开会话时先在底部：当前轮是最后一轮，滚动后再按视口顶部量。
       const last = turns[turns.length - 1]!
       useTurnNav.getState().setProgress(scopeKey, {
         currentId: last.id,
@@ -112,7 +121,7 @@ export function useCurrentTurnTracking(options: {
     root.addEventListener('touchstart', onUserScroll, { passive: true })
     root.addEventListener('pointerdown', onUserScroll, { passive: true })
     document.addEventListener('keydown', onKeyDown)
-    schedule()
+    if (!fresh) schedule()
     return () => {
       if (frame) cancelAnimationFrame(frame)
       root.removeEventListener('scroll', schedule)
