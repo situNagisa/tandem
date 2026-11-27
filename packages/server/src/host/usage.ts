@@ -181,7 +181,7 @@ export function contextFor(host: Host, rec: SessionRecord): ContextBreakdown {
   };
   const quota = host.estimateQuota(rec);
   // 缓存仍对应当前线时直接用（含上一次请求按真实 usage 校准的数）；对不上就按当前线重新估算。
-  if (rec.context && (rec.contextLine === undefined || rec.contextLine === lineSignature(rec.messages))) {
+  if (rec.context && rec.contextLine === lineSignature(rec.messages)) {
     return { ...withLiveWindow(host, rec, rec.context), autoCompact, quota };
   }
   const profile = host.profileFor(rec.route?.profileId ?? rec.profileId, rec.route?.groupId ?? rec.groupId);
