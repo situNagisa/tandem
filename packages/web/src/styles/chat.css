@@ -90,9 +90,9 @@
 
 .chat-scroll {
   scrollbar-gutter: stable;
-  /* 阅读时上方内容的高度变化由浏览器滚动锚定保持视口内容不动；
-     跟随输出时控制器把它关掉（只留一个在动）。 */
-  overflow-anchor: auto;
+  /* 阅读时上方内容的高度变化由滚动控制器按视口首行补回（浏览器锚定不认识
+     content-visibility 跳过渲染的行），所以这里不用它。 */
+  overflow-anchor: none;
 }
 
 .chat-jump {
