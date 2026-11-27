@@ -6,6 +6,8 @@ import type { ParsedCommand } from '../agent/commands.js';
 import { bodyOfMemory } from '../memory.js';
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
+import { turnMarkOf, turnMarkStartingAt } from '../conversation/index.js';
+import { turnStatsOptions } from './sessions.js';
 import { costSummary, labelOfSource } from './helpers.js';
 
 export function listCommands(host: Host, cwd: string): SlashCommand[] {
@@ -184,16 +186,8 @@ export function appendNotice(
     ...(routePlan ? { routePlan } : {}),
   };
   rec.messages.push(message);
-  host.hub.broadcastSession(rec.id, {
-    type: 'message_start',
-    sessionId: rec.id,
-    message,
-  });
-  host.hub.broadcastSession(rec.id, {
-    type: 'message_end',
-    sessionId: rec.id,
-    message,
-  });
+  broadcastMessageStart(host, rec, message);
+  broadcastMessageEnd(host, rec, message);
   host.store.markDirty(rec.id, true);
   host.broadcastSummary(rec);
 }
@@ -206,19 +200,33 @@ export function appendLocalAssistant(host: Host, rec: SessionRecord, text: strin
     createdAt: Date.now(),
   };
   rec.messages.push(message);
+  broadcastMessageStart(host, rec, message);
+  broadcastMessageEnd(host, rec, message);
+  host.store.markDirty(rec.id, true);
+  host.setStatus(rec, 'idle');
+  host.broadcastSummary(rec);
+}
+
+/** 新消息：这条消息开一轮时带轮次标记（插队消息送达作为新一轮时同样带）。 */
+export function broadcastMessageStart(host: Host, rec: SessionRecord, message: Message): void {
+  const turn = turnMarkStartingAt(rec.messages, message.id, turnStatsOptions(host, rec.id));
   host.hub.broadcastSession(rec.id, {
     type: 'message_start',
     sessionId: rec.id,
     message,
+    ...(turn ? { turn } : {}),
   });
+}
+
+/** 最终消息：带这条消息所在轮的最新标记（统计随之更新）；不属于任何轮的消息不带。 */
+export function broadcastMessageEnd(host: Host, rec: SessionRecord, message: Message): void {
+  const turn = turnMarkOf(rec.messages, message.id, turnStatsOptions(host, rec.id));
   host.hub.broadcastSession(rec.id, {
     type: 'message_end',
     sessionId: rec.id,
     message,
+    ...(turn ? { turn } : {}),
   });
-  host.store.markDirty(rec.id, true);
-  host.setStatus(rec, 'idle');
-  host.broadcastSummary(rec);
 }
 
 export function broadcastSnapshot(host: Host, rec: SessionRecord): void {

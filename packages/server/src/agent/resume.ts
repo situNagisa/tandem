@@ -8,6 +8,7 @@ import { runTurn } from './loop.js';
 import { executeTool } from '../tools/index.js';
 import { errorMessage, truncateMiddle } from '../util/text.js';
 import { noteMessageCompleted, setAssistantMessage } from '../run-state.js';
+import { broadcastMessageEnd, broadcastMessageStart } from '../host/commands.js';
 
 export interface ResumeOptions {
   /** 等待审批中的请求（来自 runState），恢复后按原 id 重新广播。 */
@@ -218,8 +219,8 @@ export async function replayUnfinishedTools(
     createdAt: Date.now(),
   };
   rec.messages.push(message);
-  host.hub.broadcastSession(rec.id, { type: 'message_start', sessionId: rec.id, message });
-  host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message });
+  broadcastMessageStart(host, rec, message);
+  broadcastMessageEnd(host, rec, message);
   host.store.markDirty(rec.id, true);
   noteMessageCompleted(host, rec, message.id);
   setAssistantMessage(host, rec, last.id);

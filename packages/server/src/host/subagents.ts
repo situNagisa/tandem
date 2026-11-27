@@ -18,6 +18,7 @@ import { modelAliasOf } from '../subagent-presets.js';
 import { TOOLS, TOOL_MAP, remoteUnsupported } from '../tools/index.js';
 import type { SessionRecord, ToolDefinition, ToolResult } from '../types.js';
 import type { Host } from '../host.js';
+import { broadcastMessageEnd, broadcastMessageStart } from './commands.js';
 
 export function subagentConfig(host: Host, parent: SessionRecord,
     presetName?: string,
@@ -147,16 +148,8 @@ export async function runSubagent(host: Host, parent: SessionRecord,
   sub.messages.push(promptMessage);
   const subRt = host.ensureRuntime(sub.id);
   subRt.checkpoint = host.checkpoints.create(sub.id, promptMessage.id);
-  host.hub.broadcastSession(sub.id, {
-    type: 'message_start',
-    sessionId: sub.id,
-    message: promptMessage,
-  });
-  host.hub.broadcastSession(sub.id, {
-    type: 'message_end',
-    sessionId: sub.id,
-    message: promptMessage,
-  });
+  broadcastMessageStart(host, sub, promptMessage);
+  broadcastMessageEnd(host, sub, promptMessage);
   host.store.markDirty(sub.id, true);
   host.broadcastSummary(sub);
 

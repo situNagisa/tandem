@@ -34,11 +34,15 @@ import { EFFORTS, PERMISSION_MODES, httpError, sanitizeVoiceSettings } from './h
 import { notifyExternalSessionsChanged } from './external.js';
 import { normalizeHandoffSettings } from '../handoff.js';
 import {
+  assistantUsageOf,
   readLineFile,
   sessionLineOf,
   turnMarks,
   turnOf,
   type LineFile,
+  type SubagentLookup,
+  type TurnStatsOptions,
+  type TurnSubagent,
 } from '../conversation/index.js';
 import {
   normalizeDelegation,
@@ -262,11 +266,35 @@ export function markScheduled(host: Host, id: string, info: { id: string; name: 
   host.broadcastSummary(rec);
 }
 
+/** 子代理会话的用量摘要：轮统计只在有 Task 调用时才构造它。 */
+export function turnStatsOptions(host: Host, sessionId: string): TurnStatsOptions {
+  let cache: TurnSubagent[] | undefined;
+  const subagents: SubagentLookup = () => {
+    if (cache) return cache;
+    cache = host.store
+      .list()
+      .filter((rec) => !!rec.parentId)
+      .map((rec) => {
+        const usage = assistantUsageOf(rec.messages);
+        return {
+          id: rec.id,
+          ...(rec.parentId ? { parentId: rec.parentId } : {}),
+          ...(rec.parentToolUseId ? { parentToolUseId: rec.parentToolUseId } : {}),
+          title: rec.title,
+          createdAt: rec.createdAt,
+          ...(usage ? { usage } : {}),
+        };
+      });
+    return cache;
+  };
+  return { sessionId, subagents };
+}
+
 export function toSession(host: Host, rec: SessionRecord): Session {
   return {
     ...host.toSummary(rec),
     messages: rec.messages,
-    turns: turnMarks(rec.messages),
+    turns: turnMarks(rec.messages, turnStatsOptions(host, rec.id)),
     lines: rec.lines.map((line) => ({ ...line })),
     todos: rec.todos,
     pending: host.pendingOf(rec.id),
@@ -283,7 +311,7 @@ export function toSessionPaged(host: Host, rec: SessionRecord, tail: number): Se
   return {
     ...host.toSummary(rec),
     messages,
-    turns: turnMarks(rec.messages),
+    turns: turnMarks(rec.messages, turnStatsOptions(host, rec.id)),
     lines: rec.lines.map((line) => ({ ...line })),
     todos: rec.todos,
     pending: host.pendingOf(rec.id),
@@ -426,7 +454,10 @@ export function messagePage(
 
 export function turnsFor(host: Host, rec: SessionRecord, lineId?: string): SessionTurns {
   const messages = lineId ? requireLine(host, rec, lineId).messages : rec.messages;
-  return { totalMessages: messages.length, turns: turnMarks(messages) };
+  return {
+    totalMessages: messages.length,
+    turns: turnMarks(messages, turnStatsOptions(host, rec.id)),
+  };
 }
 
 /** 读一条原线：尾部一页消息 + 完整轮次大纲。 */
@@ -439,7 +470,7 @@ export function lineView(host: Host, rec: SessionRecord, lineId: string): Sessio
   return {
     line: sessionLineOf(line),
     messages: paged,
-    turns: turnMarks(line.messages),
+    turns: turnMarks(line.messages, turnStatsOptions(host, rec.id)),
     totalMessages: line.messages.length,
     ...(first ? { firstMessageId: first.id } : {}),
     ...(firstMessageTurnId ? { firstMessageTurnId } : {}),

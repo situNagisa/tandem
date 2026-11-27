@@ -12,7 +12,8 @@
       "path": "packages/server/src/conversation",
       "entry": "index.ts",
       "imports": [
-        "@tandem/protocol"
+        "@tandem/protocol",
+        "packages/server/src/util"
       ]
     }
   ],

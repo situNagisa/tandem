@@ -3,11 +3,20 @@
 export {
   TURN_PREVIEW_LENGTH,
   keepFromIndex,
+  turnMarkOf,
+  turnMarkStartingAt,
   turnMarks,
   turnOf,
   turnsOf,
   type Turn,
 } from './turns.js';
+export {
+  assistantUsageOf,
+  turnStats,
+  type SubagentLookup,
+  type TurnStatsOptions,
+  type TurnSubagent,
+} from './stats.js';
 export {
   lineFileOf,
   loadLines,
