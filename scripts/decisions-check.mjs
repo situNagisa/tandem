@@ -90,7 +90,10 @@ const F = {
   topology: 'packages/web/src/components/session/SessionTopology.tsx',
   sessionTree: 'packages/web/src/lib/sessionTree.ts',
   sessionListUtils: 'packages/web/src/components/session/sessionListUtils.ts',
-  protocol: 'packages/protocol/src/index.ts',
+  protocolTree: 'packages/protocol/src/session-tree.ts',
+  protocolHandoff: 'packages/protocol/src/conversation-handoff.ts',
+  protocolMessages: 'packages/protocol/src/conversation-messages.ts',
+  protocolRouting: 'packages/protocol/src/model-routing.ts',
   external: 'packages/server/src/external.ts',
   contextServer: 'packages/server/src/context.ts',
   modelSelection: 'packages/web/src/lib/modelSelection.ts',
@@ -246,7 +249,7 @@ const DECISIONS = [
       '反馈1110（2026-11-12 用户原话：最新的正在思考输出的轮次没有对应的标识…子代理、分叉、主会话都要有，哪条线在思考运行可以一眼看出来）',
     decision:
       '会话图里任何运行中的会话（主会话/分叉/子代理）都在自己最新一轮节点显示与侧栏一致的 running-dot 呼吸动画；graph 接口按会话下发 running，会话运行状态变化时重新拉取拓扑',
-    files: [F.protocol, F.graphServer, F.graphData, F.graphTree, F.graphView],
+    files: [F.protocolTree, F.graphServer, F.graphData, F.graphTree, F.graphView],
     need: [/running\?: boolean/, /rec\.status === 'running'/, /running: true/, /latestTurnOf/, /session\.status/],
   },
   {
@@ -262,7 +265,7 @@ const DECISIONS = [
     source: '反馈1603#07（2026-11-12 用户原话：当正在思考，或者等待输入的时候，需要有呼吸效果和对应的输入标记）',
     decision:
       '等待用户输入（待审批/回答提问）的会话最新一轮显示侧栏待审批同色（bg-accent）的等待标记并带呼吸动画，tooltip 为「等待你的输入/审批」；graph 接口按 waiting_permission 下发 waiting',
-    files: [F.protocol, F.graphServer, F.graphData, F.graphView],
+    files: [F.protocolTree, F.graphServer, F.graphData, F.graphView],
     need: [/waiting\?: boolean/, /rec\.status === 'waiting_permission'/, /data-marker-ring="waiting"/, /等待你的输入\/审批/],
   },
   {
@@ -314,7 +317,7 @@ const DECISIONS = [
       '2026-11-12 用户原话（在一个分叉里面，要用主线，并且仿照 Git 的图……从一个绘画里面分叉出来的所有绘画，以及它所有的子代理，它们的绘画图的拓扑结构完全一样，只是主线不同，在不同的绘画中就用不同的主线）',
     decision:
       '一棵会话树（根 + 递归分叉 + 所有子代理）只有一张拓扑：节点是轮次，边是下一轮/分叉自某轮/子代理派出与汇回；树内任何会话打开时节点与边完全相同，只有主线（当前会话的祖先链）不同。主线 = 当前会话轮次 + 来源会话在分叉点之前的轮次，一条直线在第 0 列；其余会话的独有轮次是从分叉点分出的分支泳道',
-    files: [F.protocol, F.graphData, F.graphLayout, F.graphCard],
+    files: [F.protocolTree, F.graphData, F.graphLayout, F.graphCard],
     need: [/SessionGraphTree/, /graphFromTree/, /attachTurnId/, /chainPrefix/, /trunkSet/],
     deny: [/relation: 'source'/],
   },
@@ -397,7 +400,7 @@ const DECISIONS = [
       '2026-11-11 用户原话（额度预算它就没有继续功能…我没办法继续，现在就用不掉这个额度）',
     decision:
       '额度交接卡第一位是「继续使用当前分组」：服务端记住到会话，同类提醒不再拦截，直到上游报额度错误',
-    files: [F.handoffCard, F.serverHandoffHost, F.protocol],
+    files: [F.handoffCard, F.serverHandoffHost, F.protocolHandoff],
     need: [/继续使用当前分组/, /handoffBypass/, /'continue'/, /HandoffAction/],
   },
   {
@@ -707,7 +710,7 @@ const DECISIONS = [
       'packages/server/src/routing-settings.ts',
       'packages/server/src/store.ts',
       F.modelMenu,
-      F.protocol,
+      F.protocolRouting,
     ],
     need: [/bias === 'off'/, /biasPlanPrompt/, /取向 · 本轮/, /effectiveBias/, /routeBias = 'off'/],
     deny: [/routeNativeFor/, /原生模式下不生效/, /routeNative\?: boolean/],
@@ -828,7 +831,7 @@ const DECISIONS = [
     id: 'injection-not-user-turn',
     source: '反馈16#05',
     decision: '外部会话注入系统提示不算用户轮',
-    files: [F.protocol, F.external, F.contextServer],
+    files: [F.protocolMessages, F.external, F.contextServer],
     need: [/isSystemInjectionText/, /isSystemInjectionText\(block\.text\)[\s\S]*?continue/, /type: 'context', kind: '系统提示'/],
   },
   {
