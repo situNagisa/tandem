@@ -947,9 +947,9 @@ const DECISIONS = [
   {
     id: 'graph-external-nodes-clickable',
     source: '反馈0220#01（2026-11-12 用户原话：外部绘画，绘画图没办法点击跳转）',
-    decision: '外部会话等只读会话图的节点点击也走同一个 focusMessage 定位该轮，不再整张图禁用点击',
+    decision: '外部会话等只读会话图的节点点击也走同一个跳转服务定位该轮，不整张图禁用点击',
     files: [F.graphCard, F.externalPanel],
-    need: [/focusMessage\(node\.turnId\)/],
+    need: [/jumpTo\(\{ messageId: node\.turnId \}/],
   },
   {
     id: 'hover-card-single-session-hidden',
@@ -982,7 +982,7 @@ const DECISIONS = [
     source: '反馈2108#03',
     decision: '会话图子代理节点点击进入子代理会话；主线节点在当前会话定位该轮',
     files: [F.graphCard],
-    need: [/openAgentSession\(hostId, targetId\)/, /focusMessage\(node\.turnId\)/],
+    need: [/openAgentSession\(hostId, targetId\)/, /jumpToTurn\(node\.turnId\)/],
   },
   {
     id: 'route-follows-session',
