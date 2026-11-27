@@ -277,9 +277,13 @@ async function makeEnv(
     apiKey: 'sk-lines',
     models: [MODEL],
     defaultModel: MODEL,
-    ...(options.contextWindow
-      ? { modelCapabilities: { [MODEL]: { contextWindow: options.contextWindow } } }
-      : {}),
+    // 表外模型名：显式给出单次输出上限（MODEL-17）。
+    modelCapabilities: {
+      [MODEL]: {
+        maxOutputTokens: 64_000,
+        ...(options.contextWindow ? { contextWindow: options.contextWindow } : {}),
+      },
+    },
   } as ProfileInput);
   const session = await host.createSession({
     cwd,
@@ -954,7 +958,7 @@ test('[TREE-30] 四个压缩入口之交接前：lines 多一项、当前线以�
       apiKey: 'sk-lines-2',
       models: [MODEL],
       defaultModel: MODEL,
-      modelCapabilities: { [MODEL]: { contextWindow: 8000 } },
+      modelCapabilities: { [MODEL]: { contextWindow: 8000, maxOutputTokens: 64_000 } },
     } as ProfileInput);
     env.host.config.handoff = { policy: 'switch', target: { profileId: target.id } };
     seed(env, turnsWithBigFirst());
@@ -1021,7 +1025,7 @@ test('[TREE-30] 压缩进行中追加的插队消息（交接前）在压缩完�
       apiKey: 'sk-lines-2',
       models: [MODEL],
       defaultModel: MODEL,
-      modelCapabilities: { [MODEL]: { contextWindow: 8000 } },
+      modelCapabilities: { [MODEL]: { contextWindow: 8000, maxOutputTokens: 64_000 } },
     } as ProfileInput);
     env.host.config.handoff = { policy: 'switch', target: { profileId: target.id } };
     seed(env, turnsWithBigFirst());

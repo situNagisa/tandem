@@ -40,8 +40,16 @@ function rowY(row: number): number {
 }
 
 function nodeTooltip(node: GraphNode, compact: boolean): string {
+  // 摘要节点：悬停提示给出摘要的首行（TREE-30）。
+  if (node.summary) return node.label
   const tag =
-    node.relation === 'subagent' ? '子代理会话' : node.relation === 'fork' ? '分叉会话' : '会话'
+    node.relation === 'subagent'
+      ? '子代理会话'
+      : node.relation === 'fork'
+        ? '分叉会话'
+        : node.relation === 'line'
+          ? '原线'
+          : '会话'
   if (compact) {
     if (node.attachPoint) return `${node.sessionTitle} · ${node.label}`
     return node.sessionTitle
@@ -264,9 +272,18 @@ export function SessionGraphView({
     [layout.nodes, startRow, endRow],
   )
 
+  /** 原线段泳道的归属 id（`<会话id>#<线id>`）：这一步点它们不打开任何会话。 */
+  const lineOwners = useMemo(
+    () =>
+      new Set(
+        layout.sessionOfLane.filter((_, lane) => layout.laneKinds[lane] === 'line'),
+      ),
+    [layout.laneKinds, layout.sessionOfLane],
+  )
+
   const openSession = (sessionId: string) => {
     if (readOnly) return
-    if (sessionId) onOpenSession?.(sessionId)
+    if (sessionId && !lineOwners.has(sessionId)) onOpenSession?.(sessionId)
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -289,7 +306,8 @@ export function SessionGraphView({
     }
     if (event.key === 'Enter' && selected) {
       const node = layout.nodes.find((item) => item.key === selected)
-      if (node) {
+      // 原线段的节点这一步不接行为（TREE-30）。
+      if (node && node.relation !== 'line') {
         event.preventDefault()
         onOpen(node)
       }
@@ -330,13 +348,18 @@ export function SessionGraphView({
             const isRunning =
               !isWaiting && (node.running || (running && !!node.current)) && isLatestOfSession
             const dotSize = isHoveredNode ? 10 : 8
-            const canOpen = !readOnly
+            // 原线段的节点这一步不可点，沿用只读节点的样式（TREE-30）。
+            const canOpen = !readOnly && node.relation !== 'line'
             const showName = compact && node.sessionLabel
             const label = compact
               ? showName
-                ? node.sessionTitle
+                ? node.relation === 'line'
+                  ? '原线'
+                  : node.sessionTitle
                 : ''
-              : node.label
+              : node.summary
+                ? '摘要'
+                : node.label
             return (
               <div
                 key={node.key}
@@ -359,6 +382,8 @@ export function SessionGraphView({
                   data-row={node.row}
                   data-graph-turn-id={node.id}
                   data-session-id={node.sessionId}
+                  data-line-id={node.lineId}
+                  data-summary={node.summary ? 'true' : undefined}
                   data-subagent-id={node.subagentId}
                   data-fork-id={node.forkSessionId}
                   data-trunk={node.trunk ? 'true' : undefined}
@@ -378,7 +403,7 @@ export function SessionGraphView({
                     setHoveredNode(null)
                   }}
                   onClick={() => {
-                    if (readOnly) return
+                    if (!canOpen) return
                     setSelected(node.key)
                     onOpen(node)
                   }}
@@ -444,6 +469,9 @@ export function SessionGraphView({
                   </span>
                   {!compact && node.kind === 'fork' && node.sessionLabel && (
                     <span className="ml-1 shrink-0 text-[12px] text-muted">分叉</span>
+                  )}
+                  {!compact && node.relation === 'line' && node.sessionLabel && (
+                    <span className="ml-1 shrink-0 text-[12px] text-muted">原线</span>
                   )}
                 </div>
               </div>

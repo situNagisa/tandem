@@ -228,6 +228,7 @@ async function makeHost(): Promise<Fixture> {
     apiKey: 'sk-stats',
     models: ['claude-stats'],
     defaultModel: 'claude-stats',
+    modelCapabilities: { 'claude-stats': { maxOutputTokens: 64_000 } },
   } as ProfileInput);
   const session = await host.createSession({
     cwd,

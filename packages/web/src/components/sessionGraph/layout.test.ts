@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { SessionGraphTree } from '@tandem/protocol'
 import {
   GRAPH_ROW_H,
   graphCardHeight,
@@ -9,6 +10,7 @@ import {
   type GraphTreeInput,
   type GraphTurn,
 } from './layout'
+import { graphFromTree } from './data'
 
 function chain(n: number, prefix = 't'): GraphTurn[] {
   return Array.from({ length: n }, (_, i) => ({
@@ -326,5 +328,248 @@ describe('卡片内会话图高度（反馈16#09）', () => {
     expect(graphCardHeight(2)).toBe(GRAPH_ROW_H * 3)
     expect(graphCardHeight(4)).toBe(GRAPH_ROW_H * 4)
     expect(graphCardHeight(20)).toBe(Math.min(GRAPH_ROW_H * 12, 360))
+  })
+})
+
+const summaryTurn = (id: string, preview = '摘要首行'): GraphTurn => ({
+  id,
+  no: 0,
+  preview,
+  summary: true,
+})
+
+/** 一条原线段：`kind: 'line'`，id 为 `<会话id>#<线id>`，汇入 joinTurnId。 */
+function lineSession(
+  sessionId: string,
+  lineId: string,
+  turns: GraphTurn[],
+  extra: Partial<GraphSession> = {},
+): GraphSession {
+  return {
+    id: `${sessionId}#${lineId}`,
+    title: `${sessionId} 会话`,
+    kind: 'line',
+    lineId,
+    parentId: sessionId,
+    turns,
+    ...extra,
+  }
+}
+
+const lineEdges = (layout: GraphLayout, ownerId: string) =>
+  layout.edges.filter((edge) => edge.kind === 'line' && edge.ownerId === ownerId)
+
+describe('原线段（TREE-30）', () => {
+  it('压缩一次并保留轮：原线段在自己的泳道，节点紧挨在摘要节点之前，末端汇入摘要', () => {
+    const sessions: GraphSession[] = [
+      session('R', 'root', [summaryTurn('sum1'), ...chain(2, 'r')]),
+      lineSession('R', 'L1', chain(2, 'o'), { joinTurnId: 'sum1' }),
+    ]
+    const layout = layoutSessionGraph(tree('R', sessions), { direction: 'newest-bottom' })
+    // 主线：摘要节点与保留下来的轮在第 0 列；摘要节点带 summary 标记。
+    const trunk = layout.nodes.filter((node) => node.trunk)
+    expect(trunk.map((node) => node.id)).toEqual(['sum1', 'r1', 'r2'])
+    expect(trunk.every((node) => node.lane === 0)).toBe(true)
+    expect(byId(layout, 'sum1')!.summary).toBe(true)
+    // 原线段一条泳道，行在摘要节点（第 2 行）之前。
+    const lineNodes = layout.nodes.filter((node) => node.sessionId === 'R#L1')
+    expect(lineNodes.map((node) => node.id)).toEqual(['o1', 'o2'])
+    expect(new Set(lineNodes.map((node) => node.lane)).size).toBe(1)
+    expect(lineNodes[0]!.lane).not.toBe(0)
+    expect(lineNodes.every((node) => node.kind === 'line' && node.lineId === 'L1')).toBe(true)
+    expect(lineNodes.map((node) => node.row)).toEqual([0, 1])
+    expect(byId(layout, 'sum1')!.row).toBe(2)
+    expect(lineNodes[0]!.sessionLabel).toBe(true)
+    // 末端汇入摘要节点；没有接入轮，泳道从第一个节点开始。
+    const edges = lineEdges(layout, 'R#L1').filter((edge) => edge.fromLane !== edge.toLane)
+    expect(edges).toHaveLength(1)
+    expect(edges[0]!.merge).toBe(true)
+    expect(edges[0]!.fromLane).toBe(lineNodes[1]!.lane)
+    expect(edges[0]!.fromRow).toBe(1)
+    expect(edges[0]!.toLane).toBe(0)
+    expect(edges[0]!.toRow).toBe(2)
+    expect(layout.laneKinds[lineNodes[0]!.lane]).toBe('line')
+  })
+
+  it('手动压缩不保留轮：当前线只有摘要节点，原线段仍是完整泳道', () => {
+    const sessions: GraphSession[] = [
+      session('R', 'root', [summaryTurn('sum1')]),
+      lineSession('R', 'L1', chain(2, 'o'), { joinTurnId: 'sum1' }),
+    ]
+    const layout = layoutSessionGraph(tree('R', sessions), { direction: 'newest-bottom' })
+    expect(layout.nodes.filter((node) => node.trunk).map((node) => node.id)).toEqual(['sum1'])
+    const lineNodes = layout.nodes.filter((node) => node.sessionId === 'R#L1')
+    expect(lineNodes.map((node) => node.row)).toEqual([0, 1])
+    expect(byId(layout, 'sum1')!.row).toBe(2)
+    const join = lineEdges(layout, 'R#L1').find((edge) => edge.merge)
+    expect(join!.fromRow).toBe(1)
+    expect(join!.toRow).toBe(2)
+  })
+
+  it('连续压缩两次：前一个原线段汇入的摘要节点在后一个原线段里，泳道逐层向右', () => {
+    const sessions: GraphSession[] = [
+      session('R', 'root', [summaryTurn('sum2'), ...chain(2, 'k')]),
+      lineSession('R', 'L2', [summaryTurn('sum1'), ...chain(2, 'c')], { joinTurnId: 'sum2' }),
+      lineSession('R', 'L1', chain(2, 'a'), { joinTurnId: 'sum1' }),
+    ]
+    const layout = layoutSessionGraph(tree('R', sessions), { direction: 'newest-bottom' })
+    expect(byId(layout, 'sum1')!.sessionId).toBe('R#L2')
+    expect(byId(layout, 'sum1')!.summary).toBe(true)
+    expect(byId(layout, 'sum2')!.trunk).toBe(true)
+    // 前一段落在后一段的泳道上，行紧挨在它汇入的摘要节点之前。
+    const first = layout.nodes.filter((node) => node.sessionId === 'R#L1')
+    expect(first.map((node) => node.row)).toEqual([0, 1])
+    expect(byId(layout, 'sum1')!.row).toBe(2)
+    const second = layout.nodes.filter((node) => node.sessionId === 'R#L2')
+    expect(second.map((node) => node.row)).toEqual([2, 3, 4])
+    expect(byId(layout, 'sum2')!.row).toBe(5)
+    // 各自的末段汇入接替它的摘要节点。
+    const join1 = lineEdges(layout, 'R#L1').find((edge) => edge.merge)!
+    expect(join1.toLane).toBe(byId(layout, 'sum1')!.lane)
+    expect(join1.toRow).toBe(2)
+    const join2 = lineEdges(layout, 'R#L2').find((edge) => edge.merge)!
+    expect(join2.toLane).toBe(0)
+    expect(join2.toRow).toBe(5)
+    // 嵌套的泳道比汇入它的泳道更靠右。
+    expect(layout.columnOf[first[0]!.lane]!).toBeGreaterThan(layout.columnOf[second[0]!.lane]!)
+    expect(layout.columnOf[second[0]!.lane]!).toBeGreaterThan(0)
+  })
+
+  it('带接入轮的原线段（只压缩中间几轮）：从接入轮分出，末端汇入摘要', () => {
+    const sessions: GraphSession[] = [
+      session('R', 'root', [chain(1, 'r')[0]!, summaryTurn('sum1'), chain(1, 'q')[0]!]),
+      lineSession('R', 'L1', chain(2, 'm'), {
+        joinTurnId: 'sum1',
+        attachSessionId: 'R',
+        attachTurnId: 'r1',
+      }),
+    ]
+    const layout = layoutSessionGraph(tree('R', sessions), { direction: 'newest-bottom' })
+    // 当前线：r1、摘要、q1；原线段行紧挨在摘要之前。
+    expect(layout.nodes.filter((node) => node.trunk).map((node) => node.row)).toEqual([0, 3, 4])
+    expect(byId(layout, 'sum1')!.row).toBe(3)
+    const lineNodes = layout.nodes.filter((node) => node.sessionId === 'R#L1')
+    expect(lineNodes.map((node) => node.row)).toEqual([1, 2])
+    const edges = lineEdges(layout, 'R#L1')
+    const start = edges.find((edge) => !edge.merge)!
+    expect(start.fromRow).toBe(byId(layout, 'r1')!.row)
+    expect(start.fromLane).toBe(0)
+    expect(start.toLane).toBe(lineNodes[0]!.lane)
+    expect(start.toRow).toBe(1)
+    const join = edges.find((edge) => edge.merge)!
+    expect(join.fromRow).toBe(2)
+    expect(join.toRow).toBe(3)
+    expect(join.toLane).toBe(0)
+  })
+
+  it('分叉接在原线段的节点上：从那个节点分出，自己的泳道', () => {
+    const sessions: GraphSession[] = [
+      session('R', 'root', [summaryTurn('sum1'), chain(1, 'r')[0]!]),
+      lineSession('R', 'L1', chain(2, 'o'), { joinTurnId: 'sum1' }),
+      session('F', 'fork', chain(2, 'f'), {
+        parentId: 'R',
+        attachSessionId: 'R#L1',
+        attachTurnId: 'o1',
+      }),
+    ]
+    const layout = layoutSessionGraph(tree('R', sessions), { direction: 'newest-bottom' })
+    const point = byId(layout, 'o1')!
+    const forkNodes = layout.nodes.filter((node) => node.sessionId === 'F')
+    expect(forkNodes.length).toBe(2)
+    expect(forkNodes.every((node) => node.lane !== point.lane)).toBe(true)
+    const out = layout.edges.find(
+      (edge) => edge.kind === 'fork' && edge.ownerId === 'F' && !edge.merge,
+    )!
+    expect(out.fromLane).toBe(point.lane)
+    expect(out.fromRow).toBe(point.row)
+    expect(out.toLane).toBe(forkNodes[0]!.lane)
+    expect(out.toRow).toBe(forkNodes[0]!.row)
+  })
+
+  it('子代理的派发轮在原线段上：从那个节点分出，汇回那段的下一个节点', () => {
+    const sessions: GraphSession[] = [
+      session('R', 'root', [summaryTurn('sum1'), chain(1, 'r')[0]!]),
+      lineSession('R', 'L1', chain(3, 'o'), { joinTurnId: 'sum1' }),
+      session('S', 'subagent', chain(2, 's'), {
+        parentId: 'R',
+        attachSessionId: 'R#L1',
+        attachTurnId: 'o1',
+      }),
+    ]
+    const layout = layoutSessionGraph(tree('R', sessions), { direction: 'newest-bottom' })
+    const point = byId(layout, 'o1')!
+    const out = layout.edges.find(
+      (edge) => edge.kind === 'subagent' && edge.ownerId === 'S' && !edge.merge,
+    )!
+    expect(out.fromLane).toBe(point.lane)
+    expect(out.fromRow).toBe(point.row)
+    const merge = layout.edges.find(
+      (edge) => edge.kind === 'subagent' && edge.ownerId === 'S' && edge.merge,
+    )!
+    expect(merge.toLane).toBe(point.lane)
+    expect(merge.toRow).toBe(byId(layout, 'o2')!.row)
+  })
+
+  it('两种方向：原线段的行号按方向翻转，泳道与连线不变', () => {
+    const sessions: GraphSession[] = [
+      session('R', 'root', [summaryTurn('sum1'), ...chain(2, 'r')]),
+      lineSession('R', 'L1', chain(2, 'o'), { joinTurnId: 'sum1' }),
+      lineSession('R', 'L2', chain(1, 'p'), { joinTurnId: 'sum1' }),
+    ]
+    const top = layoutSessionGraph(tree('R', sessions))
+    const bottom = layoutSessionGraph(tree('R', sessions), { direction: 'newest-bottom' })
+    expect(bottom.nodes.length).toBe(top.nodes.length)
+    expect(bottom.edges.length).toBe(top.edges.length)
+    for (const node of bottom.nodes) {
+      const mirror = top.nodes.find((item) => item.key === node.key)!
+      expect(node.row).toBe(bottom.rows - 1 - mirror.row)
+      expect(node.lane).toBe(mirror.lane)
+    }
+    // 同一条原线段的节点在两种方向下仍是同一个泳道，末端都连到摘要节点。
+    for (const owner of ['R#L1', 'R#L2']) {
+      const lanes = new Set(
+        bottom.nodes.filter((node) => node.sessionId === owner).map((node) => node.lane),
+      )
+      expect(lanes.size).toBe(1)
+      expect(lineEdges(bottom, owner).filter((edge) => edge.merge)).toHaveLength(1)
+      expect(lineEdges(top, owner).filter((edge) => edge.merge)).toHaveLength(1)
+    }
+  })
+
+  it('服务端图数据保留原线段、所属的线与摘要标记', () => {
+    const treeData: SessionGraphTree = {
+      rootId: 'R',
+      sessionId: 'R',
+      sessions: [
+        {
+          id: 'R',
+          sessionId: 'R',
+          title: '压缩会话',
+          kind: 'root',
+          turns: [
+            { id: 'sum1', preview: '[此前对话摘要] 旧轮已完成', summary: true },
+            { id: 'r1', preview: '保留下来的轮' },
+          ],
+        },
+        {
+          id: 'R#L1',
+          sessionId: 'R',
+          title: '压缩会话',
+          kind: 'line',
+          lineId: 'L1',
+          parentId: 'R',
+          joinTurnId: 'sum1',
+          turns: [{ id: 'o1', preview: '被压缩的轮' }],
+        },
+      ],
+    }
+    const input = graphFromTree(treeData, 'R')
+    expect(input.sessions.map((session) => session.kind)).toEqual(['root', 'line'])
+    const line = input.sessions[1]!
+    expect(line.id).toBe('R#L1')
+    expect(line.lineId).toBe('L1')
+    expect(line.joinTurnId).toBe('sum1')
+    expect(line.turns[0]!.summary).toBeUndefined()
+    expect(input.sessions[0]!.turns[0]!.summary).toBe(true)
   })
 })
