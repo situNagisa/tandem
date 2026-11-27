@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
  * 文档治理检查（快速步骤，接入 scripts/check.mjs）：
- * 1. docs/ 根目录只允许本页与现行文档，其余放进 features/、test-guides/；
+ * 1. docs/ 根目录只允许本页与现行文档，其余放进 features/、test-guides/、contracts/；
  * 2. Markdown 里的相对链接/图片必须存在；
  * 3. 行内代码里以 packages/、scripts/、e2e/、docs/、product/ 开头的仓库路径必须存在
- *    （带 *、<、…、{ 的模式串跳过；a.ts:123 去掉行号再查）；
- * 4. 行数上限：design ≤150、每份 features ≤80、HANDOFF ≤60、AGENTS ≤50。
+ *    （带 *、<、…、{ 的模式串跳过；a.ts:123 去掉行号再查）；contracts/ 写的是目标状态，不查这一条；
+ * 4. 行数上限：design ≤150、每份 features ≤80、每份 contracts ≤150、HANDOFF ≤60、AGENTS ≤50；
+ * 5. contracts/ 放进行中步骤的接口与行为契约：每份必须被 product/ROLLOUT.md 或 docs/HANDOFF.md 引用，
+ *    步骤合入后删除。
  *
  * 用法：node scripts/docs-check.mjs
  */
@@ -15,7 +17,7 @@ import path from 'node:path'
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const DOCS = path.join(ROOT, 'docs')
 
-// docs/ 根目录允许的现行文件；新文件必须归入 features/、test-guides/。
+// docs/ 根目录允许的现行文件；新文件必须归入 features/、test-guides/、contracts/。
 const ROOT_ALLOW = new Set([
   'README.md',
   'HANDOFF.md',
@@ -23,7 +25,8 @@ const ROOT_ALLOW = new Set([
   'architecture.md',
   'workstation.md',
 ])
-const ROOT_ALLOW_DIRS = new Set(['features', 'test-guides'])
+const ROOT_ALLOW_DIRS = new Set(['features', 'test-guides', 'contracts'])
+const CONTRACTS = path.join(DOCS, 'contracts')
 
 // 行内代码里的仓库路径：按前缀识别，模式串与带行号的写法各有处理。
 const PATH_PREFIX = /^(packages|scripts|e2e|docs|product)\//
@@ -46,9 +49,9 @@ function walk(dir) {
 for (const name of readdirSync(DOCS)) {
   const full = path.join(DOCS, name)
   if (statSync(full).isDirectory()) {
-    if (!ROOT_ALLOW_DIRS.has(name)) errors.push(`docs/${name}/：根目录只允许 features/、test-guides/ 两个子目录`)
+    if (!ROOT_ALLOW_DIRS.has(name)) errors.push(`docs/${name}/：根目录只允许 features/、test-guides/、contracts/ 三个子目录`)
   } else if (!ROOT_ALLOW.has(name)) {
-    errors.push(`docs/${name}：现行文档请放进 features/，代测步骤放进 test-guides/`)
+    errors.push(`docs/${name}：现行文档请放进 features/，代测步骤放进 test-guides/，进行中步骤的契约放进 contracts/`)
   }
 }
 
@@ -79,8 +82,9 @@ for (const file of files) {
   }
 }
 
-// 3. 行内代码里的仓库路径必须存在
+// 3. 行内代码里的仓库路径必须存在（契约写的是目标状态，路径可以尚不存在）
 for (const file of walk(DOCS)) {
+  if (file.startsWith(`${CONTRACTS}${path.sep}`)) continue
   const rel = path.relative(ROOT, file)
   const body = readFileSync(file, 'utf8').replace(/```[\s\S]*?```/g, '')
   body.split('\n').forEach((line, index) => {
@@ -101,6 +105,7 @@ const MAX_LINES = {
   'AGENTS.md': 50,
 }
 const FEATURE_MAX_LINES = 80
+const CONTRACT_MAX_LINES = 150
 const lineCount = (file) => readFileSync(file, 'utf8').split('\n').length
 for (const [rel, max] of Object.entries(MAX_LINES)) {
   const full = path.join(ROOT, rel)
@@ -112,6 +117,22 @@ for (const file of walk(path.join(DOCS, 'features'))) {
   const count = lineCount(file)
   if (count > FEATURE_MAX_LINES) {
     errors.push(`${path.relative(ROOT, file)}：${count} 行，超过上限 ${FEATURE_MAX_LINES} 行`)
+  }
+}
+
+// 5. 契约：行数上限；必须被进度表或交接页引用（步骤合入后删除契约）
+if (existsSync(CONTRACTS)) {
+  const referrers = ['product/ROLLOUT.md', 'docs/HANDOFF.md']
+    .map((rel) => path.join(ROOT, rel))
+    .filter((file) => existsSync(file))
+    .map((file) => readFileSync(file, 'utf8'))
+  for (const file of walk(CONTRACTS)) {
+    const rel = path.relative(ROOT, file).split(path.sep).join('/')
+    const count = lineCount(file)
+    if (count > CONTRACT_MAX_LINES) errors.push(`${rel}：${count} 行，超过上限 ${CONTRACT_MAX_LINES} 行`)
+    if (!referrers.some((text) => text.includes(rel))) {
+      errors.push(`${rel}：没有被 product/ROLLOUT.md 或 docs/HANDOFF.md 引用（对应的步骤合入后删除契约）`)
+    }
   }
 }
 
