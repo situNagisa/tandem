@@ -416,13 +416,18 @@ export const ANTHROPIC_THINKING_BUDGETS: Partial<Record<ReasoningEffort, number>
 };
 
 /** 官方没有给出输出上限的型号使用的保守默认值（MODEL-17）。 */
-export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
+// 表外型号的保守默认值：取一个多数上游都能接受的值，真实上限由上游 400 纠正后记住
+// （providers/output-limit.ts）。太小会让长回答被截断，太大只会多一次 400 重试。
+export const DEFAULT_MAX_OUTPUT_TOKENS = 32_768;
 
 /**
  * Claude 型号的官方单次输出上限（2026-11-27 platform.claude.com 的 Max output）。
  * 所有思考档位使用同一个值（MODEL-20）；表里没有的型号回落到保守默认值。
  */
 function officialMaxOutputTokens(model: string): number | undefined {
+  // DeepSeek V4 系列（含 legacy 名 deepseek-chat / deepseek-reasoner，官方说明它们由 V4.1-Flash 承接）：
+  // 最大输出 384K、上下文 1M（api-docs.deepseek.com/quick_start/pricing，2026-11-27）。
+  if (/^deepseek/i.test(model.trim())) return 384_000;
   const claude = parseClaudeModel(model);
   if (!claude) return undefined;
   const { family, major, minor } = claude;
@@ -471,7 +476,12 @@ export function maxOutputTokensFor(
   if (typeof providerMax === 'number' && Number.isInteger(providerMax) && providerMax > 0) {
     return { maxOutputTokens: providerMax, source: 'provider' };
   }
-  const official = officialMaxOutputTokens(model) ?? (upstreamModel ? officialMaxOutputTokens(upstreamModel) : undefined);
+  // 映射过就以「上游真实型号」为准：会话里的名字只是个标签（如 deepseek-v4-pro 实际跑 claude-opus-4-8，
+  // 真实上限是后者的 128K）。上游 id 查不到时才回退到模型名自己的官方值。
+  const official =
+    upstreamModel && upstreamModel !== model
+      ? (officialMaxOutputTokens(upstreamModel) ?? officialMaxOutputTokens(model))
+      : officialMaxOutputTokens(model);
   if (official !== undefined) return { maxOutputTokens: official, source: 'official' };
   // 映射过的模型查不到 → 上游真实型号未知，能力无从判断：不静默用默认值（P23）。
   // 没映射的未知型号是规格写明的例外（MODEL-17：保守默认并标来源），照旧放行。
