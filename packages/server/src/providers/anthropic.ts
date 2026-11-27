@@ -9,7 +9,7 @@ import { applyAnthropicUsage } from '../upstream/usage.js';
 import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
 import { ANTHROPIC_THINKING_BUDGETS, adaptiveCanDisable, builtinCapabilities, claudeThinkingMode, longContextFor, overrideFor } from './capabilities.js';
-import { allowedMaxTokens, correctedLimitFor, correctedLimitKey, rememberCorrectedLimit } from './output-limit.js';
+import { correctionMaxTokens } from './output-limit.js';
 import type { StreamRequest, StreamResult } from './types.js';
 
 /** 连通性测试请求的 max_tokens（固定 1，不查模型的上限）。 */
@@ -95,10 +95,7 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
   const adaptive = thinking && claudeThinkingMode(req.model) === 'adaptive';
   // 输出上限与思考档位无关（MODEL-20）：直接用模型能力解析出的单次输出上限。
   const requestedMaxTokens = req.maxOutputTokens;
-  // 同一进程内被上游纠正过的值直接用，避免每次先挨一次 400（提示只在纠正发生那一次出）。
-  const limitKey = correctedLimitKey(req.profile, req.groupId, req.model);
-  const remembered = correctedLimitFor(limitKey);
-  const maxTokens = remembered && remembered < requestedMaxTokens ? remembered : requestedMaxTokens;
+  const maxTokens = requestedMaxTokens;
   // 手动 budget 型号要求 budget_tokens < max_tokens（Anthropic 最小 1024）：超了就夹到上限-1。
   const budget =
     thinking && !adaptive
@@ -192,17 +189,17 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
           onDropped: (rejected) =>
             req.onEffortDropped?.(summarizeUpstreamRejection(rejected, [req.profile.apiKey, req.profile.baseUrl])),
         },
-        // 输出上限超过中转/上游的型号上限：按错误里给出的允许值（解析不到就减半）重试一次。
+        // 输出上限超过上游的型号上限：按错误里明确给出的最大值重试一次（MODEL-20）。
         {
-          applies: (res, body) =>
-            res.status === 400 &&
-            typeof body.max_tokens === 'number' &&
-            body.max_tokens > 1 &&
-            /max_tokens|output tokens|maximum.*output/i.test(res.text),
+          applies: (res, body) => {
+            if (res.status !== 400 || typeof body.max_tokens !== 'number') return false;
+            const allowed = correctionMaxTokens(res.text);
+            return allowed !== undefined && allowed < body.max_tokens;
+          },
           drop: (body, rejected) => {
             const next: AnyBlock = {
               ...body,
-              max_tokens: allowedMaxTokens(rejected.text, Number(body.max_tokens)),
+              max_tokens: correctionMaxTokens(rejected.text)!,
             };
             // 手动思考型号要求 budget_tokens < max_tokens：纠正到更小的上限后按同一套规则重夹，
             // 否则会二次 400（budget 夹到 上限-1，且不小于 1024）。
@@ -253,10 +250,7 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
     const res = sent.res;
     effectiveMaxTokens = typeof sent.body.max_tokens === 'number' ? sent.body.max_tokens : maxTokens;
     // 上游按最大值纠正过：记住该值（同进程后续请求直接用），并让本轮出一条提示。
-    if (effectiveMaxTokens !== maxTokens) {
-      rememberCorrectedLimit(limitKey, effectiveMaxTokens);
-      limitCorrected = effectiveMaxTokens;
-    }
+    if (effectiveMaxTokens !== maxTokens) limitCorrected = effectiveMaxTokens;
     for await (const ev of readSse(res, idle.reset)) {
       if (ev.data === '[DONE]') break;
       let json: AnyBlock;

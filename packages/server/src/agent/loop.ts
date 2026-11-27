@@ -786,9 +786,13 @@ export async function runTurn(
         host.appendNotice(rec, `上游拒绝了思考参数：${effortDropped}（本轮已去掉思考参数后重试）`);
       }
       if (result && limitCorrected !== undefined) {
+        // 工作站代理的账号在本机写不了分组数据：实际值由工作站写进它的存储。
+        if (!profile.proxied) {
+          host.profiles.recordOutputLimit(requestProfileId, requestGroupId, model, limitCorrected);
+        }
         host.appendNotice(
           rec,
-          `上游限制单次输出为 ${limitCorrected} tokens，本次已按此值重试。`,
+          `上游限制单次输出为 ${limitCorrected} tokens，本次已按此值重试，并写入分组的输出上限。`,
         );
         limitCorrected = undefined;
       }

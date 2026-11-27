@@ -277,6 +277,28 @@ export class ProfileStore {
     return ok;
   }
 
+  /**
+   * 上游限制更小的单次输出上限时，把实际使用的值写进该分组的 modelCapabilities[模型名]
+   * （没有分组时写到账号）；写盘后重启用它直接发请求（MODEL-20）。
+   */
+  recordOutputLimit(
+    profileId: string,
+    groupId: string | undefined,
+    model: string,
+    maxOutputTokens: number,
+  ): boolean {
+    const profile = this.profiles.get(profileId);
+    if (!profile || !Number.isInteger(maxOutputTokens) || maxOutputTokens <= 0) return false;
+    const group = groupId ? profile.groups?.find((item) => item.id === groupId) : undefined;
+    const target = group ?? profile;
+    target.modelCapabilities = {
+      ...target.modelCapabilities,
+      [model]: { ...target.modelCapabilities?.[model], maxOutputTokens },
+    };
+    this.save();
+    return true;
+  }
+
   /** 记录分组 Key 的运行状态（停用/冷却/最近错误）；keyId 为空时忽略。 */
   updateKeyState(
     profileId: string,
