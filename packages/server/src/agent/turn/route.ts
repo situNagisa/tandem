@@ -1,0 +1,160 @@
+// 每一步开始前的路由与请求对象：自动路由选模型，解析账号/分组/模型与单次输出上限，
+// 检查 Key、预算与预测配额，需要时交接后重来或结束本轮。
+import type { ContentBlock, ModelRouteDecision } from '@tandem/protocol';
+import type { SessionRecord, StoredProfile } from '../../types.js';
+import type { OutputLimit } from '../../model/output-limit.js';
+import type { TurnContext } from './context.js';
+import { chooseAutoRoute, judgeDifficulty, routeSignalsOf } from '../../model-routing.js';
+import { missingOutputLimitMessage, outputLimitFor } from '../../model/index.js';
+import { handoffSettings } from '../../handoff.js';
+import { KeysExhaustedError } from '../../key-rotation.js';
+import { appendNotice } from '../../host/commands.js';
+
+/** 一次模型请求用的账号、分组、模型与上限。 */
+export interface RequestTarget {
+  routed?: ModelRouteDecision;
+  profileId: string;
+  groupId?: string;
+  profile: StoredProfile;
+  model: string;
+  outputLimit: OutputLimit;
+  keyOptions: { includeCooling: boolean };
+  retryCoolingKeys: boolean;
+}
+
+export type ResolveOutcome =
+  | { kind: 'ok'; target: RequestTarget }
+  | { kind: 'continue' }
+  | { kind: 'break' };
+
+export async function resolveRequestTarget(ctx: TurnContext): Promise<ResolveOutcome> {
+  const { host, rec, rt, abort } = ctx;
+  const routed = await routeModel(ctx);
+  const requestProfileId = routed?.profileId ?? rec.profileId;
+  const requestGroupId = routed?.groupId ?? (routed ? undefined : rec.groupId);
+  // 用户选过「继续使用当前分组」或关闭了交接：冷却中的 Key 也直接试，
+  // 让回合打到上游，真正耗尽时再按上游错误结束（反馈0220#02）
+  const retryCoolingKeys =
+    rec.handoffBypass?.includes('ratelimit') === true ||
+    handoffSettings(host.config.handoff).policy === 'off';
+  const keyOptions = { includeCooling: retryCoolingKeys };
+  const selection = host.keyCandidates(requestProfileId, requestGroupId, keyOptions);
+  const profile = selection.effective ?? host.profileFor(requestProfileId, requestGroupId);
+  if (!profile) throw new Error('当前会话的账号不存在，请在界面上重新选择账号');
+  const model = routed?.model || rec.model || profile.defaultModel;
+  if (!model) throw new Error('当前账号没有配置模型');
+  // 单次输出上限未知（MODEL-17）：发出任何上游请求之前让这一轮以出错结束。
+  const outputLimit = outputLimitFor(model, profile.modelCapabilities);
+  if (!outputLimit) {
+    ctx.reason = 'error';
+    ctx.errorText = missingOutputLimitMessage(model);
+    return { kind: 'break' };
+  }
+  // 分组 Key 全部冷却/停用：交给交接流程（切换备用分组或等待重置），而不是直接失败
+  if (!profile.proxied && !selection.candidates.some((candidate) => candidate.profile.apiKey)) {
+    if (ctx.handoffs < 3) {
+      if ((await handoff(ctx, 'ratelimit')) === 'continue') return { kind: 'continue' };
+      ctx.reason = 'interrupted';
+      return { kind: 'break' };
+    }
+    throw new KeysExhaustedError(
+      host.keysUnavailableMessage(requestProfileId, requestGroupId) ?? '当前账号没有配置 API Key',
+    );
+  }
+  // 预算到达阻止阈值：先尝试交接（allow-once / 用户已选继续当前分组时跳过，仍按原逻辑放行）
+  const budgetBypassed = rt.budgetAllowOnce || rec.handoffBypass?.includes('budget') === true;
+  const blockedBudget = budgetBypassed
+    ? undefined
+    : host.budgets.blockingRule({
+        profileId: requestProfileId,
+        ...(requestGroupId ? { groupId: requestGroupId } : {}),
+        model,
+      });
+  if (blockedBudget && ctx.handoffs < 3) {
+    if ((await handoff(ctx, 'budget')) === 'continue') return { kind: 'continue' };
+    ctx.reason = 'interrupted';
+    return { kind: 'break' };
+  }
+  host.assertBudget(rec, model, { profileId: requestProfileId, groupId: requestGroupId });
+  // 预计 2 轮内耗尽：仅在本轮尚未交接时主动提示一次
+  if (ctx.handoffs === 0) {
+    const quota = host.refreshQuota(rec);
+    if (quota.turnsLeft !== undefined && quota.turnsLeft <= 2) {
+      if ((await handoff(ctx, 'forecast')) === 'continue') return { kind: 'continue' };
+      ctx.reason = 'interrupted';
+      return { kind: 'break' };
+    }
+  }
+  return {
+    kind: 'ok',
+    target: {
+      ...(routed !== undefined ? { routed } : {}),
+      profileId: requestProfileId,
+      ...(requestGroupId !== undefined ? { groupId: requestGroupId } : {}),
+      profile,
+      model,
+      outputLimit,
+      keyOptions,
+      retryCoolingKeys,
+    },
+  };
+}
+
+async function handoff(
+  ctx: TurnContext,
+  reason: 'ratelimit' | 'budget' | 'forecast',
+): Promise<'continue' | 'stop'> {
+  const outcome = await ctx.host.triggerHandoff(ctx.rec, reason, ctx.abort.signal);
+  ctx.handoffs += 1;
+  return outcome;
+}
+
+// 自动路由：每轮（含工具循环的每次请求）按当前信号重新选模型
+async function routeModel(ctx: TurnContext): Promise<ModelRouteDecision | undefined> {
+  const { host, rec, routingSettings } = ctx;
+  if (!rec.autoRoute || !routingSettings || ctx.routePlan?.mode === 'division') return undefined;
+  const turnMessage = rec.messages.find((message) => message.id === ctx.turnMessageId);
+  const toolDepth = countToolDepth(rec, ctx.turnMessageId);
+  if (routingSettings.judge && !ctx.judgeAttempted) {
+    ctx.judgeAttempted = true;
+    const text = (turnMessage?.content ?? [])
+      .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+      .map((block) => block.text)
+      .join('\n');
+    ctx.judgedDifficulty = await judgeDifficulty(host, routingSettings, text);
+  }
+  const signals = routeSignalsOf(
+    host,
+    rec,
+    turnMessage,
+    toolDepth,
+    ctx.entryStatus === 'error' || rec.routeState?.lastFailed === true,
+  );
+  if (ctx.judgedDifficulty) signals.judge = ctx.judgedDifficulty;
+  const previous = rec.route;
+  const routed = chooseAutoRoute(host, rec, signals);
+  if (
+    routed &&
+    (!previous ||
+      previous.profileId !== routed.profileId ||
+      (previous.groupId ?? '') !== (routed.groupId ?? '') ||
+      previous.model !== routed.model)
+  ) {
+    appendNotice(host, rec, `自动：本轮使用 ${routed.model}（理由：${routed.reason}）`, routed);
+  }
+  return routed;
+}
+
+/** 本轮已执行的工具调用数（自动路由的工具深度信号）。 */
+export function countToolDepth(rec: SessionRecord, turnMessageId?: string): number {
+  let started = !turnMessageId;
+  let count = 0;
+  for (const message of rec.messages) {
+    if (!started) {
+      if (message.id === turnMessageId) started = true;
+      continue;
+    }
+    count += message.content.filter((block) => block.type === 'tool_use').length;
+  }
+  return count;
+}

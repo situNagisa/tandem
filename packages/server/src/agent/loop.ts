@@ -8,7 +8,6 @@ import type {
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
 import { streamChat } from '../providers/index.js';
-import { missingOutputLimitMessage, outputLimitFor } from '../model/index.js';
 import { upstreamModelFor } from '../config.js';
 import { truncatedByLimit } from '../providers/output-limit.js';
 import { errorMessage } from '../util/text.js';
@@ -24,9 +23,8 @@ import { KeysExhaustedError } from '../key-rotation.js';
 import { replayUnfinishedTools } from './resume.js';
 import { requestTiming, toolTiming } from './timing.js';
 import { executeToolUses } from './turn/tools.js';
+import { resolveRequestTarget } from './turn/route.js';
 import {
-  chooseAutoRoute,
-  judgeDifficulty,
   looksLikeInvalidJson,
     noteInvalidOutput,
     noteLearnedPreference,
@@ -36,12 +34,10 @@ import {
   executorTaskPrompt,
   recordRouteSavings,
   routePlanPrompts,
-  routeSignalsOf,
   routingSettingsOf,
 } from '../model-routing.js';
 import { appendNotice, broadcastMessageEnd, broadcastMessageStart } from '../host/commands.js';
 import { deliverSteerMessages } from '../host/turns.js';
-import { handoffSettings } from '../handoff.js';
 import {
   finishRun,
   noteMessageCompleted,
@@ -134,106 +130,18 @@ export async function runTurn(
         ctx.loopCompleted = true;
         break;
       }
-      // 自动路由：每轮（含工具循环的每次请求）按当前信号重新选模型
-      let routed: import('@tandem/protocol').ModelRouteDecision | undefined;
-      if (rec.autoRoute && ctx.routingSettings && ctx.routePlan?.mode !== 'division') {
-        const turnMessage = rec.messages.find((message) => message.id === ctx.turnMessageId);
-        const toolDepth = countToolDepth(rec, ctx.turnMessageId);
-        if (ctx.routingSettings.judge && !ctx.judgeAttempted) {
-          ctx.judgeAttempted = true;
-          const text = (turnMessage?.content ?? [])
-            .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
-            .map((block) => block.text)
-            .join('\n');
-          ctx.judgedDifficulty = await judgeDifficulty(host, ctx.routingSettings, text);
-        }
-        const signals = routeSignalsOf(
-          host,
-          rec,
-          turnMessage,
-          toolDepth,
-          ctx.entryStatus === 'error' || rec.routeState?.lastFailed === true,
-        );
-        if (ctx.judgedDifficulty) signals.judge = ctx.judgedDifficulty;
-        const previous = rec.route;
-        routed = chooseAutoRoute(host, rec, signals);
-        if (
-          routed &&
-          (!previous ||
-            previous.profileId !== routed.profileId ||
-            (previous.groupId ?? '') !== (routed.groupId ?? '') ||
-            previous.model !== routed.model)
-        ) {
-          appendNotice(
-            host,
-            rec,
-            `自动：本轮使用 ${routed.model}（理由：${routed.reason}）`,
-            routed,
-          );
-        }
-      }
-      const requestProfileId = routed?.profileId ?? rec.profileId;
-      const requestGroupId = routed?.groupId ?? (routed ? undefined : rec.groupId);
-      // 用户选过「继续使用当前分组」或关闭了交接：冷却中的 Key 也直接试，
-      // 让回合打到上游，真正耗尽时再按上游错误结束（反馈0220#02）
-      const retryCoolingKeys =
-        rec.handoffBypass?.includes('ratelimit') === true ||
-        handoffSettings(host.config.handoff).policy === 'off';
-      const keyOptions = { includeCooling: retryCoolingKeys };
-      const selection = host.keyCandidates(requestProfileId, requestGroupId, keyOptions);
-      const profile = selection.effective ?? host.profileFor(requestProfileId, requestGroupId);
-      if (!profile) throw new Error('当前会话的账号不存在，请在界面上重新选择账号');
-      const model = routed?.model || rec.model || profile.defaultModel;
-      if (!model) throw new Error('当前账号没有配置模型');
-      // 单次输出上限未知（MODEL-17）：发出任何上游请求之前让这一轮以出错结束。
-      const outputLimit = outputLimitFor(model, profile.modelCapabilities);
-      if (!outputLimit) {
-        ctx.reason = 'error';
-        ctx.errorText = missingOutputLimitMessage(model);
-        break;
-      }
-      // 分组 Key 全部冷却/停用：交给交接流程（切换备用分组或等待重置），而不是直接失败
-      if (!profile.proxied && !selection.candidates.some((candidate) => candidate.profile.apiKey)) {
-        if (ctx.handoffs < 3) {
-          const outcome = await host.triggerHandoff(rec, 'ratelimit', abort.signal);
-          ctx.handoffs += 1;
-          if (outcome === 'continue') continue;
-          ctx.reason = 'interrupted';
-          break;
-        }
-        throw new KeysExhaustedError(
-          host.keysUnavailableMessage(requestProfileId, requestGroupId) ?? '当前账号没有配置 API Key',
-        );
-      }
-      // 预算到达阻止阈值：先尝试交接（allow-once / 用户已选继续当前分组时跳过，仍按原逻辑放行）
-      const budgetBypassed =
-        rt.budgetAllowOnce || rec.handoffBypass?.includes('budget') === true;
-      const blockedBudget = budgetBypassed
-        ? undefined
-        : host.budgets.blockingRule({
-            profileId: requestProfileId,
-            ...(requestGroupId ? { groupId: requestGroupId } : {}),
-            model,
-          });
-      if (blockedBudget && ctx.handoffs < 3) {
-        const outcome = await host.triggerHandoff(rec, 'budget', abort.signal);
-        ctx.handoffs += 1;
-        if (outcome === 'continue') continue;
-        ctx.reason = 'interrupted';
-        break;
-      }
-      host.assertBudget(rec, model, { profileId: requestProfileId, groupId: requestGroupId });
-      // 预计 2 轮内耗尽：仅在本轮尚未交接时主动提示一次
-      if (ctx.handoffs === 0) {
-        const quota = host.refreshQuota(rec);
-        if (quota.turnsLeft !== undefined && quota.turnsLeft <= 2) {
-          const outcome = await host.triggerHandoff(rec, 'forecast', abort.signal);
-          ctx.handoffs += 1;
-          if (outcome === 'continue') continue;
-          ctx.reason = 'interrupted';
-          break;
-        }
-      }
+      const resolved = await resolveRequestTarget(ctx);
+      if (resolved.kind === 'continue') continue;
+      if (resolved.kind === 'break') break;
+      const { target } = resolved;
+      const routed = target.routed;
+      const requestProfileId = target.profileId;
+      const requestGroupId = target.groupId;
+      const profile = target.profile;
+      const model = target.model;
+      const outputLimit = target.outputLimit;
+      const keyOptions = target.keyOptions;
+      const retryCoolingKeys = target.retryCoolingKeys;
 
       const contextSettings = normalizeContextSettings(host.config.context);
       const autoCompactMeta = {
@@ -1029,20 +937,6 @@ function hasPendingSteer(rec: SessionRecord): boolean {
 /** 合并请求用的历史：待送达的插队消息不进请求（送达后才带上）。 */
 function requestHistory(messages: Message[]): Message[] {
   return messages.filter((message) => message.delivery !== 'pending-steer');
-}
-
-/** 本轮已执行的工具调用数（自动路由的工具深度信号）。 */
-function countToolDepth(rec: SessionRecord, turnMessageId?: string): number {
-  let started = !turnMessageId;
-  let count = 0;
-  for (const message of rec.messages) {
-    if (!started) {
-      if (message.id === turnMessageId) started = true;
-      continue;
-    }
-    count += message.content.filter((block) => block.type === 'tool_use').length;
-  }
-  return count;
 }
 
 /** 最近一条包含文本的 assistant 消息内容（用于 Task 结果）。 */
