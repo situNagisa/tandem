@@ -2069,6 +2069,163 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       { updatedAt: Date.now() - 920 },
     ),
   )
+  // 只读视图与看原线（CONV-34、TREE-33、TREE-31）：压缩过一次并保留其后两轮；
+  // 分叉与子代理都从被压缩的轮分出，子代理有三轮。
+  const treeTall = (prefix) =>
+    Array.from({ length: 16 }, (_, i) => `${prefix}第 ${i + 1} 段：用来撑高这条线的内容，便于观察落点。`).join('\n\n')
+  const treeOlder = [
+    message('ltu1', 'user', '原线第一轮：梳理价格页', { createdAt: createdAt + 500_000 }),
+    message('lta1', 'assistant', treeTall('原线第一轮结果'), { model: 'mock-1', createdAt: createdAt + 501_000 }),
+    message('ltu2', 'user', '原线第二轮：派子代理检查前端', { createdAt: createdAt + 502_000 }),
+    {
+      id: 'lta2',
+      role: 'assistant',
+      createdAt: createdAt + 503_000,
+      model: 'mock-1',
+      content: [
+        { type: 'text', text: `我派一个子代理检查价格页前端。\n\n${treeTall('原线第二轮说明')}` },
+        { type: 'tool_use', id: 'lt-task', name: 'Task', input: { description: '检查价格页前端', prompt: '列出价格页的三点问题。' } },
+      ],
+    },
+    message('ltu2b', 'user', '原线第二轮补：再看空态', { createdAt: createdAt + 503_500 }),
+    message('lta2b', 'assistant', treeTall('原线第二轮补的结果'), { model: 'mock-1', createdAt: createdAt + 503_800 }),
+    message('ltu3', 'user', '原线第三轮：开始补校验', { createdAt: createdAt + 504_000 }),
+    message('lta3', 'assistant', treeTall('原线第三轮结果'), { model: 'mock-1', createdAt: createdAt + 505_000 }),
+    message('ltu4', 'user', '原线第四轮：收尾', { createdAt: createdAt + 506_000 }),
+    message('lta4', 'assistant', treeTall('原线第四轮结果'), { model: 'mock-1', createdAt: createdAt + 507_000 }),
+  ]
+  writeLineFile(
+    configDir,
+    'line-tree',
+    {
+      id: 'lt-line-1',
+      frozenAt: createdAt + 510_000,
+      summaryId: 'lt-summary',
+      upToMessageId: 'lta2b',
+    },
+    treeOlder,
+  )
+  sessions.push(
+    mk(
+      'line-tree',
+      '原线与分叉的树',
+      [
+        summaryMessage('lt-summary', '前两轮已整理：价格页问题已列出。', createdAt + 510_000, 2, 1100),
+        treeOlder[6],
+        treeOlder[7],
+        treeOlder[8],
+        treeOlder[9],
+      ],
+      { updatedAt: Date.now() - 915 },
+    ),
+  )
+  sessions.push(
+    mk(
+      'line-tree-fork',
+      '分叉：先补参数校验',
+      [
+        treeOlder[0],
+        treeOlder[1],
+        treeOlder[2],
+        message('ltf1u', 'user', '分叉第一轮：先补参数校验', { createdAt: createdAt + 511_000 }),
+        message('ltf1a', 'assistant', treeTall('分叉第一轮结果'), { model: 'mock-1', createdAt: createdAt + 512_000 }),
+        message('ltf2u', 'user', '分叉第二轮：补测试', { createdAt: createdAt + 513_000 }),
+        message('ltf2a', 'assistant', treeTall('分叉第二轮结果'), { model: 'mock-1', createdAt: createdAt + 514_000 }),
+      ],
+      {
+        forkedFrom: { sessionId: 'line-tree', messageId: 'ltu2', title: '原线与分叉的树' },
+        updatedAt: Date.now() - 910,
+      },
+    ),
+  )
+  const childBody = (n) =>
+    Array.from(
+      { length: 16 },
+      (_, i) => `子代理第 ${n} 轮第 ${i + 1} 段：价格页前端的检查记录，用来撑高对话区，便于观察落点。`,
+    ).join('\n\n')
+  sessions.push(
+    mk(
+      'line-tree-child',
+      '子代理：价格页前端检查',
+      [
+        message('ltc1u', 'user', '子代理第一轮：看入口', { createdAt: createdAt + 520_000 }),
+        message('ltc1a', 'assistant', childBody(1), { model: 'mock-1', createdAt: createdAt + 521_000 }),
+        message('ltc2u', 'user', '子代理第二轮：看空态', { createdAt: createdAt + 522_000 }),
+        message('ltc2a', 'assistant', childBody(2), { model: 'mock-1', createdAt: createdAt + 523_000 }),
+        message('ltc3u', 'user', '子代理第三轮：看移动端', { createdAt: createdAt + 524_000 }),
+        message('ltc3a', 'assistant', childBody(3), { model: 'mock-1', createdAt: createdAt + 525_000 }),
+        message('ltc4u', 'user', '子代理第四轮：汇总', { createdAt: createdAt + 526_000 }),
+        message('ltc4a', 'assistant', childBody(4), { model: 'mock-1', createdAt: createdAt + 527_000 }),
+      ],
+      {
+        parentId: 'line-tree',
+        parentToolUseId: 'lt-task',
+        depth: 1,
+        updatedAt: Date.now() - 905,
+      },
+    ),
+  )
+  // 连续压缩两次：两条原线段的内容各不相同。
+  const twoLineFirst = [
+    message('lw1u', 'user', '两压线一：第一轮', { createdAt: createdAt + 530_000 }),
+    message('lw1a', 'assistant', treeTall('两压线一第一轮结果'), { model: 'mock-1', createdAt: createdAt + 531_000 }),
+    message('lw2u', 'user', '两压线一：第二轮', { createdAt: createdAt + 532_000 }),
+    message('lw2a', 'assistant', treeTall('两压线一第二轮结果'), { model: 'mock-1', createdAt: createdAt + 533_000 }),
+  ]
+  const twoLineSecond = [
+    summaryMessage('lw-summary-1', '两压线一：两轮已完成。', createdAt + 540_000, 1, 800),
+    message('lw3u', 'user', '两压线二：保留轮', { createdAt: createdAt + 541_000 }),
+    message('lw3a', 'assistant', treeTall('两压线二保留轮结果'), { model: 'mock-1', createdAt: createdAt + 542_000 }),
+  ]
+  writeLineFile(
+    configDir,
+    'line-tree-two',
+    { id: 'lw-line-1', frozenAt: createdAt + 540_000, summaryId: 'lw-summary-1', upToMessageId: 'lw2a' },
+    twoLineFirst,
+  )
+  writeLineFile(
+    configDir,
+    'line-tree-two',
+    { id: 'lw-line-2', frozenAt: createdAt + 550_000, summaryId: 'lw-summary-2', upToMessageId: 'lw3a' },
+    twoLineSecond,
+  )
+  sessions.push(
+    mk(
+      'line-tree-two',
+      '连续压缩两次的树',
+      [
+        summaryMessage('lw-summary-2', '两压：前半段都已完成。', createdAt + 550_000, 1, 600),
+        message('lw4u', 'user', '两压线二：最后一轮', { createdAt: createdAt + 551_000 }),
+        message('lw4a', 'assistant', treeTall('两压线二最后一轮结果'), { model: 'mock-1', createdAt: createdAt + 552_000 }),
+      ],
+      { updatedAt: Date.now() - 903 },
+    ),
+  )
+  // 撤销压缩用：压缩过一次，保留一轮。
+  const undoOlder = [
+    message('lu1u', 'user', '撤销前：被压缩的一轮', { createdAt: createdAt + 560_000 }),
+    message('lu1a', 'assistant', treeTall('撤销前被压缩轮结果'), { model: 'mock-1', createdAt: createdAt + 561_000 }),
+    message('lu2u', 'user', '撤销前：保留的一轮', { createdAt: createdAt + 562_000 }),
+    message('lu2a', 'assistant', treeTall('撤销前保留轮结果'), { model: 'mock-1', createdAt: createdAt + 563_000 }),
+  ]
+  writeLineFile(
+    configDir,
+    'line-tree-undo',
+    { id: 'lu-line-1', frozenAt: createdAt + 570_000, summaryId: 'lu-summary', upToMessageId: 'lu1a' },
+    undoOlder,
+  )
+  sessions.push(
+    mk(
+      'line-tree-undo',
+      '待撤销压缩的树',
+      [
+        summaryMessage('lu-summary', '撤销前：第一轮已完成。', createdAt + 570_000, 1, 500),
+        undoOlder[2],
+        undoOlder[3],
+      ],
+      { updatedAt: Date.now() - 902 },
+    ),
+  )
   // 反馈1724#04/#05：公式渲染（行内/块级/代码里不渲染）与用户消息单个换行。
   sessions.push(
     mk('mdmath', '公式与换行渲染', [

@@ -24,6 +24,7 @@ export const FEATURE_NAMES = [
   'shell',
   'turns-lines',
   'turn-jump',
+  'readonly-lines',
 ]
 
 const ALL = 'all'
