@@ -38,6 +38,14 @@ export interface SessionUsageBreakdown {
   /** 会话所属账号与分组：有未收录官方价的型号时，用量卡据此跳到该分组的自定义单价编辑处。 */
   profileId?: string;
   groupId?: string;
+  /** 整条会话里每个 Key 的调用次数（按 assistant 消息上的 usage.keyId 汇总，与客户端挂载了哪一段无关）。 */
+  keys: SessionKeyUsage[];
+}
+
+/** 会话里一个 Key 的使用次数。 */
+export interface SessionKeyUsage {
+  keyId: string;
+  calls: number;
 }
 
 export interface UsageStatsRow { day: string; hostId: string; profileId: string; model: string; inputTokens: number; outputTokens: number; costUsd: number; turns: number; keyId?: string; groupId?: string; memberId?: string; memberName?: string; /** 分工路由角色。 */ role?: RouteRole; /** 对比最强档估算节省。 */ routeSavedUsd?: number }

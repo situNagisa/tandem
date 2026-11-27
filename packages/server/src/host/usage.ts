@@ -339,9 +339,12 @@ export async function modelCapabilities(host: Host, profileId: string,
  */
 export function sessionUsageBreakdown(host: Host, rec: SessionRecord): SessionUsageBreakdown {
   const rows = new Map<string, SessionUsageRow>();
+  const keyCalls = new Map<string, number>();
   const round = (value: number) => Math.round(value * 1e8) / 1e8;
   for (const message of rec.messages) {
     if (message.role !== 'assistant' || !message.usage) continue;
+    const keyId = message.usage.keyId;
+    if (keyId) keyCalls.set(keyId, (keyCalls.get(keyId) ?? 0) + 1);
     const model = message.model || rec.model;
     const usage = message.usage;
     const row = rows.get(model) ?? {
@@ -406,5 +409,6 @@ export function sessionUsageBreakdown(host: Host, rec: SessionRecord): SessionUs
     prices,
     ...(rec.profileId ? { profileId: rec.profileId } : {}),
     ...(rec.groupId ? { groupId: rec.groupId } : {}),
+    keys: [...keyCalls].map(([keyId, calls]) => ({ keyId, calls })),
   };
 }

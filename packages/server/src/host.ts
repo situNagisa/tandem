@@ -773,7 +773,14 @@ export class Host {
 
   messagePage(
     rec: SessionRecord,
-    options: { beforeId?: string; aroundId?: string; limit?: number; lineId?: string },
+    options: {
+      beforeId?: string;
+      afterId?: string;
+      aroundId?: string;
+      countAfterId?: string;
+      limit?: number;
+      lineId?: string;
+    },
   ): MessagePage {
     return messagePage(this, rec, options);
   }

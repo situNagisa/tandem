@@ -150,6 +150,8 @@ export interface Todo { content: string; status: 'pending' | 'in_progress' | 'co
 // GET /api/sessions/:id/messages?before=<messageId>&limit=<N> -> MessagePage
 //   向前翻页：返回 before 之前（不含）最近 limit 条消息，按时间顺序；before 缺省时返回尾部一页。
 //   around=<messageId> 可改为取该消息附近的一页（大纲/全文搜索跳到未加载的轮时使用）。
+//   after=<messageId> 取该消息之后（不含）的 limit 条消息，供窗口向后接续。
+//   countAfter=<messageId> 只返回计数：countAfter 为这条消息及其之后的消息条数，messages 为空。
 // GET /api/sessions/:id/turns -> SessionTurns
 //   轮次大纲用的轻量索引：每轮用户消息的 id 与前 80 字摘要，不读取 / 下发全文。
 // GET /api/sessions/:id/message-block?messageId=&index= -> { block: ContentBlock }
@@ -173,6 +175,8 @@ export interface MessagePage {
   hasLater?: boolean;
   /** 本页第一条消息所在的轮（轮开头那条消息的 id）；它之前没有轮时不填。 */
   firstMessageTurnId?: string;
+  /** countAfter= 时：这条消息及其之后的消息条数（回退对话框据此显示将删除多少条）。 */
+  countAfter?: number;
 }
 
 /** 一轮的统计，由服务端给出；客户端只显示，不自己按轮汇总。 */
