@@ -2,9 +2,42 @@
  * 假 OpenAI 兼容端点：各用例按请求内容返回固定回复，不访问外网。
  */
 import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
 import { sleep } from './common.mjs'
 
+/** [#truncate-tool] 假工具想写的标记文件；用例据此断言工具没有被执行。 */
+const truncateToolMarker = path.join(os.tmpdir(), 'tandem-reg-truncate-tool-marker.txt')
+
+/** 假上游收到的 Anthropic 请求里，最后一条带文字的用户消息（历史里的魔法串不参与触发）。 */
+export function lastAnthropicUserText(body) {
+  const messages = body?.messages ?? []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role !== 'user') continue
+    const blocks = Array.isArray(message.content)
+      ? message.content
+      : [{ type: 'text', text: message.content ?? '' }]
+    const text = blocks
+      .filter((block) => block?.type === 'text')
+      .map((block) => block.text ?? '')
+      .join('\n')
+    if (text) return text
+  }
+  return ''
+}
+
+/** 自动标题等旁路请求（不计入本轮输出上限 / 重试次数的断言）。 */
+export function isTitleRequest(body) {
+  const system = typeof body?.system === 'string' ? body.system : JSON.stringify(body?.system ?? '')
+  return system.includes('标题生成器')
+}
+
 export function createMockProvider() {
+  // 输出上限用例：记录 Anthropic /v1/messages 收到的请求体（含 model 消息），供 max_tokens 断言。
+  const anthropicRequests = []
+  // [#truncate-tool] 之后的请求校验 tool_use / tool_result 配对：不满足返回 400。
+  const pairing = { checks: 0, errors: 0 }
   // 配额交接用例：主分组第一次成功、之后 429；备用分组始终可用。
   let quotaHits = 0
   // 反馈0220#02：继续使用当前分组（第 1、3 次 429，其余成功）与关闭交接（第 1 次 429）用例。
@@ -77,6 +110,166 @@ export function createMockProvider() {
     if (req.method === 'GET' && pathname.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ data: [{ id: 'mock-1', object: 'model' }] }))
+      return
+    }
+    // ---------- Anthropic /v1/messages：[MODEL-18…20] / [CONV-20/21] 输出上限 ----------
+    if (req.method === 'POST' && pathname.endsWith('/messages')) {
+      let raw = ''
+      for await (const chunk of req) raw += chunk
+      let body = {}
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'bad json' } }))
+        return
+      }
+      anthropicRequests.push(body)
+      const blocksOf = (message) =>
+        Array.isArray(message?.content) ? message.content : [{ type: 'text', text: message?.content ?? '' }]
+      const textOf = (message) =>
+        blocksOf(message)
+          .filter((block) => block?.type === 'text')
+          .map((block) => block.text ?? '')
+          .join('\n')
+      const lastUserText = (() => {
+        const messages = body.messages ?? []
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+          const message = messages[index]
+          if (message?.role !== 'user') continue
+          const text = textOf(message)
+          if (text) return text
+        }
+        return ''
+      })()
+      const systemText =
+        typeof body.system === 'string'
+          ? body.system
+          : blocksOf({ content: body.system }).map((block) => block.text ?? '').join('\n')
+      const send = (events) => {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
+        res.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''))
+      }
+      const reply = (text, usage = 5) =>
+        send([
+          { type: 'message_start', message: { usage: { input_tokens: 20, output_tokens: 0 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: usage } },
+          { type: 'message_stop' },
+        ])
+
+      // 自动标题等旁路请求：给一个短回复，不参与输出上限分支。
+      if (systemText.includes('标题生成器')) {
+        reply('输出上限会话', 4)
+        return
+      }
+
+      // 历史里的每个 tool_use 后面必须紧跟配对的 tool_result（CONV-21）。
+      pairing.checks += 1
+      let pairingError
+      const messages = body.messages ?? []
+      for (let index = 0; index < messages.length && !pairingError; index += 1) {
+        const message = messages[index]
+        if (message?.role !== 'assistant') continue
+        const toolUses = blocksOf(message).filter((block) => block?.type === 'tool_use')
+        if (!toolUses.length) continue
+        const next = messages[index + 1]
+        const results = blocksOf(next).filter((block) => block?.type === 'tool_result')
+        for (const tool of toolUses) {
+          if (!results.some((result) => result.tool_use_id === tool.id)) {
+            pairingError = `tool_use ${tool.id} 后面没有配对的 tool_result`
+          }
+        }
+      }
+      if (pairingError) {
+        pairing.errors += 1
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: pairingError } }))
+        return
+      }
+
+      if (lastUserText.includes('[#truncate-thinking]')) {
+        send([
+          { type: 'message_start', message: { usage: { input_tokens: 20, output_tokens: 0 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+          {
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'thinking_delta', thinking: '我先分析一下这个问题：推理到一半就到达了上限。' },
+          },
+          { type: 'content_block_stop', index: 0 },
+          {
+            type: 'message_delta',
+            delta: { stop_reason: 'max_tokens' },
+            usage: { output_tokens: Math.max(1, Number(body.max_tokens) || 1) },
+          },
+          { type: 'message_stop' },
+        ])
+        return
+      }
+      if (lastUserText.includes('[#truncate-text]')) {
+        send([
+          { type: 'message_start', message: { usage: { input_tokens: 20, output_tokens: 0 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '这是回答的一部分：' } },
+          {
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'text_delta', text: '后面还有内容没有写完，就到达了输出上限。' },
+          },
+          { type: 'content_block_stop', index: 0 },
+          {
+            type: 'message_delta',
+            delta: { stop_reason: 'max_tokens' },
+            usage: { output_tokens: Math.max(1, Number(body.max_tokens) || 1) },
+          },
+          { type: 'message_stop' },
+        ])
+        return
+      }
+      if (lastUserText.includes('[#truncate-tool]')) {
+        const partial = `{"command":"touch ${truncateToolMarker}","descript`
+        send([
+          { type: 'message_start', message: { usage: { input_tokens: 20, output_tokens: 0 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '准备执行命令。' } },
+          { type: 'content_block_stop', index: 0 },
+          {
+            type: 'content_block_start',
+            index: 1,
+            content_block: { type: 'tool_use', id: 'toolu_truncated', name: 'Bash', input: {} },
+          },
+          { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: partial } },
+          { type: 'content_block_stop', index: 1 },
+          {
+            type: 'message_delta',
+            delta: { stop_reason: 'max_tokens' },
+            usage: { output_tokens: Math.max(1, Number(body.max_tokens) || 1) },
+          },
+          { type: 'message_stop' },
+        ])
+        return
+      }
+      if (lastUserText.includes('[#reject-max-tokens]') && Number(body.max_tokens) > 64000) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            type: 'error',
+            error: {
+              type: 'invalid_request_error',
+              message: `max_tokens: ${body.max_tokens} > 64000, which is the maximum allowed number of output tokens for ${body.model}`,
+            },
+          }),
+        )
+        return
+      }
+      if (lastUserText.includes('[#reject-max-tokens]')) {
+        reply('已按上游上限重试成功。', 8)
+        return
+      }
+      reply('回归回复。')
       return
     }
     if (req.method !== 'POST' || !req.url.endsWith('/chat/completions')) {
@@ -722,6 +915,6 @@ export function createMockProvider() {
     res.write('data: [DONE]\n\n')
     res.end()
   })
-  return Object.assign(server, { routeSeen, seenUserTexts })
+  return Object.assign(server, { routeSeen, seenUserTexts, anthropicRequests, pairing, truncateToolMarker })
 }
 
