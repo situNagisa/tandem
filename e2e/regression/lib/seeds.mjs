@@ -1389,6 +1389,37 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
         usage: { inputTokens: 140, outputTokens: 30, costUsd: 0.0015 },
       }),
     ], { updatedAt: Date.now() - 1532 }),
+    // 工具调用、工具结果与已送达的插队消息都不开新轮（CONV-26）。
+    mk('turns-steer', '插队消息与工具调用会话', [
+      message('ts1', 'user', '第一轮：看看项目'),
+      {
+        id: 'ts2',
+        role: 'assistant',
+        createdAt,
+        model: 'mock-1',
+        content: [
+          { type: 'text', text: '我先读 README。' },
+          { type: 'tool_use', id: 'tu-steer-1', name: 'Read', input: { file_path: 'README.md' } },
+        ],
+      },
+      {
+        id: 'ts3',
+        role: 'user',
+        createdAt: createdAt + 1000,
+        content: [{ type: 'tool_result', toolUseId: 'tu-steer-1', content: '# regrepo' }],
+      },
+      {
+        id: 'ts4',
+        role: 'user',
+        createdAt: createdAt + 2000,
+        delivery: 'steered',
+        inTurn: true,
+        content: [{ type: 'text', text: '插队：顺便看看构建脚本' }],
+      },
+      message('ts5', 'assistant', '第一轮完成。', { model: 'mock-1' }),
+      message('ts6', 'user', '第二轮：收尾'),
+      message('ts7', 'assistant', '收尾完成。', { model: 'mock-1' }),
+    ], { updatedAt: Date.now() - 940 }),
     mk('slow2', '排队消息会话', [
       message('sq1', 'user', '先看看项目'),
       message('sq2', 'assistant', '项目看起来正常。', { model: 'mock-1' }),
@@ -1884,6 +1915,45 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
         }),
       ],
       { updatedAt: Date.now() - 940 },
+    ),
+  )
+  // 压缩过一次、保留 4 轮且内容超过一屏：轮次图与会话图的窗口里能看到全部保留轮（CONV-27）。
+  const compactLongOlder = [
+    message('clu1', 'user', '长压缩：最早的旧轮', { createdAt: createdAt + 400_000 }),
+    message('cla1', 'assistant', '长压缩：旧轮已完成。', {
+      model: 'mock-1',
+      usage: { inputTokens: 500, outputTokens: 100, costUsd: 0.001 },
+    }),
+  ]
+  writeLineFile(
+    configDir,
+    'compact-long',
+    {
+      id: 'cl-line-1',
+      frozenAt: createdAt + 420_000,
+      summaryId: 'cl-summary',
+      upToMessageId: 'cla1',
+    },
+    compactLongOlder,
+  )
+  const compactLongBody = (n) =>
+    Array.from({ length: 8 }, (_, i) => `第 ${n} 轮第 ${i + 1} 段：较长的说明文字，用来撑高对话区，便于观察当前轮。`).join('\n\n')
+  sessions.push(
+    mk(
+      'compact-long',
+      '压缩后保留多轮的会话',
+      [
+        summaryMessage('cl-summary', '长压缩：前一段已完成，下面保留四轮。', createdAt + 420_000, 4, 2000),
+        message('clu2', 'user', '保留轮一：检查目录', { createdAt: createdAt + 430_000 }),
+        message('cla2', 'assistant', compactLongBody(1), { model: 'mock-1', createdAt: createdAt + 431_000 }),
+        message('clu3', 'user', '保留轮二：跑测试', { createdAt: createdAt + 432_000 }),
+        message('cla3', 'assistant', compactLongBody(2), { model: 'mock-1', createdAt: createdAt + 433_000 }),
+        message('clu4', 'user', '保留轮三：看日志', { createdAt: createdAt + 434_000 }),
+        message('cla4', 'assistant', compactLongBody(3), { model: 'mock-1', createdAt: createdAt + 435_000 }),
+        message('clu5', 'user', '保留轮四：收尾', { createdAt: createdAt + 436_000 }),
+        message('cla5', 'assistant', compactLongBody(4), { model: 'mock-1', createdAt: createdAt + 437_000 }),
+      ],
+      { updatedAt: Date.now() - 925 },
     ),
   )
   // 连续压缩两次：两条原线。线 1 的摘要 S1 在线 2 的消息里，线 2 的摘要 S2 在当前线里。

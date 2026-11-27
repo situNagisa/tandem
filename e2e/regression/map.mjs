@@ -22,6 +22,7 @@ export const FEATURE_NAMES = [
   'feedback',
   'workstation',
   'shell',
+  'turns-lines',
 ]
 
 const ALL = 'all'

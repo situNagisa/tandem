@@ -52,6 +52,7 @@ import * as board from './regression/board.mjs'
 import * as feedback from './regression/feedback.mjs'
 import * as workstation from './regression/workstation.mjs'
 import * as shell from './regression/shell.mjs'
+import * as turnsLines from './regression/turns-lines.mjs'
 
 const FEATURES = [
   conversation,
@@ -68,6 +69,7 @@ const FEATURES = [
   feedback,
   workstation,
   shell,
+  turnsLines,
 ]
 
 const ONLY = process.argv.flatMap((arg, index) => (arg === '--only' ? [process.argv[index + 1] ?? ''] : [])).filter(Boolean)
