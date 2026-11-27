@@ -3,6 +3,7 @@
  * 出现识别特征就是违规。enforced: true 按错误处理，false 按警告；可登记 exceptions（path + reason）
  * 放行「请求未返回时的离线兜底」这类不可避免的重复。识别特征用精确正则，宁可漏报不要误报。
  */
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { readText } from './facts.mjs'
 
@@ -23,6 +24,9 @@ function validate(concept, ctx) {
   if (!concept.id || homes.length === 0 || !Array.isArray(concept.features)) {
     ctx.error(`概念登记不完整：${JSON.stringify(concept).slice(0, 120)}（需要 id、home、features）`)
     return null
+  }
+  for (const home of homes) {
+    if (!existsSync(path.join(ctx.root, home))) ctx.error(`概念 ${concept.id} 登记的 home 不存在：${home}`)
   }
   const exceptions = Array.isArray(concept.exceptions) ? concept.exceptions : []
   for (const exception of exceptions) {

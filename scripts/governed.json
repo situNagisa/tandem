@@ -83,7 +83,7 @@
       "id": "model-prices",
       "name": "价格表（官方单价数据文件 + 按厂商刷新规则）",
       "home": [
-        "packages/server/src/model-prices.ts"
+        "packages/server/src/model/"
       ],
       "features": [
         {
