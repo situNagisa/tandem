@@ -14,3 +14,5 @@
 - **MODEL-26** 上下文长度超过 200K 的模型，会话可以选择只用 200K；分组可以设置新会话的默认选择。选了 200K，MODEL-25 里的各处都按 200K 算。模型有分段价（MODEL-4）时，在这个选择旁注明超过多少 token 的提示按更高的价格计费。
 
 自由：上下文长度的显示位置与样式、选择的控件样式、错误行的措辞。
+
+验收测试：packages/server/test/context-length.acceptance.test.ts、[MODEL-23]、[MODEL-24]、[MODEL-25]、[MODEL-26]
