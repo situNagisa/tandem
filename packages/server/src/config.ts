@@ -544,7 +544,7 @@ export function normalizeModelMap(value: unknown): Record<string, string> | unde
 
 const EFFORT_VALUES: ReasoningEffort[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-/** 账号/分组上的模型能力覆盖：{ 模型名: { efforts, contextWindow } }。 */
+/** 账号/分组上的模型能力覆盖：{ 模型名: { efforts, contextWindow, maxOutputTokens } }。 */
 export function normalizeModelCapabilities(
   value: unknown,
 ): Record<string, ModelCapabilities> | undefined {
@@ -559,8 +559,6 @@ export function normalizeModelCapabilities(
       defaultEffort?: unknown;
       effortNote?: unknown;
       contextWindow?: unknown;
-      longContext?: unknown;
-      contextNote?: unknown;
       maxOutputTokens?: unknown;
     };
     const item: ModelCapabilities = {};
@@ -589,16 +587,7 @@ export function normalizeModelCapabilities(
       item.effortNote = caps.effortNote.trim().slice(0, 120);
     }
     const window = Number(caps.contextWindow);
-    if (Number.isFinite(window) && window > 0) item.contextWindow = window;
-    const lc = caps.longContext as { default?: unknown; beta?: unknown; note?: unknown } | undefined;
-    if (lc && typeof lc === 'object' && typeof lc.default === 'boolean') {
-      item.longContext = { default: lc.default };
-      if (typeof lc.beta === 'string' && lc.beta.trim()) item.longContext.beta = lc.beta.trim();
-      if (typeof lc.note === 'string' && lc.note.trim()) item.longContext.note = lc.note.trim().slice(0, 120);
-    }
-    if (typeof caps.contextNote === 'string' && caps.contextNote.trim()) {
-      item.contextNote = caps.contextNote.trim().slice(0, 160);
-    }
+    if (Number.isInteger(window) && window > 0) item.contextWindow = window;
     const maxOutput = Number(caps.maxOutputTokens);
     if (Number.isInteger(maxOutput) && maxOutput > 0) item.maxOutputTokens = maxOutput;
     if (
@@ -607,8 +596,6 @@ export function normalizeModelCapabilities(
       item.defaultEffort !== undefined ||
       item.effortNote !== undefined ||
       item.contextWindow !== undefined ||
-      item.longContext !== undefined ||
-      item.contextNote !== undefined ||
       item.maxOutputTokens !== undefined
     ) {
       out[name] = item;

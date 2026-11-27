@@ -102,15 +102,26 @@
     },
     {
       "id": "model-capabilities",
-      "name": "模型能力（上下文窗口内置表、思考强度档位）",
+      "name": "模型能力（上下文长度的来源与解析）",
       "home": [
-        "packages/server/src/providers/capabilities.ts"
+        "packages/server/src/model/"
       ],
       "features": [
         {
           "what": "按模型 id 写死上下文窗口",
           "pattern": "contextWindow\\s*=\\s*\\d[\\d_]*"
-        },
+        }
+      ],
+      "note": "上下文长度只来自分组设置或官方模型表（MODEL-23），解析入口只有 packages/server/src/model/；占用、压缩、路由、交接与显示都调用它（MODEL-25）。",
+      "enforced": true
+    },
+    {
+      "id": "model-efforts",
+      "name": "思考强度档位（按模型 id 的档位、厂商叫法与请求映射）",
+      "home": [
+        "packages/server/src/providers/capabilities.ts"
+      ],
+      "features": [
         {
           "what": "按 provider 种类给思考强度档位",
           "pattern": "function\\s+defaultEffortsForKind\\s*\\("
@@ -127,8 +138,31 @@
           "reason": "服务端 GET /api/models/capabilities 是正常路径；请求尚未返回时若不给档位，模型菜单会短暂没有思考强度选项。这里只保留最小兜底（通用三档、Anthropic 全档、demo 仅「关」），档位全集另用于排序与校验；真实档位、厂商叫法与上下文窗口一律以服务端 ModelInfo 为准。"
         }
       ],
-      "note": "能力口径由服务端能力表下发；前端 effort.ts 只保留已登记的离线兜底例外。",
+      "note": "思考强度的档位、厂商叫法与请求参数映射由能力表下发；前端 effort.ts 只保留已登记的离线兜底例外。",
       "enforced": false
+    },
+    {
+      "id": "context-length",
+      "name": "上下文长度（分组设置与官方模型表两个来源）",
+      "home": [
+        "packages/server/src/model/"
+      ],
+      "features": [
+        {
+          "what": "给上下文长度接一个数字兜底",
+          "pattern": "contextWindow\\s*(?:\\?\\?|\\|\\|)\\s*(?:[2-9]|\\d{2,})"
+        },
+        {
+          "what": "按模型名自己推断上下文长度",
+          "pattern": "(?:contextWindow|context_length|contextLength|inputTokenLimit)[^\\n]*(?:startsWith|\\.test\\(|\\.match\\()"
+        },
+        {
+          "what": "写死一张上下文长度表",
+          "pattern": "CONTEXT_(?:WINDOW|LENGTH)S"
+        }
+      ],
+      "note": "上下文长度只来自分组设置或官方模型表（MODEL-23），解析入口只有 packages/server/src/model/ 的 contextWindowFor；会话选只用 200K 的换算也在那里（MODEL-26）。",
+      "enforced": true
     },
     {
       "id": "scroll-position",

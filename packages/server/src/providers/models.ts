@@ -118,18 +118,7 @@ function providerCapabilities(
     caps.efforts = providerEffortsFor(kind);
   }
 
-  const contextWindow =
-    item?.contextWindow ??
-    item?.context_window ??
-    item?.context_length ??
-    item?.max_context_length ??
-    item?.max_input_tokens ??
-    item?.inputTokenLimit ??
-    item?.top_provider?.context_length;
-  const window = Number(contextWindow);
-  if (Number.isFinite(window) && window > 0) caps.contextWindow = window;
-
-  return caps.efforts !== undefined || caps.contextWindow !== undefined ? caps : undefined;
+  return caps.efforts !== undefined ? caps : undefined;
 }
 
 async function getJson(
@@ -243,7 +232,6 @@ async function listGeminiNative(apiKey: string, signal: AbortSignal): Promise<Mo
     if (Array.isArray(methods) && !methods.includes('generateContent')) continue;
     const info: ModelInfo = { id };
     if (typeof item.displayName === 'string' && item.displayName) info.displayName = item.displayName;
-    if (typeof item.inputTokenLimit === 'number') info.contextWindow = item.inputTokenLimit;
     const caps = providerCapabilities(item, 'gemini');
     if (caps) Object.assign(info, caps);
     models.push(info);

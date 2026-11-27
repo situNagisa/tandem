@@ -137,7 +137,6 @@ async function streamOnce(
     idleTimeoutSec: host.config.idleTimeoutSec,
     maxOutputTokens: target.outputLimit.maxOutputTokens,
     effort: rec.effort,
-    ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
     ...(target.retryCoolingKeys ? { includeCoolingKeys: true } : {}),
     onEffortDropped: (detail) => {
       ctx.effortDropped = detail !== '' ? detail : EFFORT_DROP_NO_DETAIL;
