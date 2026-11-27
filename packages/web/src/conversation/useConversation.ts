@@ -105,7 +105,7 @@ export function useConversation(options: ConversationOptions = {}): Conversation
   const jumpToTurn = useCallback(
     (turnId: string) => {
       selectTurn(turnId)
-      jumpTo({ messageId: turnId }, { key, align: 'start' })
+      jumpTo({ messageId: turnId, highlight: false }, { key, align: 'start' })
     },
     [selectTurn, key],
   )
@@ -155,7 +155,7 @@ export function useTurnList(): Pick<Conversation, 'key' | 'turns' | 'selectTurn'
   const jumpToTurn = useCallback(
     (turnId: string) => {
       selectTurn(turnId)
-      jumpTo({ messageId: turnId }, { key, align: 'start' })
+      jumpTo({ messageId: turnId, highlight: false }, { key, align: 'start' })
     },
     [selectTurn, key],
   )
@@ -302,7 +302,7 @@ export function useJumpRunner(options: {
       maxMs: JUMP_MS + 80,
       ...(initial !== undefined ? { initial } : {}),
     })
-    if (request.target.messageId || request.target.toolUseId) markJumpTarget(el)
+    if (request.target.highlight === true) markJumpTarget(el)
     // 只在这次请求、窗口与滚动区都就绪时推进；窗口变化靠 conversation.messages 触发重跑。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, box, scroll, conversation.messages, windowApi])

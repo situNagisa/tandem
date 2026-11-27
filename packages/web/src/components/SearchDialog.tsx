@@ -309,7 +309,7 @@ export function SearchDialog() {
             }
             if (hit.messageId) {
               jumpTo(
-                { messageId: hit.messageId },
+                { messageId: hit.messageId, highlight: true },
                 {
                   key:
                     hit.source === 'tandem'

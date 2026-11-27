@@ -214,7 +214,7 @@ export function ExternalSessionPanel({
                   turns={session.turns ?? []}
                   title={session.title}
                   sessionId={`external:${source}:${session.id}`}
-                  onOpen={(node) => jumpTo({ messageId: node.turnId }, { key: `external:${source}:${session.id}`, align: 'start' })}
+                  onOpen={(node) => jumpTo({ messageId: node.turnId, highlight: false }, { key: `external:${source}:${session.id}`, align: 'start' })}
                 />
               ) : id === 'usage' ? (
                 <div>

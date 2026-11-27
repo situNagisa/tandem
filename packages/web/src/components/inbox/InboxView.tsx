@@ -398,11 +398,11 @@ function openGroupTarget(hostId: string, group: HistoryGroup, detail?: InboxEven
   navigate({ kind: 'session', hostId, sessionId })
   const key = sessionJumpKey(hostId, sessionId)
   if (detail) {
-    if (detail.permission?.toolUseId) jumpTo({ toolUseId: detail.permission.toolUseId }, { key })
-    else if (detail.kind === 'turn_end') jumpTo({ messageId: detail.messageId }, { key })
+    if (detail.permission?.toolUseId) jumpTo({ toolUseId: detail.permission.toolUseId, highlight: true }, { key })
+    else if (detail.kind === 'turn_end') jumpTo({ messageId: detail.messageId, highlight: true }, { key })
     return
   }
-  if (group.turnEnd?.messageId) jumpTo({ messageId: group.turnEnd.messageId }, { key })
+  if (group.turnEnd?.messageId) jumpTo({ messageId: group.turnEnd.messageId, highlight: true }, { key })
 }
 
 function HistoryGroupRow({

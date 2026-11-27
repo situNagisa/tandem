@@ -7,6 +7,8 @@ export type JumpAlign = 'start' | 'center'
 export interface JumpTarget {
   messageId?: string
   toolUseId?: string
+  /** 跳到一轮（贴顶）不加高亮；跳到一条消息或一次工具调用才短暂高亮（CONV-29）。 */
+  highlight?: boolean
 }
 
 export interface JumpRequest {
@@ -43,7 +45,7 @@ export function jumpTo(target: JumpTarget, options: { key: string; align?: JumpA
   active = {
     key: options.key,
     token,
-    target,
+    target: { ...target, highlight: target.highlight === true },
     align: options.align === 'start' ? 'start' : 'center',
   }
   window.dispatchEvent(

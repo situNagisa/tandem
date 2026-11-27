@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 4, 5, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284, 290, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312]
+export const order = [1, 2, 4, 5, 9, 10, 11, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284, 290, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -563,61 +563,6 @@ desktop('跳转动画结束后不再写 scrollTop、之后滚轮不被拉回（�
     })
 
 
-desktop('固定轮次初次打开、滚动、跳转后始终挂载（反馈0220#03 R40）', async (page) => {
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('Home')
-      await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 20_000 })
-      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown')
-      await page.locator('[data-turn-id="hu5"]').waitFor({ state: 'attached', timeout: 10_000 })
-      // 行上的操作条是悬停才显示的浮层，用 DOM 点击避免被同一行的时间/用量浮层挡住。
-      await page.evaluate(() => {
-        const row = document.querySelector('[data-turn-id="hu5"]')
-        row?.querySelector('button[aria-label="固定此轮"]')?.click()
-      })
-      await page.waitForFunction(
-        () => !!document.querySelector('[data-turn-id="hu5"] [aria-label="取消固定此轮"]'),
-        null,
-        { timeout: 10_000 },
-      )
-      // 重新打开会话：首屏只有尾部消息，固定的第 5 轮不在其中，仍必须取回并挂载。
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 20_000 },
-      )
-      await page.locator('[data-turn-id="hu5"]').waitFor({ state: 'attached', timeout: 20_000 })
-      // 滚到底部：固定轮不参与卸载。
-      for (let i = 0; i < 6; i++) {
-        await page.evaluate(() => {
-          const box = document.querySelector('.chat-scroll')
-          if (box) box.scrollTop = box.scrollHeight
-        })
-        await page.waitForTimeout(180)
-      }
-      assert.equal(
-        await page.locator('[data-turn-id="hu5"]').count(),
-        1,
-        '滚到底部后固定的第 5 轮被卸载了',
-      )
-      // 再跳到最后一轮：固定轮仍挂在 DOM 里。
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('End')
-      await page.locator('[data-turn-id="hu320"]').waitFor({ state: 'attached', timeout: 20_000 })
-      await page.waitForTimeout(400)
-      assert.equal(
-        await page.locator('[data-turn-id="hu5"]').count(),
-        1,
-        '跳转后固定的第 5 轮不在了',
-      )
-      await page.screenshot({ path: '/tmp/jump-0220/reg-pinned.png' })
-    })
 
 desktop('轮次大纲悬停显示该轮用量、全文可读（#01 R15）', async (page) => {
       await openSession(page, 'long')

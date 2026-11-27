@@ -74,7 +74,7 @@ export function SessionGraphCard({
         conversation.jumpToTurn(node.turnId)
         return
       }
-      if (hostId && sessionId) jumpTo({ messageId: node.turnId }, { key: sessionJumpKey(hostId, sessionId), align: 'start' })
+      if (hostId && sessionId) jumpTo({ messageId: node.turnId, highlight: false }, { key: sessionJumpKey(hostId, sessionId), align: 'start' })
     },
     [agentSession, closeAgentSession, conversation, hostId, openSessionNode, sessionId],
   )
@@ -139,7 +139,7 @@ export function ReadOnlySessionGraph({
         return
       }
       // 反馈0220#01：外部会话等只读视图的节点点击也要能定位该轮。
-      if (node.turnId) jumpTo({ messageId: node.turnId }, { key: sessionId, align: 'start' })
+      if (node.turnId) jumpTo({ messageId: node.turnId, highlight: false }, { key: sessionId, align: 'start' })
     },
     [onOpenProp],
   )
