@@ -1,11 +1,11 @@
-// 每一步开始前的路由与请求对象：自动路由选模型，解析账号/分组/模型与单次输出上限，
+// 每一步开始前的路由与请求对象：自动路由选模型，解析账号/分组/模型、单次输出上限与上下文长度，
 // 检查 Key、预算与预测配额，需要时交接后重来或结束本轮。
 import type { ContentBlock, ModelRouteDecision } from '@tandem/protocol';
 import type { SessionRecord, StoredProfile } from '../../types.js';
 import type { OutputLimit } from '../../model/index.js';
 import type { TurnContext } from './context.js';
 import { chooseAutoRoute, judgeDifficulty, routeSignalsOf } from '../../model-routing.js';
-import { missingOutputLimitMessage, outputLimitFor } from '../../model/index.js';
+import { contextWindowFor, missingContextWindowMessage, missingOutputLimitMessage, outputLimitFor } from '../../model/index.js';
 import { handoffSettings } from '../../handoff.js';
 import { noAvailableKeysError } from './keys.js';
 import { appendNotice } from '../../host/commands.js';
@@ -42,11 +42,16 @@ export async function resolveRequestTarget(ctx: TurnContext): Promise<ResolveOut
   const profile = selection.effective ?? host.profileFor(requestProfileId, requestGroupId);
   if (!profile) throw new Error('当前会话的账号不存在，请在界面上重新选择账号');
   const model = modelForTurn(rec, profile, routed);
-  // 单次输出上限未知（MODEL-17）：发出任何上游请求之前让这一轮以出错结束。
+  // 单次输出上限或上下文长度未知（MODEL-17/23）：发出任何上游请求之前让这一轮以出错结束。
   const outputLimit = outputLimitFor(model, profile.modelCapabilities);
   if (!outputLimit) {
     ctx.reason = 'error';
     ctx.errorText = missingOutputLimitMessage(model);
+    return { kind: 'break' };
+  }
+  if (!contextWindowFor(model, profile.modelCapabilities)) {
+    ctx.reason = 'error';
+    ctx.errorText = missingContextWindowMessage(model);
     return { kind: 'break' };
   }
   // 分组 Key 全部冷却/停用：交给交接流程（切换备用分组或等待重置），而不是直接失败

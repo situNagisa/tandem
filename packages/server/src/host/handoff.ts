@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { HandoffAction, HandoffReason, HandoffState } from '@tandem/protocol';
 import { normalizeContextSettings } from '../context-settings.js';
-import { contextWindowForModel } from '../context.js';
+import { effectiveContextWindowFor } from '../model/index.js';
 import { estimateMessagesTokens, estimateTokens } from '../util/tokens.js';
 import {
   groupUsable,
@@ -127,7 +127,9 @@ async function fitContextForTarget(
   const profile = host.profileFor(rec.profileId, rec.groupId);
   if (!profile) return;
   const settings = normalizeContextSettings(host.config.context);
-  const window = contextWindowForModel(model, profile.kind, profile.modelCapabilities, rec.longContext);
+  const window = effectiveContextWindowFor(model, profile.modelCapabilities, rec.longContext);
+  // 上下文长度未知时不预估：真正发送时会以出错结束这一轮（MODEL-23）。
+  if (window === undefined) return;
   const limit = Math.floor(window * Math.min(0.8, settings.autoCompactThreshold));
   const used = () =>
     estimateMessagesTokens(rec.messages.filter((message) => !message.notice)) +

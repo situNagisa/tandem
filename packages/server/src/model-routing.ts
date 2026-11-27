@@ -18,7 +18,7 @@ import type {
   RouteScores,
   TurnRouteMode,
 } from '@tandem/protocol';
-import { builtinCapabilities, overrideFor } from './providers/capabilities.js';
+import { contextWindowFor } from './model/index.js';
 import { completeText } from './providers/index.js';
 import { costOfUsage, priceForModel, type Price } from './usage.js';
 import { effectiveBias, normalizeRoutingSettings } from './routing-settings.js';
@@ -280,17 +280,17 @@ export function pickRoute(input: {
   const baseTier = TIERS[baseIndex]!;
   const metaEligible = input.metas.filter((meta) => {
     if (!meta.available || meta.budgetBlocked) return false;
-    if (
-      signals.contextTokens > 0 &&
-      meta.contextWindow !== undefined &&
-      signals.contextTokens > meta.contextWindow * 0.9
-    ) {
-      return false;
-    }
+    // 上下文长度未知的候选不能发请求（MODEL-23），不参与选择。
+    if (meta.contextWindow === undefined) return false;
+    if (signals.contextTokens > 0 && signals.contextTokens > meta.contextWindow * 0.9) return false;
     return true;
   });
   const selected = nearestTier(metaEligible, targetIndex, preference);
   if (!selected.meta || !selected.tier) return undefined;
+  const unknownContext = input.metas
+    .filter((meta) => meta.available && !meta.budgetBlocked && meta.contextWindow === undefined)
+    .map((meta) => meta.candidate.model);
+  const reason = reasonFor(signals, scores, selected.tier, baseTier);
   if (state?.lastTrigger === 'failure') scores.escalated = true;
   if (state?.lastTrigger === 'simple-success') scores.downgraded = true;
   return {
@@ -298,7 +298,9 @@ export function pickRoute(input: {
     ...(selected.meta.candidate.groupId ? { groupId: selected.meta.candidate.groupId } : {}),
     model: selected.meta.candidate.model,
     tier: selected.tier,
-    reason: reasonFor(signals, scores, selected.tier, baseTier),
+    reason: unknownContext.length
+      ? `${reason}；上下文长度未知，未参与：${unknownContext.join('、')}`
+      : reason,
     scores,
     at: Date.now(),
   };
@@ -324,8 +326,7 @@ export function candidateMetas(host: Host, settings: ModelRoutingSettings): Rout
     if (!profile) continue;
     const models = profile.models.length ? profile.models : [profile.defaultModel].filter(Boolean);
     if (!models.includes(candidate.model)) continue;
-    const override = overrideFor(profile.modelCapabilities, candidate.model);
-    const contextWindow = override?.contextWindow ?? builtinCapabilities(profile.kind, candidate.model).contextWindow;
+    const contextWindow = contextWindowFor(candidate.model, profile.modelCapabilities)?.contextWindow;
     const available = candidateAvailable(host, candidate, profile);
     const blocked = !!host.budgets.blockingRule({
       profileId: candidate.profileId,
@@ -497,9 +498,7 @@ function metaForAssignment(
   if (!profile) return undefined;
   const models = profile.models.length ? profile.models : [profile.defaultModel].filter(Boolean);
   if (!models.includes(assignment.model)) return undefined;
-  const override = overrideFor(profile.modelCapabilities, assignment.model);
-  const contextWindow =
-    override?.contextWindow ?? builtinCapabilities(profile.kind, assignment.model).contextWindow;
+  const contextWindow = contextWindowFor(assignment.model, profile.modelCapabilities)?.contextWindow;
   const price = priceForModel(profile, assignment.model);
   const candidate: RouteCandidate = {
     ...assignment,
@@ -521,13 +520,9 @@ function metaForAssignment(
 
 function usableMeta(meta: RouteCandidateMeta | undefined, contextTokens: number): RouteCandidateMeta | undefined {
   if (!meta || !meta.available || meta.budgetBlocked) return undefined;
-  if (
-    contextTokens > 0 &&
-    meta.contextWindow !== undefined &&
-    contextTokens > meta.contextWindow * 0.9
-  ) {
-    return undefined;
-  }
+  // 上下文长度未知的候选不能发请求（MODEL-23），不参与分工分配。
+  if (meta.contextWindow === undefined) return undefined;
+  if (contextTokens > 0 && contextTokens > meta.contextWindow * 0.9) return undefined;
   return meta;
 }
 

@@ -183,7 +183,6 @@ export function contextFor(host: Host, rec: SessionRecord): ContextBreakdown {
       messages,
       cwd: rec.cwd,
       cacheHitRate: cacheHitRateOf(rec.usage),
-      providerKind: profile?.kind,
       capabilityOverrides: profile?.modelCapabilities,
       longContext: rec.longContext,
       autoCompact,

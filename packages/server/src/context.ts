@@ -9,65 +9,15 @@ import type {
   ContextTurnItem,
   Message,
   ModelCapabilities,
-  ProviderKind,
 } from '@tandem/protocol';
 import { isSystemInjectionText } from '@tandem/protocol';
 import type { ToolDefinition } from './types.js';
-import { builtinCapabilities, contextNoteOf, contextWindowWithChoice, overrideFor } from './providers/capabilities.js';
+import { effectiveContextWindowFor, missingContextWindowMessage } from './model/index.js';
 import { subagentListing } from './agent/index.js';
 import { turnsOf } from './conversation/index.js';
 import { estimateMessagesTokens, estimateTokens } from './util/tokens.js';
 
 type PartKind = ContextBreakdown['parts'][number]['kind'];
-
-/** 内置模型上下文窗口兜底表（ModelInfo.contextWindow 未知时使用）。 */
-const CONTEXT_WINDOWS: Array<{ prefix: string; tokens: number }> = [
-  { prefix: 'claude-opus-4-1', tokens: 200_000 },
-  { prefix: 'claude-opus-4', tokens: 200_000 },
-  { prefix: 'claude-sonnet-4-5', tokens: 200_000 },
-  { prefix: 'claude-sonnet-4', tokens: 200_000 },
-  { prefix: 'claude-3-7-sonnet', tokens: 200_000 },
-  { prefix: 'claude-3-5-sonnet', tokens: 200_000 },
-  { prefix: 'claude-haiku-4-5', tokens: 200_000 },
-  { prefix: 'claude-3-5-haiku', tokens: 200_000 },
-  { prefix: 'claude-3-haiku', tokens: 200_000 },
-  { prefix: 'gpt-5', tokens: 400_000 },
-  { prefix: 'gpt-4.1', tokens: 1_047_576 },
-  { prefix: 'gpt-4o', tokens: 128_000 },
-  { prefix: 'o1', tokens: 200_000 },
-  { prefix: 'o3', tokens: 200_000 },
-  { prefix: 'o4', tokens: 200_000 },
-  { prefix: 'deepseek', tokens: 128_000 },
-  { prefix: 'gemini-2.5-pro', tokens: 1_048_576 },
-  { prefix: 'gemini-2.5-flash', tokens: 1_048_576 },
-  { prefix: 'gemini', tokens: 1_048_576 },
-  { prefix: 'qwen', tokens: 131_072 },
-  { prefix: 'moonshot', tokens: 131_072 },
-];
-
-export function contextWindowForModel(
-  model: string,
-  kind?: ProviderKind,
-  overrides?: Record<string, ModelCapabilities>,
-  longContext?: boolean,
-): number {
-  const override = overrideFor(overrides, model);
-  const builtin = kind ? builtinCapabilities(kind, model) : undefined;
-  const name = model.trim().toLowerCase().replace(/^[^/]+\//, '');
-  const base =
-    override?.contextWindow ??
-    builtin?.contextWindow ??
-    (/\[1m\]$/.test(name) ? 1_000_000 : fallbackWindowFor(name));
-  const capability = override?.longContext ?? builtin?.longContext;
-  return contextWindowWithChoice(base, capability, longContext);
-}
-
-function fallbackWindowFor(name: string): number {
-  for (const entry of CONTEXT_WINDOWS) {
-    if (name.startsWith(entry.prefix)) return entry.tokens;
-  }
-  return 200_000;
-}
 
 function readMemory(cwd: string): string {
   const parts: string[] = [];
@@ -95,11 +45,10 @@ export interface EstimateInput {
   messages: Message[];
   cwd: string;
   cacheHitRate?: number;
-  providerKind?: ProviderKind;
   capabilityOverrides?: Record<string, ModelCapabilities>;
   /** 自动压缩触发配置；只用于面板提示，不参与估算。 */
   autoCompact?: { enabled: boolean; threshold: number };
-  /** 会话级 1M 上下文选择：影响分母与压缩阈值；缺省按型号能力。 */
+  /** 会话选了只用 200K 时为 false；缺省或 true 按来源值（MODEL-26）。 */
   longContext?: boolean;
   /** 子代理预设（Task 工具说明里的列表）；从系统提示里拆出来单列「自定义 agents」。 */
   agents?: Array<{ name: string; description?: string }>;
@@ -297,15 +246,12 @@ export function estimateBreakdown(input: EstimateInput): ContextBreakdown {
 
   const parts = toParts({ system, tools, mcp, agents, memory, messages, tool_results: toolResults });
   const usedTokens = sumParts(parts);
-  const contextWindow = contextWindowForModel(
+  const contextWindow = effectiveContextWindowFor(
     input.model,
-    input.providerKind,
     input.capabilityOverrides,
     input.longContext,
   );
-  const contextNote = input.providerKind
-    ? contextNoteOf(input.providerKind, input.model, input.capabilityOverrides)
-    : undefined;
+  if (contextWindow === undefined) throw new Error(missingContextWindowMessage(input.model));
   return finish(
     parts,
     usedTokens,
@@ -315,7 +261,6 @@ export function estimateBreakdown(input: EstimateInput): ContextBreakdown {
     input.autoCompact,
     topItems,
     topTurns,
-    contextNote,
   );
 }
 
@@ -350,7 +295,6 @@ export function calibrateBreakdown(
       tokens: Math.round(turn.tokens * scale),
       items: turn.items.map((item) => ({ ...item, tokens: Math.round(item.tokens * scale) })),
     })),
-    estimate.contextNote,
   );
 }
 
@@ -372,7 +316,6 @@ function finish(
   autoCompact?: { enabled: boolean; threshold: number },
   topItems?: ContextTopItem[],
   topTurns?: ContextTurnItem[],
-  contextNote?: string,
 ): ContextBreakdown {
   const free = Math.max(0, contextWindow - usedTokens);
   return {
@@ -386,7 +329,6 @@ function finish(
     ...(autoCompact ? { autoCompact: { ...autoCompact } } : {}),
     ...(topItems && topItems.length > 0 ? { topItems } : {}),
     ...(topTurns && topTurns.length > 0 ? { topTurns } : {}),
-    ...(contextNote ? { contextNote } : {}),
     updatedAt: Date.now(),
   };
 }

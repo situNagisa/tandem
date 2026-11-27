@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { ContentBlock, Message } from '@tandem/protocol';
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
-import { contextWindowForModel } from '../context.js';
+import { effectiveContextWindowFor, missingContextWindowMessage } from '../model/index.js';
 import { estimateMessagesTokens, estimateTokens } from '../util/tokens.js';
 import { streamChat } from '../providers/index.js';
 import { costOfUsage, priceForModel } from '../usage.js';
@@ -27,7 +27,7 @@ export interface CompactOptions {
   auto: boolean;
   /** 强制压缩：历史不足 keepTurns 时也至少压掉最老的一轮（上下文已超长时使用）。 */
   force?: boolean;
-  /** 会话级 1M 上下文选择；决定压缩输入能放多少。 */
+  /** 会话选了只用 200K 时为 false；决定压缩输入能放多少（MODEL-26）。 */
   longContext?: boolean;
   signal?: AbortSignal;
   /** 只压缩到这条消息为止（含）；之后的消息（进行中的 assistant 占位等）原样接在压缩结果之后。 */
@@ -102,14 +102,15 @@ async function summarize(
     createdAt: Date.now(),
   };
   const system = host.buildSystemFor(rec, { allowTask: false }).system;
+  const contextWindow = effectiveContextWindowFor(
+    options.model,
+    target.profile.modelCapabilities,
+    options.longContext,
+  );
+  if (contextWindow === undefined) throw new Error(missingContextWindowMessage(options.model));
   const compactInput = compactRequestMessages(
     older.filter((message) => !message.notice),
-    contextWindowForModel(
-      options.model,
-      target.profile.kind,
-      target.profile.modelCapabilities,
-      options.longContext,
-    ),
+    contextWindow,
     estimateTokens(system) + estimateTokens(instructionText) + 4096,
   );
 

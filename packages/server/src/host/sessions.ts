@@ -22,7 +22,7 @@ import type {
 } from '@tandem/protocol';
 import { effectiveProfile, saveHostSettings } from '../config.js';
 import { normalizeContextSettings } from '../context-settings.js';
-import { contextWindowForModel } from '../context.js';
+import { effectiveContextWindowFor } from '../model/index.js';
 import { recoverAfterRestart as recoverRuns, resumeSession } from '../agent/index.js';
 import { createWorktree, gitRepoRoot, removeWorktree, worktreeCleanliness } from '../worktree.js';
 import { errorMessage } from '../util/text.js';
@@ -206,7 +206,7 @@ export function toSummary(host: Host, rec: SessionRecord): SessionSummary {
   const quota = host.estimateQuota(rec);
   if (rec.context) {
     const live = withLiveWindow(host, rec, rec.context);
-    // 旧快照的分母在内存里收敛并落盘，之后读取走快路径
+    // 快照的分母在内存里收敛并落盘，之后读取走快路径
     if (live !== rec.context) {
       rec.context = live;
       host.store.markDirty(rec.id, true);
@@ -608,7 +608,7 @@ export async function createSession(host: Host, input: {
     throw new Error(`无效的 delegation: ${String(input.delegation)}`);
   }
   const delegation = normalizeDelegation(input.delegation) ?? host.settings().defaultDelegation ?? 'less';
-  // 上下文窗口：显式传入为准，缺省按分组默认；都没有时跟随模型能力。
+  // 上下文窗口：显式传入为准，缺省按分组默认；都没有时按来源值（MODEL-26）。
   const selectedGroup = groupId ? profile.groups?.find((g) => g.id === groupId) : undefined;
   const longContext =
     typeof input.longContext === 'boolean' ? input.longContext : selectedGroup?.longContext;
@@ -794,7 +794,7 @@ export function updateSession(host: Host, id: string,
     else delete rec.archived;
   }
 
-  // 换模型/分组或切换 1M 后，已有上下文快照的分母与剩余按新窗口更新
+  // 换模型/分组或切换「只用 200K」后，已有上下文快照的分母与剩余按新值更新
   if (rec.context) {
     rec.context = withLiveWindow(host, rec, rec.context);
     host.store.markDirty(rec.id, true);
@@ -803,20 +803,21 @@ export function updateSession(host: Host, id: string,
   return rec;
 }
 
-/** 当前型号能力与会话 1M 开关下的上下文上限。 */
-export function contextWindowOf(host: Host, rec: SessionRecord): number {
+/** 当前型号与会话「只用 200K」选择下实际计算的上下文长度；来源未知时为 undefined（MODEL-23/26）。 */
+export function contextWindowOf(host: Host, rec: SessionRecord): number | undefined {
   const profile = host.profileFor(rec.route?.profileId ?? rec.profileId, rec.route?.groupId ?? rec.groupId);
   const model = rec.route?.model || rec.model || profile?.defaultModel || '';
-  return contextWindowForModel(model, profile?.kind, profile?.modelCapabilities, rec.longContext);
+  return effectiveContextWindowFor(model, profile?.modelCapabilities, rec.longContext);
 }
 
 /**
- * 快照里的分母是上一次算出的值，换模型/切 1M/升级前落库后都会过期；
- * 读取与下发时按当前能力重算分母与剩余，只改这两项，不重建其他部分。
+ * 快照里的分母是上一次算出的值，换模型/切「只用 200K」/升级前落库后都会过期；
+ * 读取与下发时按当前来源重算分母与剩余，只改这两项，不重建其他部分。
+ * 来源未知时保留原快照（界面按能力接口显示「未知」，MODEL-23）。
  */
 export function withLiveWindow(host: Host, rec: SessionRecord, context: ContextBreakdown): ContextBreakdown {
   const window = contextWindowOf(host, rec);
-  if (context.contextWindow === window) return context;
+  if (window === undefined || context.contextWindow === window) return context;
   const used = context.usedTokens;
   const parts = context.parts.filter((part) => part.kind !== 'free');
   return {
