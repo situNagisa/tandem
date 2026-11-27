@@ -1,24 +1,31 @@
-// 会话树拓扑：整棵树（根 + 递归分叉 + 所有子代理）共用一张轮次图。
-// 只回轮次 id / 首行摘要与会话接入关系，不下发消息体；客户端据此按当前会话切主线。
+// 会话树拓扑：整棵树（根 + 递归分叉 + 所有子代理 + 各会话的原线段）共用一张轮次图。
+// 只回节点 id / 首行摘要与接入关系，不下发消息体；客户端据此按当前会话切主线。
 import type {
+  Message,
   SessionGraphSession,
   SessionGraphTree,
   SessionGraphTurn,
+  SessionLine,
 } from '@tandem/protocol';
-import { isUserTurnMessage } from '@tandem/protocol';
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
+import { readLineFile, turnsOf } from '../conversation/index.js';
 
 const PREVIEW_LENGTH = 160;
 const MAX_TREE_SESSIONS = 200;
 
-interface TurnMark extends SessionGraphTurn {
-  /** 该轮在 messages 里的起始下标。 */
+interface ItemNode extends SessionGraphTurn {
+  /** 该节点在项内消息数组里的起始下标。 */
   start: number;
 }
 
-function firstLine(rec: SessionRecord, start: number): string {
-  const message = rec.messages[start];
+interface LineSegment {
+  line: SessionLine;
+  nodes: ItemNode[];
+}
+
+function firstLine(messages: readonly Message[], index: number): string {
+  const message = messages[index];
   if (!message) return '';
   const texts: string[] = [];
   let image = false;
@@ -32,64 +39,32 @@ function firstLine(rec: SessionRecord, start: number): string {
       .split('\n')
       .map((item) => item.replace(/\s+/g, ' ').trim())
       .find(Boolean) ?? '';
-  const preview = line || (image ? '图片' : '');
+  const preview = line ? line : image ? '图片' : '';
   return preview.length > PREVIEW_LENGTH ? `${preview.slice(0, PREVIEW_LENGTH)}…` : preview;
 }
 
-/** 用户轮：与轮次大纲、会话图共用 isUserTurnMessage 口径（注入内容不算轮）。 */
-function turnsOf(rec: SessionRecord): TurnMark[] {
-  const pinned = new Set(rec.pinnedTurns ?? []);
-  const turns: TurnMark[] = [];
-  for (let i = 0; i < rec.messages.length; i += 1) {
-    const message = rec.messages[i]!;
-    if (!isUserTurnMessage(message)) continue;
-    turns.push({
-      id: message.id,
-      no: turns.length + 1,
-      preview: firstLine(rec, i),
-      start: i,
-      ...(pinned.has(message.id) ? { pinned: true } : {}),
-    });
-  }
-  return turns;
+/** 一条线上的节点：轮（用轮函数的起止下标）与摘要消息，按对话顺序。 */
+function nodesOf(messages: readonly Message[], pinned: Set<string>): ItemNode[] {
+  const nodes: ItemNode[] = turnsOf(messages).map((turn) => ({
+    id: turn.id,
+    preview: turn.preview,
+    start: turn.start,
+    ...(pinned.has(turn.id) ? { pinned: true } : {}),
+  }));
+  messages.forEach((message, index) => {
+    if (!message.summary) return;
+    nodes.push({ id: message.id, preview: firstLine(messages, index), summary: true, start: index });
+  });
+  return nodes.sort((a, b) => a.start - b.start);
 }
 
-/** 每条消息所属的轮次（分叉点可能落在 assistant 消息上）。 */
-function turnOfMessage(rec: SessionRecord, turns: TurnMark[]): Map<string, TurnMark> {
-  const map = new Map<string, TurnMark>();
-  let cursor = -1;
-  for (let i = 0; i < rec.messages.length; i += 1) {
-    while (cursor + 1 < turns.length && turns[cursor + 1]!.start <= i) cursor += 1;
-    if (cursor >= 0) map.set(rec.messages[i]!.id, turns[cursor]!);
+function nodeAt(nodes: readonly ItemNode[], index: number): ItemNode | undefined {
+  let found: ItemNode | undefined;
+  for (const node of nodes) {
+    if (node.start > index) break;
+    found = node;
   }
-  return map;
-}
-
-interface TaskIndex {
-  byToolUseId: Map<string, TurnMark>;
-  byTitle: Map<string, TurnMark>;
-}
-
-/** Task 工具 tool_use id / description → 发起它的轮次。 */
-function taskIndex(rec: SessionRecord, turns: TurnMark[]): TaskIndex {
-  const byToolUseId = new Map<string, TurnMark>();
-  const byTitle = new Map<string, TurnMark>();
-  const owner = turnOfMessage(rec, turns);
-  for (const message of rec.messages) {
-    if (message.role !== 'assistant') continue;
-    const turn = owner.get(message.id);
-    if (!turn) continue;
-    for (const block of message.content) {
-      if (block.type !== 'tool_use' || block.name !== 'Task') continue;
-      byToolUseId.set(block.id, turn);
-      const input = block.input as Record<string, unknown> | undefined;
-      if (typeof input?.description === 'string' && input.description.trim()) {
-        const key = input.description.trim().slice(0, 120);
-        if (!byTitle.has(key)) byTitle.set(key, turn);
-      }
-    }
-  }
-  return { byToolUseId, byTitle };
+  return found;
 }
 
 function upId(rec: SessionRecord): string | undefined {
@@ -133,8 +108,65 @@ function kindOf(rec: SessionRecord): SessionGraphSession['kind'] {
   return 'root';
 }
 
+function pinnedOf(rec: SessionRecord): Set<string> {
+  return new Set(rec.pinnedTurns ?? []);
+}
+
+function segmentId(sessionId: string, lineId: string): string {
+  return `${sessionId}#${lineId}`;
+}
+
+/** 原线段：原线里被压缩的那一段（到文件头的 upToMessageId 为止，含摘要节点）。 */
+function segmentsOf(host: Host, rec: SessionRecord): LineSegment[] {
+  const pinned = pinnedOf(rec);
+  const segments: LineSegment[] = [];
+  for (const line of rec.lines) {
+    const file = readLineFile(host.home, rec.id, line.id);
+    if (!file) throw new Error(`原线文件不存在：会话 ${rec.id}，线 ${line.id}`);
+    const upToIndex = file.messages.findIndex((message) => message.id === file.header.upToMessageId);
+    if (upToIndex < 0) {
+      throw new Error(`原线里没有被压缩的那段：线 ${line.id}，消息 ${file.header.upToMessageId}`);
+    }
+    segments.push({ line, nodes: nodesOf(file.messages.slice(0, upToIndex + 1), pinned) });
+  }
+  return segments;
+}
+
+interface DispatchPoint {
+  itemId: string;
+  turnId: string;
+}
+
+/** Task 工具的 tool_use id → 发起它的节点（当前线与原线段的节点）。 */
+function dispatchIndex(
+  home: string,
+  rec: SessionRecord,
+  ownNodes: readonly ItemNode[],
+  segments: readonly LineSegment[],
+): Map<string, DispatchPoint> {
+  const out = new Map<string, DispatchPoint>();
+  const scan = (messages: readonly Message[], nodes: readonly ItemNode[], itemId: string) => {
+    messages.forEach((message, index) => {
+      if (message.role !== 'assistant') return;
+      const node = nodeAt(nodes, index);
+      if (!node) return;
+      for (const block of message.content) {
+        if (block.type !== 'tool_use' || block.name !== 'Task') continue;
+        out.set(block.id, { itemId, turnId: node.id });
+      }
+    });
+  };
+  scan(rec.messages, ownNodes, rec.id);
+  for (const segment of segments) {
+    const file = readLineFile(home, rec.id, segment.line.id);
+    if (!file) throw new Error(`原线文件不存在：会话 ${rec.id}，线 ${segment.line.id}`);
+    scan(file.messages, segment.nodes, segmentId(rec.id, segment.line.id));
+  }
+  return out;
+}
+
 /**
- * 一棵会话树的拓扑：所有会话的独有轮次 + 接入关系。
+ * 一棵会话树的拓扑：所有会话的独有轮次 + 原线段 + 接入关系。
  * 分叉复制来的祖先轮次不重复计入（消息 id 在复制时保留），由接入点指向祖先的轮次。
  * 调用方需先按可见性过滤会话列表。
  */
@@ -150,57 +182,71 @@ export function sessionGraph(
   const root = rootOf(start, byId);
   const members = treeMembers(root, byId).filter(canSee);
 
-  const fullTurns = new Map<string, TurnMark[]>();
-  for (const rec of members) fullTurns.set(rec.id, turnsOf(rec));
+  const fullNodes = new Map<string, ItemNode[]>();
+  for (const rec of members) fullNodes.set(rec.id, nodesOf(rec.messages, pinnedOf(rec)));
 
   // 分叉的独有轮次 = 自己的轮次去掉来源会话已有的轮次（复制时消息 id 保留）。
-  const ownTurns = new Map<string, TurnMark[]>();
+  const ownNodes = new Map<string, ItemNode[]>();
   for (const rec of members) {
-    const full = fullTurns.get(rec.id) ?? [];
+    const full = fullNodes.get(rec.id) ?? [];
     const sourceId = rec.forkedFrom?.sessionId;
-    const source = sourceId ? fullTurns.get(sourceId) : undefined;
+    const source = sourceId ? fullNodes.get(sourceId) : undefined;
     if (!source) {
-      ownTurns.set(rec.id, full);
+      ownNodes.set(rec.id, full);
       continue;
     }
-    const copied = new Set(source.map((turn) => turn.id));
-    ownTurns.set(rec.id, full.filter((turn) => !copied.has(turn.id)));
+    const copied = new Set(source.map((node) => node.id));
+    ownNodes.set(rec.id, full.filter((node) => !copied.has(node.id)));
   }
+
+  const segmentMap = new Map<string, LineSegment[]>();
+  for (const rec of members) segmentMap.set(rec.id, segmentsOf(host, rec));
 
   const ownerOfTurn = new Map<string, string>();
   for (const rec of members) {
-    for (const turn of ownTurns.get(rec.id) ?? []) ownerOfTurn.set(turn.id, rec.id);
+    for (const node of ownNodes.get(rec.id) ?? []) ownerOfTurn.set(node.id, rec.id);
+  }
+  for (const rec of members) {
+    for (const segment of segmentMap.get(rec.id) ?? []) {
+      const itemId = segmentId(rec.id, segment.line.id);
+      for (const node of segment.nodes) {
+        if (!ownerOfTurn.has(node.id)) ownerOfTurn.set(node.id, itemId);
+      }
+    }
   }
 
-  const sessions: SessionGraphSession[] = members.map((rec) => {
-    const turns = ownTurns.get(rec.id) ?? [];
+  const sessions: SessionGraphSession[] = [];
+  for (const rec of members) {
+    const nodes = ownNodes.get(rec.id) ?? [];
     // 待审批/等待回答也是用户要处理的状态：下发给会话图，在最新一轮显示等待标记（反馈1603#07）。
     const waiting = rec.status === 'waiting_permission';
     const base: SessionGraphSession = {
       id: rec.id,
+      sessionId: rec.id,
       title: rec.title || '未命名会话',
       kind: kindOf(rec),
       ...(rec.status === 'running' ? { running: true } : {}),
       ...(waiting ? { waiting: true } : {}),
-      turns: turns.map(({ start: _start, ...turn }) => turn),
+      turns: nodes.map(({ start: _start, ...turn }) => turn),
     };
     if (rec.forkedFrom) {
       const sourceId = rec.forkedFrom.sessionId;
-      const full = fullTurns.get(rec.id) ?? [];
-      const at = rec.forkedFrom.messageId
-        ? turnOfMessage(rec, full).get(rec.forkedFrom.messageId)
-        : undefined;
-      let turn = at;
+      const full = fullNodes.get(rec.id) ?? [];
+      const index = rec.forkedFrom.messageId
+        ? rec.messages.findIndex((message) => message.id === rec.forkedFrom!.messageId)
+        : full.length - 1;
+      let turn = index >= 0 ? nodeAt(full, index) : undefined;
       let owner = turn ? ownerOfTurn.get(turn.id) : undefined;
       // 分叉点可能落在来源会话（或更上面的祖先）的历史里：演示/迁移出来的分叉不带复制历史。
       if (!turn || !owner) {
         const source = byId.get(sourceId);
         if (source) {
-          const sourceFull = fullTurns.get(sourceId) ?? turnsOf(source);
-          fullTurns.set(sourceId, sourceFull);
-          const hit = rec.forkedFrom.messageId
-            ? turnOfMessage(source, sourceFull).get(rec.forkedFrom.messageId)
-            : sourceFull[sourceFull.length - 1];
+          const sourceFull = fullNodes.get(sourceId) ?? nodesOf(source.messages, pinnedOf(source));
+          fullNodes.set(sourceId, sourceFull);
+          const sourceIndex = rec.forkedFrom.messageId
+            ? source.messages.findIndex((message) => message.id === rec.forkedFrom!.messageId)
+            : sourceFull.length - 1;
+          const hit = sourceIndex >= 0 ? nodeAt(sourceFull, sourceIndex) : undefined;
           if (hit) {
             turn = hit;
             owner = ownerOfTurn.get(hit.id) ?? sourceId;
@@ -213,28 +259,45 @@ export function sessionGraph(
         base.attachTurnId = turn.id;
         base.attachSessionId = owner ?? ownerOfTurn.get(turn.id) ?? sourceId;
       }
-      return base;
-    }
-    if (rec.parentId) {
+      sessions.push(base);
+    } else if (rec.parentId) {
       const parent = byId.get(rec.parentId);
       base.parentId = rec.parentId;
       if (parent) {
-        const parentFull = fullTurns.get(parent.id) ?? turnsOf(parent);
-        fullTurns.set(parent.id, parentFull);
-        const index = taskIndex(parent, parentFull);
-        const byTool = rec.parentToolUseId ? index.byToolUseId.get(rec.parentToolUseId) : undefined;
-        const byTitle = rec.title ? index.byTitle.get(rec.title.trim().slice(0, 120)) : undefined;
-        const parentOwn = ownTurns.get(parent.id) ?? parentFull;
-        const turn = byTool ?? byTitle ?? parentOwn[parentOwn.length - 1];
-        if (turn) {
-          base.attachTurnId = turn.id;
-          base.attachSessionId = ownerOfTurn.get(turn.id) ?? parent.id;
+        const parentFull = fullNodes.get(parent.id) ?? nodesOf(parent.messages, pinnedOf(parent));
+        fullNodes.set(parent.id, parentFull);
+        const parentOwn = ownNodes.get(parent.id) ?? parentFull;
+        const dispatch = rec.parentToolUseId
+          ? dispatchIndex(host.home, parent, parentOwn, segmentMap.get(parent.id) ?? []).get(rec.parentToolUseId)
+          : undefined;
+        const last = parentOwn[parentOwn.length - 1];
+        if (dispatch) {
+          base.attachTurnId = dispatch.turnId;
+          base.attachSessionId = dispatch.itemId;
+        } else if (last) {
+          base.attachTurnId = last.id;
+          base.attachSessionId = ownerOfTurn.get(last.id) ?? parent.id;
         }
       }
-      return base;
+      sessions.push(base);
+    } else {
+      sessions.push(base);
     }
-    return base;
-  });
+
+    // 原线段：一条原线里被压缩的那一段连续的轮，末端汇入接替它的摘要节点。
+    for (const segment of segmentMap.get(rec.id) ?? []) {
+      sessions.push({
+        id: segmentId(rec.id, segment.line.id),
+        sessionId: rec.id,
+        title: base.title,
+        kind: 'line',
+        lineId: segment.line.id,
+        parentId: rec.id,
+        joinTurnId: segment.line.summaryId,
+        turns: segment.nodes.map(({ start: _start, ...turn }) => turn),
+      });
+    }
+  }
 
   return { rootId: root.id, sessionId: id, sessions };
 }

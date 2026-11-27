@@ -1,21 +1,5 @@
 // 会话持久化：sessions/<id>.json，写盘节流。
-import {
-  appendFileSync,
-  closeSync,
-  existsSync,
-  fstatSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-  writeSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { appendFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -23,6 +7,20 @@ import type { ContentBlock, PermissionMode, SessionEnv } from '@tandem/protocol'
 import type { QueuedUserInput, RunState, SessionRecord } from './types.js';
 import { isInjectedTitle, titleFromMessages } from './external.js';
 import { normalizeDelegation, normalizeRouteBias } from './routing-settings.js';
+import {
+  appendLogSync,
+  buildLogPayload,
+  fingerprintMessage,
+  loadLines,
+  readLogMessages,
+  readLogPage,
+  removeAllLineFiles,
+  writeLogAtomicSync,
+  writeFileSyncFully,
+  fsyncDir,
+  type LogPage,
+  type LogPageOptions,
+} from './conversation/index.js';
 
 const SAVE_DELAY_MS = 300;
 const PERMISSION_MODES = new Set<PermissionMode>([
@@ -47,6 +45,8 @@ function normalizeRecord(raw: SessionRecord): SessionRecord {
     permissionMode: PERMISSION_MODES.has(raw.permissionMode) ? raw.permissionMode : 'default',
     status: 'idle',
     messages: Array.isArray(raw.messages) ? raw.messages : [],
+    // 原线登记由 <id>.line-<线id>.jsonl 得出，加载时覆盖；旧的 meta 里若残留也不采用。
+    lines: [],
     todos: Array.isArray(raw.todos) ? raw.todos : [],
     usage: {
       inputTokens: num(usage.inputTokens),
@@ -215,6 +215,8 @@ function normalizeRecord(raw: SessionRecord): SessionRecord {
   else delete rec.pendingPriority;
   if (raw.resumePaused === true) rec.resumePaused = true;
   else delete rec.resumePaused;
+  // 轮次由轮函数现算，meta 文件里不存。
+  delete (rec as SessionRecord & { turns?: unknown }).turns;
   return rec;
 }
 
@@ -355,20 +357,6 @@ interface PersistPlan {
 const NO_WRITE: PersistPlan = { mode: 'none', from: 0 };
 const FULL_WRITE: PersistPlan = { mode: 'full', from: 0 };
 
-/** 内容指纹：JSON 长度 + FNV-1a 32 位哈希，比保留整份 JSON 省内存。 */
-function fingerprintOf(json: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < json.length; i++) {
-    hash ^= json.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `${json.length}:${(hash >>> 0).toString(36)}`;
-}
-
-function fingerprintMessage(message: SessionRecord['messages'][number]): string {
-  return fingerprintOf(JSON.stringify(message));
-}
-
 /**
  * 根据内存里的 messages 与已落盘状态决定写什么。
  * 已落盘的 id 序列不再是内存的前缀（删、换序、整段替换）时整份重写；
@@ -405,6 +393,7 @@ function trackPersisted(state: PersistState, messages: SessionRecord['messages']
 }
 
 export class SessionStore {
+  private home: string;
   private dir: string;
   private records = new Map<string, SessionRecord>();
   private timers = new Map<string, NodeJS.Timeout>();
@@ -419,6 +408,7 @@ export class SessionStore {
   onDelete?: (id: string) => void;
 
   constructor(home: string) {
+    this.home = home;
     this.dir = path.join(home, 'sessions');
     mkdirSync(this.dir, { recursive: true });
     this.loadAll();
@@ -444,6 +434,7 @@ export class SessionStore {
           raw.messages = logLoaded ?? (Array.isArray(raw.messages) ? raw.messages : []);
         }
         const rec = normalizeRecord(raw);
+        rec.lines = loadLines(this.home, rec.id, rec.messages);
         this.records.set(rec.id, rec);
         // 日志文件确实读到时才记落盘状态；否则下一次写盘整份重写。
         if (logLoaded) this.persistState.set(rec.id, this.stateOf(rec));
@@ -523,7 +514,23 @@ export class SessionStore {
         // ignore
       }
     }
+    removeAllLineFiles(this.home, id);
     this.onDelete?.(id);
+  }
+
+  /** 整条线换掉（压缩、撤销压缩）：原子重写当前线日志并同步 meta。 */
+  replaceMessages(id: string, messages: SessionRecord['messages']): void {
+    const rec = this.records.get(id);
+    if (!rec) return;
+    rec.messages = messages;
+    this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
+    const timer = this.timers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      this.timers.delete(id);
+    }
+    this.onDirty?.(rec);
+    this.persistFullSync(id, rec);
   }
 
   /** 旧消息内容整体变化时整份重写消息日志（价格迁移；增量写盘只追加最后一条）。 */
@@ -614,158 +621,32 @@ export class SessionStore {
 
   // ---------- 分段消息日志（<id>.jsonl，每行一批消息；同 id 后者覆盖前者） ----------
 
+  /** 读整份当前线日志；文件不存在时返回 undefined。 */
   private readMessageLog(id: string): SessionRecord['messages'] | undefined {
-    let text: string;
-    try {
-      text = readFileSync(this.logFileOf(id), 'utf8');
-    } catch {
-      return undefined;
-    }
-    const messages: SessionRecord['messages'] = [];
-    const index = new Map<string, number>();
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue;
-      // 快照行直接是一条消息，增量行是 { messages: [...] }
-      const batch = parseMessageLogLine(line);
-      for (const message of batch) {
-        if (!message || typeof message !== 'object') continue;
-        const item = message as SessionRecord['messages'][number];
-        if (typeof item.id !== 'string') continue;
-        const at = index.get(item.id);
-        if (at === undefined) {
-          index.set(item.id, messages.length);
-          messages.push(item);
-        } else {
-          messages[at] = item;
-        }
-      }
-    }
-    return messages;
+    return readLogMessages(this.logFileOf(id));
   }
 
-  /**
-   * 按偏移倒序读取消息日志，只读取需要的尾部/一页，避免为了取尾部扫整个文件。
-   * beforeId 缺省时取尾部；给出时取它之前（不含）最近 limit 条消息，按时间顺序返回。
-   * 日志缺失、损坏或找不到 beforeId（例如磁盘尚未追上内存）时返回 undefined，调用方回退到内存切片。
-   */
-  readMessagePage(
-    id: string,
-    options: { beforeId?: string; limit: number; maxBytes?: number },
-  ): { messages: SessionRecord['messages']; hasEarlier: boolean } | undefined {
-    if (!existsSync(this.logFileOf(id))) return undefined;
-    const limit = Math.max(1, Math.min(Math.floor(options.limit) || 200, 5000));
-    const maxBytes = options.maxBytes && options.maxBytes > 0 ? options.maxBytes : Number.POSITIVE_INFINITY;
-    const messages: SessionRecord['messages'] = []; // 先按新→旧收集，最后反转
-    const seen = new Set<string>();
-    let bytes = 0;
-    let hasEarlier = false;
-    let foundBefore = !options.beforeId;
-
-    const take = (message: SessionRecord['messages'][number]): boolean => {
-      if (!message || typeof message.id !== 'string' || seen.has(message.id)) return false;
-      if (messages.length >= limit) {
-        hasEarlier = true;
-        return true;
-      }
-      const size = Buffer.byteLength(JSON.stringify(message));
-      if (messages.length > 0 && bytes + size > maxBytes) {
-        hasEarlier = true;
-        return true;
-      }
-      seen.add(message.id);
-      messages.push(message);
-      bytes += size;
-      return false;
-    };
-
-    this.readLogLinesBackwards(id, (line) => {
-      const batch = parseMessageLogLine(line);
-      for (let i = batch.length - 1; i >= 0; i--) {
-        const message = batch[i];
-        if (!message || typeof message.id !== 'string') continue;
-        if (!foundBefore) {
-          if (message.id === options.beforeId) foundBefore = true;
-          continue;
-        }
-        if (take(message)) return true;
-      }
-      return false;
-    });
-
-    if (!foundBefore) return undefined;
-    messages.reverse();
-    return { messages, hasEarlier };
+  /** 按偏移倒序读取当前线日志的一页；日志缺失或找不到 beforeId 时返回 undefined，调用方回退到内存切片。 */
+  readMessagePage(id: string, options: LogPageOptions): LogPage | undefined {
+    return readLogPage(this.logFileOf(id), options);
   }
 
-  /** 从文件末尾按块向前读取完整行；回调返回 true 时停止。 */
-  private readLogLinesBackwards(id: string, onLine: (line: string) => boolean): void {
-    let fd: number;
-    try {
-      fd = openSync(this.logFileOf(id), 'r');
-    } catch {
-      return;
-    }
-    const chunkSize = 256 * 1024;
-    try {
-      let pos = fstatSync(fd).size;
-      let carry = Buffer.alloc(0);
-      while (pos > 0) {
-        const start = Math.max(0, pos - chunkSize);
-        const length = pos - start;
-        const buffer = Buffer.allocUnsafe(length);
-        let read = 0;
-        while (read < length) {
-          const n = readSync(fd, buffer, read, length - read, start + read);
-          if (n <= 0) break;
-          read += n;
-        }
-        pos = start;
-        const combined =
-          carry.length > 0 ? Buffer.concat([buffer.subarray(0, read), carry]) : buffer.subarray(0, read);
-        let end = combined.length;
-        // 从后往前找换行：片段按「新→旧」顺序回调。
-        for (let i = combined.length - 1; i >= 0; i--) {
-          if (combined[i] !== 0x0a) continue;
-          const piece = combined.subarray(i + 1, end);
-          end = i;
-          if (piece.length === 0) continue;
-          if (onLine(piece.toString('utf8'))) return;
-        }
-        const head = combined.subarray(0, end);
-        carry = Buffer.from(head);
-      }
-      if (carry.length > 0) onLine(carry.toString('utf8'));
-    } finally {
-      closeSync(fd);
-    }
-  }
-
-  /** 元数据文件：不含消息正文，只有会话摘要/运行意图等小字段。 */
+  /** 元数据文件：不含消息正文与原线登记，只有会话摘要/运行意图等小字段。 */
   private metaJson(rec: SessionRecord): string {
-    return JSON.stringify({ ...rec, messages: [], messagesFormat: 'jsonl' }, null, 2);
+    const { lines: _lines, ...meta } = rec;
+    return JSON.stringify({ ...meta, messages: [], messagesFormat: 'jsonl' }, null, 2);
   }
 
   private persistFullSync(id: string, rec: SessionRecord): void {
-    const logFile = this.logFileOf(id);
-    const logTmp = `${logFile}.${process.pid}.save.tmp`;
-    const messages = rec.messages;
-    const ids: string[] = [];
-    const fingerprints: string[] = [];
-    let bytes = 0;
-    let payload = '';
-    for (const message of messages) {
-      const json = JSON.stringify(message);
-      const line = `${json}\n`;
-      payload += line;
-      bytes += Buffer.byteLength(line);
-      ids.push(message.id);
-      fingerprints.push(fingerprintOf(json));
-    }
-    writeFileSyncFully(logTmp, payload);
-    renameSync(logTmp, logFile);
+    const payload = buildLogPayload(rec.messages);
+    writeLogAtomicSync(this.logFileOf(id), payload.lines);
     this.writeMetaSync(id, rec);
-    this.persistState.set(id, { ids, fingerprints, snapshotBytes: bytes, appendedBytes: 0 });
-    fsyncDir(path.dirname(logFile));
+    this.persistState.set(id, {
+      ids: payload.ids,
+      fingerprints: payload.fingerprints,
+      snapshotBytes: payload.bytes,
+      appendedBytes: 0,
+    });
   }
 
   private persistIncrementalSync(id: string, rec: SessionRecord, state: PersistState): void {
@@ -776,8 +657,7 @@ export class SessionStore {
     }
     if (plan.mode === 'append') {
       const line = appendBatch(rec.messages.slice(plan.from));
-      appendSyncFully(this.logFileOf(id), line);
-      state.appendedBytes += Buffer.byteLength(line);
+      state.appendedBytes += appendLogSync(this.logFileOf(id), line);
     }
     trackPersisted(state, rec.messages, plan.from);
     this.writeMetaSync(id, rec);
@@ -787,22 +667,16 @@ export class SessionStore {
   private async persistFull(id: string, rec: SessionRecord): Promise<void> {
     const logFile = this.logFileOf(id);
     const logTmp = `${logFile}.${process.pid}.tmp`;
-    const messages = rec.messages;
-    const ids: string[] = [];
-    const fingerprints: string[] = [];
-    let bytes = 0;
-    const lines = messages.map((message) => {
-      const json = JSON.stringify(message);
-      const line = `${json}\n`;
-      bytes += Buffer.byteLength(line);
-      ids.push(message.id);
-      fingerprints.push(fingerprintOf(json));
-      return line;
-    });
-    await writeFile(logTmp, lines.join(''), { encoding: 'utf8', mode: 0o600 });
+    const payload = buildLogPayload(rec.messages);
+    await writeFile(logTmp, payload.lines.join(''), { encoding: 'utf8', mode: 0o600 });
     renameSync(logTmp, logFile);
     await this.writeMeta(id, rec);
-    this.persistState.set(id, { ids, fingerprints, snapshotBytes: bytes, appendedBytes: 0 });
+    this.persistState.set(id, {
+      ids: payload.ids,
+      fingerprints: payload.fingerprints,
+      snapshotBytes: payload.bytes,
+      appendedBytes: 0,
+    });
   }
 
   private async persistIncremental(
@@ -871,61 +745,5 @@ export class SessionStore {
     // id 由服务端生成（uuid），这里再兜底防路径穿越
     const safe = id.replace(/[^a-zA-Z0-9_-]/g, '_');
     return path.join(this.dir, `${safe}.json`);
-  }
-}
-
-/** 解析一行消息日志：快照行是一条消息，增量行是 { messages: [...] }。 */
-function parseMessageLogLine(line: string): SessionRecord['messages'] {
-  let parsed: { messages?: unknown } & Record<string, unknown>;
-  try {
-    parsed = JSON.parse(line) as { messages?: unknown } & Record<string, unknown>;
-  } catch {
-    return []; // 容忍崩溃导致的最后半行
-  }
-  if (Array.isArray(parsed.messages)) return parsed.messages as SessionRecord['messages'];
-  if (typeof parsed.id === 'string' && typeof parsed.role === 'string') {
-    return [parsed as unknown as SessionRecord['messages'][number]];
-  }
-  return [];
-}
-
-async function writeFileAtomic(tmp: string, data: string): Promise<void> {
-  const { writeFile } = await import('node:fs/promises');
-  await writeFile(tmp, data, { encoding: 'utf8', mode: 0o600 });
-}
-
-/** 同步写临时文件并 fsync，保证内容真正落盘（rename 前调用）。 */
-function writeFileSyncFully(file: string, data: string): void {
-  const fd = openSync(file, 'w', 0o600);
-  try {
-    writeSync(fd, data, 0, 'utf8');
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** 追加一小段并 fsync。 */
-function appendSyncFully(file: string, data: string): void {
-  const fd = openSync(file, 'a', 0o600);
-  try {
-    writeSync(fd, data, 0, 'utf8');
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** 目录 fsync：让 rename 本身也持久化；部分平台（Windows）不支持，忽略错误。 */
-function fsyncDir(dir: string): void {
-  try {
-    const fd = openSync(dir, 'r');
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    // Windows / 特殊文件系统不支持目录 fsync
   }
 }

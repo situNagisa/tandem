@@ -20,7 +20,8 @@ import { costOf, priceForModel } from '../usage.js';
 import { errorMessage } from '../util/text.js';
 import type { QueuedUserInput, SessionRecord, SessionRuntime } from '../types.js';
 import type { Host } from '../host.js';
-import { compactHistory } from './compaction.js';
+import { turnMarks, turnsOf } from '../conversation/index.js';
+import { compactLine } from './compaction.js';
 import { cleanTitle, isContentBlock, rememberTextOf } from './helpers.js';
 
 export function ensureRuntime(host: Host, id: string): SessionRuntime {
@@ -275,10 +276,13 @@ export async function sendToModel(
   rec.messages.push(message);
   // 每轮开始创建检查点：本轮 Write/Edit 执行前把原文件快照进去
   rt.checkpoint = host.checkpoints.create(rec.id, message.id);
+  // 这条消息开一轮时带上轮次标记；插队消息、摘要与系统注入不带。
+  const opened = turnMarks(rec.messages).find((mark) => mark.messageId === message.id);
   host.hub.broadcastSession(rec.id, {
     type: 'message_start',
     sessionId: rec.id,
     message,
+    ...(opened ? { turn: opened } : {}),
   });
   host.hub.broadcastSession(rec.id, {
     type: 'message_end',
@@ -354,12 +358,7 @@ export async function resumeAfterHandoff(
 }
 
 function lastUserTurnMessageId(rec: SessionRecord): string | undefined {
-  for (let i = rec.messages.length - 1; i >= 0; i--) {
-    const message = rec.messages[i]!;
-    if (message.role !== 'user' || message.summary) continue;
-    if (message.content.some((block) => block.type !== 'tool_result')) return message.id;
-  }
-  return undefined;
+  return turnsOf(rec.messages).at(-1)?.id;
 }
 
 export async function autoTitle(host: Host, rec: SessionRecord, firstText: string, baseTitle: string): Promise<void> {
@@ -596,7 +595,7 @@ export async function compactSession(host: Host, rec: SessionRecord): Promise<vo
     }
 
     // 手动 /compact 压缩全部历史；提示词与自动压缩共用注册表里的 compact 一条
-    const compacted = await compactHistory(host, rec, rec.messages, {
+    const compacted = await compactLine(host, rec, {
       model,
       keepTurns: 0,
       auto: false,
@@ -604,11 +603,6 @@ export async function compactSession(host: Host, rec: SessionRecord): Promise<vo
       signal: abort.signal,
     });
     if (!compacted) throw new Error('当前没有可压缩的对话。');
-    rec.messages = compacted.messages;
-    host.observeBudgets(rec);
-    host.store.markDirty(rec.id, true);
-    host.broadcastSummary(rec);
-    host.broadcastSnapshot(rec);
   } catch (err) {
     failed = abort.signal.aborted ? '用户中断' : errorMessage(err);
   } finally {

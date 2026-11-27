@@ -11,10 +11,11 @@ import type {
   ModelCapabilities,
   ProviderKind,
 } from '@tandem/protocol';
-import { isSteerDelivery, isSystemInjectionText } from '@tandem/protocol';
+import { isSystemInjectionText } from '@tandem/protocol';
 import type { ToolDefinition } from './types.js';
 import { builtinCapabilities, contextNoteOf, contextWindowWithChoice, overrideFor } from './providers/capabilities.js';
 import { subagentListing } from './agent/prompt.js';
+import { turnsOf } from './conversation/index.js';
 
 type PartKind = ContextBreakdown['parts'][number]['kind'];
 
@@ -109,40 +110,13 @@ export interface EstimateInput {
   agents?: Array<{ name: string; description?: string }>;
 }
 
-/** 用户消息里只要不是纯 tool_result、外部会话注入的系统提示或插队消息，就算新的一轮开始；压缩摘要不计一轮。 */
-export function isTurnStart(message: Message): boolean {
-  return (
-    message.role === 'user' &&
-    !message.summary &&
-    !isSteerDelivery(message) &&
-    (message.quotes?.some((quote) => !!quote.text.trim()) ||
-      message.content.some(
-        (block) =>
-          block.type === 'image' ||
-          (block.type === 'text' && !!block.text.trim() && !isSystemInjectionText(block.text)),
-      ))
-  );
-}
-
-/** 每条消息所属轮次（1-based；纯 tool_result 的 user 消息归入前面最近的轮次）。 */
-export function turnNumbers(messages: Message[]): number[] {
-  let turn = 0;
-  return messages.map((message) => {
-    if (isTurnStart(message)) turn += 1;
-    return turn;
-  });
-}
-
-/** 保留最近 keepTurns 轮原文时的起始下标；不足 keepTurns 轮时返回 0。 */
-export function keepFromIndex(messages: Message[], keepTurns: number): number {
-  if (keepTurns <= 0) return 0;
-  let seen = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (!isTurnStart(messages[i]!)) continue;
-    seen += 1;
-    if (seen === keepTurns) return i;
+/** 每条消息所属的轮号（1-based；纯 tool_result 的 user 消息归入前面最近的轮次，轮之前的消息为 0）。 */
+function turnNoOfMessage(messages: readonly Message[]): number[] {
+  const numbers = new Array<number>(messages.length).fill(0);
+  for (const turn of turnsOf(messages)) {
+    for (let i = turn.start; i <= turn.end; i += 1) numbers[i] = turn.no;
   }
-  return 0;
+  return numbers;
 }
 
 function previewOf(text: string): string {
@@ -179,15 +153,15 @@ export function trimOldToolResults(
   settings: ContextSettings,
 ): TrimmedMessages {
   if (!settings.trimLargeToolResults) return { messages, trimmed: 0, savedTokens: 0 };
-  const turns = turnNumbers(messages);
-  const currentTurn = turns.length > 0 ? turns[turns.length - 1]! : 0;
+  const turnNoByIndex = turnNoOfMessage(messages);
+  const currentTurn = turnNoByIndex.length > 0 ? turnNoByIndex[turnNoByIndex.length - 1]! : 0;
   // 只裁剪「最近 N 轮之外」的工具输出
   const cutoff = currentTurn - settings.trimKeepTurns;
   if (cutoff <= 0) return { messages, trimmed: 0, savedTokens: 0 };
   let trimmed = 0;
   let savedTokens = 0;
   const next = messages.map((message, index) => {
-    if (turns[index]! > cutoff) return message;
+    if (turnNoByIndex[index]! > cutoff) return message;
     let changed = false;
     const content = message.content.map((block) => {
       if (block.type !== 'tool_result') return block;
@@ -242,25 +216,27 @@ export function estimateBreakdown(input: EstimateInput): ContextBreakdown {
 
   let messages = 0;
   let toolResults = 0;
-  let turn = 0;
   const toolNames = new Map<string, string>();
   const toolOwners = new Map<string, string>();
   const items: ContextTopItem[] = [];
   const turnItems = new Map<number, ContextTopItem[]>();
   const turnAccs: Array<{ turn: number; messageId: string; preview: string; tokens: number }> = [];
-  let currentTurn: (typeof turnAccs)[number] | null = null;
+  const turnNoByIndex = turnNoOfMessage(input.messages);
+  const turnAccOf = new Map<number, (typeof turnAccs)[number]>();
+  for (const item of turnsOf(input.messages)) {
+    const acc = { turn: item.no, messageId: item.id, preview: '', tokens: 0 };
+    turnAccs.push(acc);
+    turnAccOf.set(item.no, acc);
+  }
   const addItem = (item: ContextTopItem) => {
     items.push(item);
     const list = turnItems.get(item.turn);
     if (list) list.push(item);
     else turnItems.set(item.turn, [item]);
   };
-  for (const message of input.messages) {
-    if (isTurnStart(message)) {
-      turn += 1;
-      currentTurn = { turn, messageId: message.id, preview: '', tokens: 0 };
-      turnAccs.push(currentTurn);
-    }
+  input.messages.forEach((message, index) => {
+    const turn = turnNoByIndex[index]!;
+    const currentTurn = turn > 0 ? turnAccOf.get(turn) : undefined;
     messages += 4;
     if (currentTurn && !message.summary) currentTurn.tokens += 4;
     let messageTokens = 0;
@@ -325,7 +301,7 @@ export function estimateBreakdown(input: EstimateInput): ContextBreakdown {
         preview: messagePreview || '消息',
       });
     }
-  }
+  });
   const topItems = [...items].sort((a, b) => b.tokens - a.tokens).slice(0, 10);
   // 「最占空间」以用户发言为基本单位：每轮总量 + 该轮内最大的几项，供二级展开。
   const topTurns: ContextTurnItem[] = turnAccs

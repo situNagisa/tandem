@@ -139,6 +139,7 @@ function baseSession(
     updatedAt: now,
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     messages,
+    lines: [],
     todos: [],
     allowedTools: [],
     demo: true,

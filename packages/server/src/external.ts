@@ -15,6 +15,7 @@ import type {
 import { isSystemInjectionText } from '@tandem/protocol';
 import type { Host } from './host.js';
 import type { SessionRecord } from './types.js';
+import { turnMarks } from './conversation/index.js';
 import { truncateMiddle } from './util/text.js';
 
 interface Meta {
@@ -1168,6 +1169,8 @@ export class ExternalSessionStore {
       updatedAt: parsed.updatedAt,
       usage,
       messages: parsed.messages,
+      turns: turnMarks(parsed.messages),
+      lines: [],
       todos: [],
     };
   }

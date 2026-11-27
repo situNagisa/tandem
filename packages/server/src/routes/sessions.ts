@@ -10,7 +10,6 @@ import type {
   UpdateSessionInput,
 } from '@tandem/protocol';
 import { commitChanges, getChanges, getFileDiff, revertChanges } from '../changes.js';
-import { clearCompactionBackup, readCompactionBackup } from '../host/compaction.js';
 import { createPullRequest, failedCheckPrompt, getVcsState, mergePullRequest } from '../vcs.js';
 import { bad, statusOf, str, type RouteDeps } from './common.js';
 import { isOwnerLike, canAccessPath, canSeeSession, principalOf } from '../access.js';
@@ -152,26 +151,48 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     return stripSessionCredentials(host.toSession(rec));
   });
 
-  // 向前翻页：只回一小段，客户端滚到顶/跳转未加载的轮时按需取。
+  // 向前翻页：只回一小段，客户端滚到顶/跳转未加载的轮时按需取。line= 指定原线（不带 = 当前线）。
   app.get('/api/sessions/:id/messages', async (req, reply) => {
     const { id } = req.params as { id: string };
     const rec = host.getSession(id);
     if (!rec) return bad(reply, '会话不存在', 404);
-    const query = (req.query ?? {}) as { before?: string; around?: string; limit?: string };
+    const query = (req.query ?? {}) as { before?: string; around?: string; limit?: string; line?: string };
     const limit = Number(query.limit);
-    return host.messagePage(rec, {
-      beforeId: str(query.before) || undefined,
-      aroundId: str(query.around) || undefined,
-      limit: Number.isFinite(limit) ? limit : undefined,
-    });
+    try {
+      return host.messagePage(rec, {
+        beforeId: str(query.before) || undefined,
+        aroundId: str(query.around) || undefined,
+        limit: Number.isFinite(limit) ? limit : undefined,
+        ...(str(query.line) ? { lineId: str(query.line) } : {}),
+      });
+    } catch (err) {
+      return bad(reply, (err as Error).message, statusOf(err));
+    }
   });
 
-  // 轮次大纲：只回轮号、消息 id、前 80 字，不拉全量消息。
+  // 轮次大纲：只回轮号、消息 id、前 80 字，不拉全量消息。line= 指定原线（不带 = 当前线）。
   app.get('/api/sessions/:id/turns', async (req, reply) => {
     const { id } = req.params as { id: string };
     const rec = host.getSession(id);
     if (!rec) return bad(reply, '会话不存在', 404);
-    return host.turnsFor(rec);
+    const query = (req.query ?? {}) as { line?: string };
+    try {
+      return host.turnsFor(rec, str(query.line) || undefined);
+    } catch (err) {
+      return bad(reply, (err as Error).message, statusOf(err));
+    }
+  });
+
+  // 读一条原线：尾部一页消息 + 完整轮次大纲。
+  app.get('/api/sessions/:id/lines/:lineId', async (req, reply) => {
+    const { id, lineId } = req.params as { id: string; lineId: string };
+    const rec = host.getSession(id);
+    if (!rec) return bad(reply, '会话不存在', 404);
+    try {
+      return host.lineView(rec, lineId);
+    } catch (err) {
+      return bad(reply, (err as Error).message, statusOf(err));
+    }
   });
 
   // 会话树拓扑：整棵树（根 + 递归分叉 + 所有子代理）的轮次节点与接入关系。
@@ -202,40 +223,17 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     return { block };
   });
 
-  // 压缩提示「查看原文」：返回被压掉的原始消息（仅最近一次压缩有留档）。
-  app.get('/api/sessions/:id/compaction/:noticeId', async (req, reply) => {
-    const { id, noticeId } = req.params as { id: string; noticeId: string };
-    const rec = host.getSession(id);
-    if (!rec) return bad(reply, '会话不存在', 404);
-    const notice = rec.messages.find((message) => message.id === noticeId);
-    if (!notice?.compaction) return bad(reply, '压缩提示不存在', 404);
-    const backup = readCompactionBackup(host.home, id);
-    if (!backup || backup.noticeId !== noticeId) {
-      return bad(reply, '原文已不可用（只保留最近一次压缩的原文）', 409);
-    }
-    return { summary: notice.compaction.summary, messages: stripMessagesCredentials(backup.messages) };
-  });
-
-  // 撤销压缩：恢复压缩前的消息；只允许撤销最近一次压缩。
+  // 撤销压缩：原线里被压缩的那段 + 当前线上摘要之后的全部消息成为当前线；只允许撤销最近一次压缩。
   app.post('/api/sessions/:id/compaction/:noticeId/undo', async (req, reply) => {
     const { id, noticeId } = req.params as { id: string; noticeId: string };
     const rec = host.getSession(id);
     if (!rec) return bad(reply, '会话不存在', 404);
     if (host.isRunning(id)) return bad(reply, '会话正在运行，结束后才能撤销压缩', 409);
-    const index = rec.messages.findIndex((message) => message.id === noticeId);
-    if (index < 0 || !rec.messages[index]?.compaction) return bad(reply, '压缩提示不存在', 404);
-    const backup = readCompactionBackup(host.home, id);
-    if (!backup || backup.noticeId !== noticeId) {
-      return bad(reply, '原文已不可用（只保留最近一次压缩的原文）', 409);
+    try {
+      host.undoCompaction(rec, noticeId);
+    } catch (err) {
+      return bad(reply, (err as Error).message, statusOf(err));
     }
-    rec.messages = [
-      ...backup.messages.filter((message) => message.id !== noticeId),
-      ...rec.messages.slice(index + 1),
-    ];
-    host.store.markDirty(id, true);
-    host.broadcastSnapshot(rec);
-    host.broadcastSummary(rec);
-    clearCompactionBackup(host.home, id);
     return stripSessionCredentials(host.toSession(rec));
   });
 

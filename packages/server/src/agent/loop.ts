@@ -18,15 +18,10 @@ import { executeTool } from '../tools/index.js';
 import { isReadOnlySubagentInput } from '../tools/task.js';
 import { errorMessage, truncateMiddle } from '../util/text.js';
 import { costOfUsage, priceForModel } from '../usage.js';
-import {
-  autoCompactDue,
-  cacheHitRateOf,
-  estimateBreakdown,
-  isTurnStart,
-  trimOldToolResults,
-} from '../context.js';
+import { autoCompactDue, cacheHitRateOf, estimateBreakdown, trimOldToolResults } from '../context.js';
+import { turnsOf } from '../conversation/index.js';
 import { isContextLengthError } from '../providers/http-error.js';
-import { compactHistory } from '../host/compaction.js';
+import { compactLine } from '../host/compaction.js';
 import { applyQuoteText } from '../host/quotes.js';
 import { normalizeContextSettings } from '../context-settings.js';
 import { redactMessages } from '../redact.js';
@@ -108,9 +103,7 @@ export async function runTurn(
   let mainRole: import('@tandem/protocol').RouteRole | undefined =
     routePlan?.mode === 'division' ? 'planner' : undefined;
   // 运行意图落盘：Host 崩溃/重启后据此续跑；trigger 为当前轮的用户消息
-  const turnMessageId =
-    options.turnMessageId ??
-    [...rec.messages].reverse().find((m) => isTurnStart(m))?.id;
+  const turnMessageId = options.turnMessageId ?? turnsOf(rec.messages).at(-1)?.id;
   startRun(host, rec, turnMessageId);
   rt.turnMessageId = turnMessageId;
 
@@ -382,7 +375,7 @@ export async function runTurn(
           contextSettings,
         )
       ) {
-        const compacted = await compactHistory(host, rec, requestHistory(rec.messages), {
+        const compacted = await compactLine(host, rec, {
           model,
           keepTurns: contextSettings.autoCompactKeepTurns,
           auto: true,
@@ -396,11 +389,6 @@ export async function runTurn(
         });
         if (compacted) {
           autoCompacts += 1;
-          rec.messages = preservePendingSteers(rec, compacted.messages);
-          host.observeBudgets(rec);
-          host.store.markDirty(rec.id, true);
-          host.broadcastSnapshot(rec);
-          host.broadcastSummary(rec);
           // 压缩可能刚写入项目记忆，重建系统提示
           built = host.buildSystemFor(rec, { allowTask, hookContext: promptHookContext });
           system = withRoutePlan(built.system);
@@ -579,25 +567,23 @@ export async function runTurn(
               throw err;
             }
             contextRetryUsed = true;
+            // 进行中的 assistant 占位留在压缩结果之后，只压缩它之前的历史。
             const index = rec.messages.findIndex((m) => m.id === assistant.id);
-            const history = requestHistory(index >= 0 ? rec.messages.slice(0, index) : rec.messages);
-            const tail = index >= 0 ? rec.messages.slice(index) : [];
-            const compacted = await compactHistory(host, rec, history, {
-              model,
-              keepTurns: contextSettings.autoCompactKeepTurns,
-              auto: true,
-              force: true,
-              ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
-              signal: abort.signal,
-            }).catch(() => undefined);
+            const previous = index > 0 ? rec.messages[index - 1] : undefined;
+            const compacted = previous
+              ? await compactLine(host, rec, {
+                  model,
+                  keepTurns: contextSettings.autoCompactKeepTurns,
+                  auto: true,
+                  force: true,
+                  upToMessageId: previous.id,
+                  ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
+                  signal: abort.signal,
+                }).catch(() => undefined)
+              : undefined;
             if (!compacted) throw err;
             autoCompacts += 1;
-            rec.messages = preservePendingSteers(rec, [...compacted.messages, ...tail]);
             assistant.content.length = 0;
-            host.observeBudgets(rec);
-            host.store.markDirty(rec.id, true);
-            host.broadcastSnapshot(rec);
-            host.broadcastSummary(rec);
             built = host.buildSystemFor(rec, { allowTask, hookContext: promptHookContext });
             system = withRoutePlan(built.system);
             host.recordInjections(rec, built.parts, turnMessageId);
@@ -1187,16 +1173,6 @@ function hasPendingSteer(rec: SessionRecord): boolean {
 /** 合并请求用的历史：待送达的插队消息不进请求（送达后才带上）。 */
 function requestHistory(messages: Message[]): Message[] {
   return messages.filter((message) => message.delivery !== 'pending-steer');
-}
-
-/**
- * 压缩只作用于参与请求的历史；待送达的插队消息不参与压缩，
- * 压缩结果落回时原样接回末尾（保持发送顺序与 delivery 标记）。
- */
-function preservePendingSteers(rec: SessionRecord, rebuilt: Message[]): Message[] {
-  const pending = rec.messages.filter((message) => message.delivery === 'pending-steer');
-  if (pending.length === 0) return rebuilt;
-  return [...rebuilt.filter((message) => message.delivery !== 'pending-steer'), ...pending];
 }
 
 /** 本轮已执行的工具调用数（自动路由的工具深度信号）。 */

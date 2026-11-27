@@ -29,6 +29,7 @@ import type {
   SandboxStatus,
   Session,
   SessionGraphTree,
+  SessionLineView,
   SessionStatus,
   SessionSummary,
   SessionTurns,
@@ -127,6 +128,7 @@ import { addRule, adoptSuggestion, draftRule, ignoreSuggestion, permissionInsigh
 import { isRunning, listCheckpoints, rewind, snapshotForCheckpoint } from './host/rewind.js';
 import { importSession, notifyExternalSessionsChanged } from './host/external.js';
 import { sessionGraph } from './host/graph.js';
+import { undoCompaction } from './host/compaction.js';
 import { runHooks } from './host/hooks.js';
 import {
   checkoutSessionBranch,
@@ -143,6 +145,7 @@ import {
   forkSession,
   getSession,
   info,
+  lineView,
   listSessions,
   markRead,
   markScheduled,
@@ -764,13 +767,22 @@ export class Host {
 
   messagePage(
     rec: SessionRecord,
-    options: { beforeId?: string; aroundId?: string; limit?: number },
+    options: { beforeId?: string; aroundId?: string; limit?: number; lineId?: string },
   ): MessagePage {
     return messagePage(this, rec, options);
   }
 
-  turnsFor(rec: SessionRecord): SessionTurns {
-    return turnsFor(this, rec);
+  turnsFor(rec: SessionRecord, lineId?: string): SessionTurns {
+    return turnsFor(this, rec, lineId);
+  }
+
+  lineView(rec: SessionRecord, lineId: string): SessionLineView {
+    return lineView(this, rec, lineId);
+  }
+
+  /** 撤销最近一次压缩（summaryId 必须是最近一条原线的摘要消息）。 */
+  undoCompaction(rec: SessionRecord, summaryId: string): void {
+    undoCompaction(this, rec, summaryId);
   }
 
   sessionGraph(id: string, canSee?: (rec: SessionRecord) => boolean): SessionGraphTree | undefined {

@@ -895,6 +895,7 @@ export class WikiManager {
       updatedAt: now,
       usage: { inputTokens: 0, outputTokens: 0 },
       messages: [],
+      lines: [],
       todos: [],
       allowedTools: [],
       toolWhitelist: ['Read', 'Glob', 'Grep'],

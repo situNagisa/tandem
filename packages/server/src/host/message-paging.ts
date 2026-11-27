@@ -1,6 +1,8 @@
-// 会话分页的纯函数：尾部截取、超大工具输出截断、轮次大纲。
-import type { Message, SessionTurnMark } from '@tandem/protocol';
-import { isSteerDelivery } from '@tandem/protocol';
+// 会话分页的纯函数：尾部截取与超大工具输出截断。
+import type { Message } from '@tandem/protocol';
+import { PAGE_BYTES_MAX, PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX } from '../conversation/index.js';
+
+export { PAGE_BYTES_MAX, PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX };
 
 /** 单条工具输出超过 64KB 时只下发首尾各 8KB。 */
 export const TOOL_OUTPUT_LIMIT_BYTES = 64 * 1024;
@@ -8,11 +10,6 @@ export const TOOL_OUTPUT_EDGE_BYTES = 8 * 1024;
 /** 快照尾部默认最多 200 条、约 2MB（单条超大消息仍会保留）。 */
 export const SNAPSHOT_TAIL_MESSAGES = 200;
 export const SNAPSHOT_TAIL_BYTES = 2 * 1024 * 1024;
-export const PAGE_LIMIT_DEFAULT = 200;
-export const PAGE_LIMIT_MAX = 500;
-export const PAGE_BYTES_MAX = 4 * 1024 * 1024;
-export const TURN_PREVIEW_LENGTH = 80;
-
 function headOf(text: string, maxBytes: number): string {
   const buffer = Buffer.from(text, 'utf8');
   if (buffer.length <= maxBytes) return text;
@@ -86,35 +83,4 @@ export function tailMessages(
     bytes += size;
   }
   return messages.slice(start);
-}
-
-/** 轮次大纲：每轮用户消息的 id 与前 80 字摘要（与前端 hasUserContent 的规则一致）。 */
-export function sessionTurns(messages: Message[]): SessionTurnMark[] {
-  const turns: SessionTurnMark[] = [];
-  for (const message of messages) {
-    if (message.role !== 'user' || isSteerDelivery(message)) continue;
-    const texts: string[] = [];
-    let hasImage = false;
-    for (const block of message.content) {
-      if (block.type === 'text') texts.push(block.text);
-      else if (block.type === 'image') hasImage = true;
-    }
-    const firstLine =
-      texts
-        .join('\n')
-        .split('\n')
-        .map((line) => line.replace(/\s+/g, ' ').trim())
-        .find(Boolean) ?? '';
-    const preview = firstLine || (hasImage ? '图片' : '');
-    if (!preview) continue;
-    turns.push({
-      turn: turns.length + 1,
-      messageId: message.id,
-      preview:
-        preview.length > TURN_PREVIEW_LENGTH
-          ? `${preview.slice(0, TURN_PREVIEW_LENGTH)}…`
-          : preview,
-    });
-  }
-  return turns;
 }

@@ -15,6 +15,7 @@ import type {
   PermissionRequest,
   ReasoningEffort,
   Session,
+  SessionLineView,
   SessionStatus,
   SessionSummary,
   SessionTurns,
@@ -32,7 +33,13 @@ import type { Host } from '../host.js';
 import { EFFORTS, PERMISSION_MODES, httpError, sanitizeVoiceSettings } from './helpers.js';
 import { notifyExternalSessionsChanged } from './external.js';
 import { normalizeHandoffSettings } from '../handoff.js';
-import { withCompactionUndo } from './compaction.js';
+import {
+  readLineFile,
+  sessionLineOf,
+  turnMarks,
+  turnOf,
+  type LineFile,
+} from '../conversation/index.js';
 import {
   normalizeDelegation,
   normalizeRouteBias,
@@ -45,7 +52,6 @@ import {
   PAGE_LIMIT_MAX,
   SNAPSHOT_TAIL_BYTES,
   SNAPSHOT_TAIL_MESSAGES,
-  sessionTurns,
   tailMessages,
   truncateLargeToolOutputs,
 } from './message-paging.js';
@@ -259,7 +265,9 @@ export function markScheduled(host: Host, id: string, info: { id: string; name: 
 export function toSession(host: Host, rec: SessionRecord): Session {
   return {
     ...host.toSummary(rec),
-    messages: withCompactionUndo(host.home, rec.id, rec.messages),
+    messages: rec.messages,
+    turns: turnMarks(rec.messages),
+    lines: rec.lines.map((line) => ({ ...line })),
     todos: rec.todos,
     pending: host.pendingOf(rec.id),
     ...(rec.plan ? { plan: { ...rec.plan } } : {}),
@@ -270,14 +278,19 @@ export function toSession(host: Host, rec: SessionRecord): Session {
 export function toSessionPaged(host: Host, rec: SessionRecord, tail: number): Session {
   const page = tailMessages(rec.messages, tail, SNAPSHOT_TAIL_BYTES);
   const messages = truncateLargeToolOutputs(page);
+  const first = messages[0];
+  const firstMessageTurnId = first ? turnOf(rec.messages, first.id)?.id : undefined;
   return {
     ...host.toSummary(rec),
-    messages: withCompactionUndo(host.home, rec.id, messages),
+    messages,
+    turns: turnMarks(rec.messages),
+    lines: rec.lines.map((line) => ({ ...line })),
     todos: rec.todos,
     pending: host.pendingOf(rec.id),
     ...(rec.plan ? { plan: { ...rec.plan } } : {}),
     totalMessages: rec.messages.length,
-    firstMessageId: messages[0]?.id,
+    ...(first ? { firstMessageId: first.id } : {}),
+    ...(firstMessageTurnId ? { firstMessageTurnId } : {}),
     hasEarlier: page.length < rec.messages.length,
   };
 }
@@ -310,11 +323,17 @@ export function snapshot(
   };
 }
 
-/** 向前翻页 / 按需取一段；向前翻页优先按偏移倒序读日志，磁盘尚未追上时回退到内存切片。 */
+function requireLine(host: Host, rec: SessionRecord, lineId: string): LineFile {
+  const line = readLineFile(host.home, rec.id, lineId);
+  if (!line) throw httpError(`会话 ${rec.id} 没有线 ${lineId}`, 404);
+  return line;
+}
+
+/** 向前翻页 / 按需取一段；当前线优先按偏移倒序读日志，磁盘尚未追上时回退到内存切片。 */
 export function messagePage(
   host: Host,
   rec: SessionRecord,
-  options: { beforeId?: string; aroundId?: string; limit?: number },
+  options: { beforeId?: string; aroundId?: string; limit?: number; lineId?: string },
 ): MessagePage {
   const limit = Math.max(
     1,
@@ -323,7 +342,9 @@ export function messagePage(
       PAGE_LIMIT_MAX,
     ),
   );
-  const totalMessages = rec.messages.length;
+  const line = options.lineId ? requireLine(host, rec, options.lineId) : undefined;
+  const all = line ? line.messages : rec.messages;
+  const totalMessages = all.length;
   let messages: SessionRecord['messages'] | undefined;
   let hasEarlier = false;
   let lastMessageId: string | undefined;
@@ -331,51 +352,54 @@ export function messagePage(
   let hasLater: boolean | undefined;
   const beforeId = options.beforeId;
   if (options.aroundId) {
-    const index = rec.messages.findIndex((message) => message.id === options.aroundId);
+    const index = all.findIndex((message) => message.id === options.aroundId);
     if (index < 0) {
       return { messages: [], totalMessages, hasEarlier: false, hasLater: false };
     }
     const before = Math.floor((limit - 1) / 2);
     let start = Math.max(0, index - before);
-    let end = Math.min(totalMessages, start + limit);
+    const end = Math.min(totalMessages, start + limit);
     start = Math.max(0, end - limit);
-    messages = rec.messages.slice(start, end);
+    messages = all.slice(start, end);
     hasEarlier = start > 0;
     hasLater = end < totalMessages;
     lastMessageId = messages[messages.length - 1]?.id;
-    nextMessageId = rec.messages[end]?.id;
+    nextMessageId = all[end]?.id;
   } else if (beforeId) {
-    const beforeIndex = rec.messages.findIndex((message) => message.id === beforeId);
-    const disk = host.store.readMessagePage(rec.id, {
-      beforeId,
-      limit,
-      maxBytes: PAGE_BYTES_MAX,
-    });
+    const beforeIndex = all.findIndex((message) => message.id === beforeId);
+    // 原线只在文件里，整条读出后按内存切片取页。
+    const disk = line
+      ? undefined
+      : host.store.readMessagePage(rec.id, {
+          beforeId,
+          limit,
+          maxBytes: PAGE_BYTES_MAX,
+        });
     // 磁盘页必须与内存中的顺序一致（防止刚回退/压缩后的旧日志），否则用内存。
     const expectStart = beforeIndex >= 0 ? Math.max(0, beforeIndex - limit) : -1;
     const diskMatches =
       !!disk &&
       beforeIndex >= 0 &&
       disk.messages.length === beforeIndex - expectStart &&
-      disk.messages.every((message, i) => message.id === rec.messages[expectStart + i]?.id);
+      disk.messages.every((message, i) => message.id === all[expectStart + i]?.id);
     if (disk && diskMatches) {
       messages = disk.messages;
       hasEarlier = disk.hasEarlier;
     } else if (beforeIndex >= 0) {
-      messages = rec.messages.slice(expectStart, beforeIndex);
+      messages = all.slice(expectStart, beforeIndex);
       hasEarlier = expectStart > 0;
     } else {
       messages = [];
       hasEarlier = false;
     }
   } else {
-    messages = tailMessages(rec.messages, limit, PAGE_BYTES_MAX);
+    messages = tailMessages(all, limit, PAGE_BYTES_MAX);
     hasEarlier = messages.length < totalMessages;
   }
   if (!options.aroundId) {
     lastMessageId = messages[messages.length - 1]?.id;
     if (beforeId) {
-      const nextIndex = rec.messages.findIndex((message) => message.id === beforeId);
+      const nextIndex = all.findIndex((message) => message.id === beforeId);
       if (nextIndex >= 0) {
         nextMessageId = beforeId;
         hasLater = nextIndex < totalMessages;
@@ -385,11 +409,14 @@ export function messagePage(
     }
   }
   const paged = truncateLargeToolOutputs(messages);
+  const first = paged[0];
+  const firstMessageTurnId = first ? turnOf(all, first.id)?.id : undefined;
   return {
     // 分页接口同样发给客户端：剥掉只用于回传上游的凭证。
-    messages: stripMessagesCredentials(withCompactionUndo(host.home, rec.id, paged)),
+    messages: stripMessagesCredentials(paged),
     totalMessages,
-    ...(paged[0] ? { firstMessageId: paged[0].id } : {}),
+    ...(first ? { firstMessageId: first.id } : {}),
+    ...(firstMessageTurnId ? { firstMessageTurnId } : {}),
     ...(lastMessageId ? { lastMessageId } : {}),
     ...(nextMessageId ? { nextMessageId } : {}),
     hasEarlier,
@@ -397,8 +424,27 @@ export function messagePage(
   };
 }
 
-export function turnsFor(host: Host, rec: SessionRecord): SessionTurns {
-  return { totalMessages: rec.messages.length, turns: sessionTurns(rec.messages) };
+export function turnsFor(host: Host, rec: SessionRecord, lineId?: string): SessionTurns {
+  const messages = lineId ? requireLine(host, rec, lineId).messages : rec.messages;
+  return { totalMessages: messages.length, turns: turnMarks(messages) };
+}
+
+/** 读一条原线：尾部一页消息 + 完整轮次大纲。 */
+export function lineView(host: Host, rec: SessionRecord, lineId: string): SessionLineView {
+  const line = requireLine(host, rec, lineId);
+  const tail = tailMessages(line.messages, PAGE_LIMIT_DEFAULT, PAGE_BYTES_MAX);
+  const paged = stripMessagesCredentials(truncateLargeToolOutputs(tail));
+  const first = paged[0];
+  const firstMessageTurnId = first ? turnOf(line.messages, first.id)?.id : undefined;
+  return {
+    line: sessionLineOf(line),
+    messages: paged,
+    turns: turnMarks(line.messages),
+    totalMessages: line.messages.length,
+    ...(first ? { firstMessageId: first.id } : {}),
+    ...(firstMessageTurnId ? { firstMessageTurnId } : {}),
+    hasEarlier: tail.length < line.messages.length,
+  };
 }
 
 /** 单条消息的完整内容块（不截断），用于“显示全部”。可按消息+下标或 toolUseId 定位。 */
@@ -544,6 +590,7 @@ export async function createSession(host: Host, input: {
     updatedAt: now,
     usage: { inputTokens: 0, outputTokens: 0 },
     messages: [],
+    lines: [],
     todos: [],
     allowedTools: [],
     ...(worktree ? { worktree } : {}),
@@ -752,6 +799,7 @@ export function forkSession(host: Host, id: string, messageId?: string): Session
     updatedAt: now,
     usage: { ...src.usage },
     messages,
+    lines: [],
     todos: structuredClone(src.todos),
     allowedTools: [...src.allowedTools],
     ...(src.env ? { env: { ...src.env } } : {}),

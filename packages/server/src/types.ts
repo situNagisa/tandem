@@ -14,6 +14,7 @@ import type {
   RetryInfo,
   TurnRouteOverride,
   Session,
+  SessionLine,
   SessionStatus,
   Todo,
   UnitPrice,
@@ -124,8 +125,10 @@ export interface HostConfig {
   devices?: import('@tandem/protocol').DeviceSettings;
 }
 
-/** 会话记录：协议 Session + 仅服务端使用的字段。 */
-export interface SessionRecord extends Session {
+/** 会话记录：协议 Session + 仅服务端使用的字段。轮次由轮函数现算，不进记录。 */
+export interface SessionRecord extends Omit<Session, 'turns' | 'lines'> {
+  /** 原线登记：加载时由 <会话id>.line-<线id>.jsonl 的文件头得出，meta 文件里不存。 */
+  lines: SessionLine[];
   allowedTools: string[];
   /** 发起/主导该会话的工作站账号：模型请求按该账号的账号级模型账号代理（共享主机时用被授权人自己的 Key）。 */
   workspaceAccountId?: string;

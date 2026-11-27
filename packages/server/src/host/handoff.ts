@@ -15,7 +15,7 @@ import {
 } from '../handoff.js';
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
-import { compactHistory } from './compaction.js';
+import { compactLine } from './compaction.js';
 import { budgetStatusesFor } from './quota.js';
 
 const ACTIVE_STATUSES = new Set<HandoffState['status']>(['pending', 'switching', 'waiting']);
@@ -133,7 +133,7 @@ async function fitContextForTarget(
     estimateTokens(host.buildSystemFor(rec).system) +
     4096;
   for (let attempt = 0; attempt < 2 && used() > limit; attempt++) {
-    const compacted = await compactHistory(host, rec, rec.messages, {
+    const compacted = await compactLine(host, rec, {
       model,
       keepTurns: settings.autoCompactKeepTurns,
       auto: true,
@@ -142,10 +142,6 @@ async function fitContextForTarget(
       ...(signal ? { signal } : {}),
     }).catch(() => undefined);
     if (!compacted) break;
-    rec.messages = compacted.messages;
-    host.observeBudgets(rec);
-    host.store.markDirty(rec.id, true);
-    host.broadcastSnapshot(rec);
   }
 }
 

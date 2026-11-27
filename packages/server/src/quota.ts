@@ -1,6 +1,7 @@
 // 配额预估：根据最近几轮的实际消耗、预算规则与 Key 限流额度，估算还能跑多少轮。
 import type { BudgetStatus, QuotaEstimate } from '@tandem/protocol';
 import type { SessionRecord, StoredProfile, StoredProfileGroup, StoredProfileKey } from './types.js';
+import { turnsOf } from './conversation/index.js';
 
 export interface QuotaContext {
   now?: number;
@@ -21,14 +22,9 @@ interface Consumption {
 /** 最近 3 个真实用户回合内的消耗；没有用量时返回 undefined。 */
 export function recentConsumption(rec: SessionRecord): Consumption | undefined {
   const messages = rec.messages.filter((message) => !message.notice && !message.summary);
-  const turnStarts: number[] = [];
-  for (let index = 0; index < messages.length; index++) {
-    const message = messages[index]!;
-    if (message.role !== 'user') continue;
-    if (message.content.some((block) => block.type !== 'tool_result')) turnStarts.push(index);
-  }
+  const turnStarts = turnsOf(messages);
   if (turnStarts.length === 0) return undefined;
-  const from = turnStarts[Math.max(0, turnStarts.length - 3)] ?? 0;
+  const from = turnStarts[Math.max(0, turnStarts.length - 3)]!.start;
   let cost = 0;
   let costKnown = false;
   let tokens = 0;
@@ -45,12 +41,12 @@ export function recentConsumption(rec: SessionRecord): Consumption | undefined {
     }
   }
   if (requests === 0) return undefined;
-  const turns = Math.max(1, Math.min(3, turnStarts.length));
-  const requestsPerTurn = Math.max(1, Math.round((requests / turns) * 100) / 100);
+  const turnCount = Math.max(1, Math.min(3, turnStarts.length));
+  const requestsPerTurn = Math.max(1, Math.round((requests / turnCount) * 100) / 100);
   return {
-    turns,
-    ...(costKnown ? { avgCostPerTurn: cost / turns } : {}),
-    avgTokensPerTurn: tokens / turns,
+    turns: turnCount,
+    ...(costKnown ? { avgCostPerTurn: cost / turnCount } : {}),
+    avgTokensPerTurn: tokens / turnCount,
     requestsPerTurn,
   };
 }

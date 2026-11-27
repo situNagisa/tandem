@@ -1,24 +1,24 @@
-// 历史压缩：复用 /compact 提示词，把较早的对话压成摘要，并保留最近若干轮原文。
-// 供手动 /compact、请求前自动压缩、上下文超长报错后的兜底压缩共用。
+// 历史压缩：把较早的轮压成摘要，作为新线的开头；原线完整冻结成一个只读文件，撤销时恢复。
+// 自动阈值、上下文超长、手动 /compact、交接前四个入口都调用 compactLine。
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import type { ContentBlock, Message } from '@tandem/protocol';
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
-import {
-  contextWindowForModel,
-  estimateMessagesTokens,
-  estimateTokens,
-  keepFromIndex,
-} from '../context.js';
+import { contextWindowForModel, estimateMessagesTokens, estimateTokens } from '../context.js';
 import { streamChat } from '../providers/index.js';
 import { costOfUsage, priceForModel } from '../usage.js';
 import { errorMessage } from '../util/text.js';
-import { splitCompactOutput } from './helpers.js';
+import {
+  keepFromIndex,
+  readLineFile,
+  removeLineFile,
+  turnsOf,
+  writeLineFile,
+} from '../conversation/index.js';
+import { httpError, splitCompactOutput } from './helpers.js';
 import { applyQuoteText } from './quotes.js';
 
-export interface CompactHistoryOptions {
+export interface CompactOptions {
   model: string;
   /** 保留最近多少轮原文；0 表示全部压缩。 */
   keepTurns: number;
@@ -29,152 +29,67 @@ export interface CompactHistoryOptions {
   /** 会话级 1M 上下文选择；决定压缩输入能放多少。 */
   longContext?: boolean;
   signal?: AbortSignal;
+  /** 只压缩到这条消息为止（含）；之后的消息（进行中的 assistant 占位等）原样接在压缩结果之后。 */
+  upToMessageId?: string;
 }
 
-/** 最近一次压缩被替换掉的原文：供「查看原文」与「撤销压缩」使用。 */
-export interface CompactionBackup {
-  /** 对应的压缩提示消息 id。 */
-  noticeId: string;
-  at: number;
-  summary: string;
-  messages: Message[];
-}
-
-function backupPath(home: string, sessionId: string): string {
-  const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_');
-  return path.join(home, 'sessions', `${safe}.compact.json`);
-}
-
-interface BackupNotice {
-  mtimeMs: number;
-  size: number;
-  noticeId: string | undefined;
-}
-
-/** 备份文件按 mtime/size 缓存，避免每次下发会话都读整份原文。 */
-const noticeCache = new Map<string, BackupNotice>();
-
-export function writeCompactionBackup(home: string, sessionId: string, backup: CompactionBackup): void {
-  const file = backupPath(home, sessionId);
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(backup), { encoding: 'utf8', mode: 0o600 });
-  renameSync(tmp, file);
-  noticeCache.delete(file);
-}
-
-export function readCompactionBackup(home: string, sessionId: string): CompactionBackup | undefined {
-  try {
-    const raw = JSON.parse(readFileSync(backupPath(home, sessionId), 'utf8')) as CompactionBackup;
-    if (!raw || typeof raw.noticeId !== 'string' || !Array.isArray(raw.messages)) return undefined;
-    return raw;
-  } catch {
-    return undefined;
-  }
-}
-
-export function clearCompactionBackup(home: string, sessionId: string): void {
-  const file = backupPath(home, sessionId);
-  noticeCache.delete(file);
-  try {
-    rmSync(file, { force: true });
-  } catch {
-    // 留档清理失败不影响会话本身
-  }
-}
-
-/** 最近一次压缩备份对应的提示 id；备份不存在或损坏时为 undefined。 */
-export function compactionNoticeId(home: string, sessionId: string): string | undefined {
-  const file = backupPath(home, sessionId);
-  let stat;
-  try {
-    stat = statSync(file);
-  } catch {
-    noticeCache.delete(file);
-    return undefined;
-  }
-  const cached = noticeCache.get(file);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-    return cached.noticeId;
-  }
-  const noticeId = readCompactionBackup(home, sessionId)?.noticeId;
-  noticeCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, noticeId });
-  return noticeId;
-}
-
-/**
- * 下发给客户端的消息：canUndo 由备份文件的 noticeId 决定，消息里不存这个值。
- * 只有与最近一次压缩备份对得上的提示可查看原文 / 撤销。
- */
-export function withCompactionUndo(
-  home: string,
-  sessionId: string,
-  messages: Message[],
-): Message[] {
-  const noticeId = compactionNoticeId(home, sessionId);
-  return messages.map((message) => {
-    if (!message.compaction) return message;
-    if (message.id !== noticeId) {
-      if (message.compaction.canUndo === undefined) return message;
-      const { canUndo: _stale, ...rest } = message.compaction;
-      return { ...message, compaction: rest };
-    }
-    if (message.compaction.canUndo === true) return message;
-    return { ...message, compaction: { ...message.compaction, canUndo: true } };
-  });
-}
-
-export interface CompactHistoryResult {
-  /** 压缩后的消息列表：[摘要（界面隐藏）, 压缩提示, ...保留的最近轮次]。 */
-  messages: Message[];
+export interface CompactResult {
   summary: string;
   savedTokens: number;
   keptTurns: number;
   removedMessages: number;
+  /** 新线开头的摘要消息 id。 */
+  summaryMessageId: string;
 }
 
-/** token 数展示：82k / 950。 */
-function formatShortTokens(tokens: number): string {
-  if (tokens < 1000) return String(Math.max(0, Math.round(tokens)));
-  return `${Math.round(tokens / 1000)}k`;
+interface Selection {
+  older: Message[];
+  kept: Message[];
+  keepTurns: number;
 }
 
-/**
- * 压缩一段历史。返回 undefined 表示没有可压缩的更早内容（不足保留轮数）。
- * 会把摘要里提取的长期事实写入项目记忆，并在会话里留下可展开的压缩提示。
- */
-export async function compactHistory(
-  host: Host,
-  rec: SessionRecord,
-  history: Message[],
-  opts: CompactHistoryOptions,
-): Promise<CompactHistoryResult | undefined> {
-  let keepTurns = Math.max(0, Math.round(opts.keepTurns));
-  let boundary = keepTurns === 0 ? history.length : keepFromIndex(history, keepTurns);
-  if (boundary <= 0 && keepTurns > 0 && opts.force) {
+function selectCompacted(messages: Message[], options: CompactOptions): Selection {
+  let keepTurns = Math.max(0, Math.round(options.keepTurns));
+  let boundary = keepTurns === 0 ? messages.length : keepFromIndex(messages, keepTurns);
+  if (boundary <= 0 && keepTurns > 0 && options.force) {
     // 历史不足保留轮数：至少压掉最老的一轮，避免超长请求原样重发
-    const turnStarts = history.filter((message) =>
-      message.role === 'user' &&
-      !message.summary &&
-      message.content.some((block) => block.type !== 'tool_result'),
-    ).length;
-    keepTurns = Math.max(0, turnStarts - 1);
-    boundary = keepTurns === 0 ? history.length : keepFromIndex(history, keepTurns);
+    keepTurns = Math.max(0, turnsOf(messages).length - 1);
+    boundary = keepTurns === 0 ? messages.length : keepFromIndex(messages, keepTurns);
   }
-  if (boundary <= 0 && keepTurns > 0) return undefined;
-  const older = history.slice(0, boundary);
-  const kept = history.slice(boundary);
-  if (older.length === 0) return undefined;
+  return { older: messages.slice(0, boundary), kept: messages.slice(boundary), keepTurns };
+}
 
+function cutIndex(messages: readonly Message[], upToMessageId: string | undefined): number {
+  if (!upToMessageId) return messages.length;
+  const index = messages.findIndex((message) => message.id === upToMessageId);
+  if (index < 0) throw new Error(`压缩边界消息不存在：${upToMessageId}`);
+  return index + 1;
+}
+
+interface CompactTarget {
+  profile: NonNullable<ReturnType<Host['profileFor']>>;
+  keyId?: string;
+}
+
+function requireModel(host: Host, rec: SessionRecord, model: string): CompactTarget {
   const selection = host.keyCandidates(rec.profileId, rec.groupId);
   const compactKey = selection.candidates[0];
   const profile = compactKey?.profile ?? host.profileFor(rec.profileId, rec.groupId);
   if (!profile?.apiKey && !profile?.proxied) {
     throw new Error(host.keysUnavailableMessage(rec.profileId, rec.groupId) ?? '当前账号未配置 API Key');
   }
-  if (!opts.model) throw new Error('当前账号没有配置模型');
-  host.assertBudget(rec, opts.model);
+  if (!model) throw new Error('当前账号没有配置模型');
+  host.assertBudget(rec, model);
+  return { profile, ...(compactKey?.keyId ? { keyId: compactKey.keyId } : {}) };
+}
 
+async function summarize(
+  host: Host,
+  rec: SessionRecord,
+  older: Message[],
+  options: CompactOptions,
+  target: CompactTarget,
+): Promise<string> {
   const instructionText = host.promptTemplates.get('compact', rec.cwd);
   const instruction: Message = {
     id: randomUUID(),
@@ -185,7 +100,12 @@ export async function compactHistory(
   const system = host.buildSystemFor(rec, { allowTask: false }).system;
   const compactInput = compactRequestMessages(
     older.filter((message) => !message.notice),
-    contextWindowForModel(opts.model, profile.kind, profile.modelCapabilities, opts.longContext),
+    contextWindowForModel(
+      options.model,
+      target.profile.kind,
+      target.profile.modelCapabilities,
+      options.longContext,
+    ),
     estimateTokens(system) + estimateTokens(instructionText) + 4096,
   );
 
@@ -193,24 +113,24 @@ export async function compactHistory(
   let result: Awaited<ReturnType<typeof streamChat>>;
   try {
     result = await streamChat({
-      profile,
+      profile: target.profile,
       ...(rec.groupId ? { groupId: rec.groupId } : {}),
       proxy: host.profileProxyFor(rec),
-      model: opts.model,
+      model: options.model,
       system,
       messages: [...compactInput, instruction],
       tools: [],
       blocks,
-      signal: opts.signal ?? new AbortController().signal,
+      signal: options.signal ?? new AbortController().signal,
       idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
       maxTokens: 4096,
       onBlockStart: () => {},
       onText: () => {},
       onToolInput: () => {},
     });
-    host.markKeySuccess(rec.profileId, rec.groupId, compactKey?.keyId);
+    host.markKeySuccess(rec.profileId, rec.groupId, target.keyId);
   } catch (err) {
-    host.markKeyFailure(rec.profileId, rec.groupId, compactKey?.keyId, err);
+    host.markKeyFailure(rec.profileId, rec.groupId, target.keyId, err);
     throw err;
   }
 
@@ -229,7 +149,28 @@ export async function compactHistory(
       console.warn('[tandem] 写入项目记忆失败:', errorMessage(err));
     }
   }
+  recordCompactUsage(host, rec, options.model, target.profile, result.usage, target.keyId);
+  return summary;
+}
 
+/**
+ * 压缩一段历史：原线完整冻结成文件，当前线换成「摘要 + 保留的轮 + 压缩期间追加的插队消息」。
+ * 返回 undefined 表示没有可压缩的更早内容（不足保留轮数）。
+ */
+export async function compactLine(
+  host: Host,
+  rec: SessionRecord,
+  options: CompactOptions,
+): Promise<CompactResult | undefined> {
+  const snapshot = rec.messages;
+  const cut = cutIndex(snapshot, options.upToMessageId);
+  const compactable = snapshot.slice(0, cut).filter((message) => message.delivery !== 'pending-steer');
+  const tail = snapshot.slice(cut).filter((message) => message.delivery !== 'pending-steer');
+  const { older, kept, keepTurns } = selectCompacted(compactable, options);
+  if (older.length === 0) return undefined;
+
+  const target = requireModel(host, rec, options.model);
+  const summary = await summarize(host, rec, older, options, target);
   const summaryMessage: Message = {
     id: randomUUID(),
     role: 'user',
@@ -241,41 +182,62 @@ export async function compactHistory(
     0,
     estimateMessagesTokens(older) - estimateMessagesTokens([summaryMessage]),
   );
-  const notice: Message = {
-    id: randomUUID(),
-    role: 'assistant',
-    content: [
-      {
-        type: 'text',
-        text: `${opts.auto ? '已自动压缩' : '已压缩上下文'} · 节省 ${formatShortTokens(savedTokens)} tokens`,
-      },
-    ],
-    createdAt: Date.now(),
-    notice: true,
-    compaction: { summary, savedTokens, keptTurns: keepTurns, auto: opts.auto },
-  };
+  summaryMessage.compaction = { summary, savedTokens, keptTurns: keepTurns, auto: options.auto };
 
-  // 原文留档：界面可展开原文并提供撤销；只保留最近一次压缩。
-  try {
-    writeCompactionBackup(host.home, rec.id, {
-      noticeId: notice.id,
-      at: notice.createdAt,
-      summary,
-      messages: older,
-    });
-  } catch (err) {
-    console.warn('[tandem] 保存压缩原文失败:', errorMessage(err));
-  }
-
-  recordCompactUsage(host, rec, opts.model, profile, result.usage, compactKey?.keyId);
+  const upToMessageId = older[older.length - 1]!.id;
+  const line = writeLineFile(
+    host.home,
+    rec.id,
+    { id: randomUUID(), frozenAt: Date.now(), summaryId: summaryMessage.id, upToMessageId },
+    snapshot,
+  );
+  rec.lines = [...rec.lines, line];
+  // 压缩期间追加的插队消息原样保留在当前线末尾（保持发送顺序与 delivery 标记）。
+  const pending = rec.messages.filter((message) => message.delivery === 'pending-steer');
+  host.store.replaceMessages(rec.id, [summaryMessage, ...kept, ...tail, ...pending]);
+  host.observeBudgets(rec);
+  host.broadcastSnapshot(rec);
+  host.broadcastSummary(rec);
 
   return {
-    messages: [summaryMessage, notice, ...kept],
     summary,
     savedTokens,
     keptTurns: keepTurns,
     removedMessages: older.length,
+    summaryMessageId: summaryMessage.id,
   };
+}
+
+/**
+ * 撤销最近一次压缩：原线里被压缩的那段 + 当前线上摘要之后的全部消息成为当前线，原线文件删除。
+ * 先写当前线再删原线文件：中途被杀时该原线的摘要已不在当前线里，加载时按半成品删除。
+ */
+export function undoCompaction(host: Host, rec: SessionRecord, summaryId: string): void {
+  const line = rec.lines[rec.lines.length - 1];
+  if (!line) throw httpError(`会话 ${rec.id} 没有可撤销的压缩`, 404);
+  if (line.summaryId !== summaryId) {
+    throw httpError(
+      `会话 ${rec.id} 只能撤销最近一次压缩：${line.summaryId}（收到 ${summaryId}）`,
+      409,
+    );
+  }
+  const file = readLineFile(host.home, rec.id, line.id);
+  if (!file) throw httpError(`原线文件不存在：会话 ${rec.id}，线 ${line.id}`, 409);
+  const upToIndex = file.messages.findIndex((message) => message.id === file.header.upToMessageId);
+  if (upToIndex < 0) {
+    throw new Error(`原线里没有被压缩的那段：线 ${line.id}，消息 ${file.header.upToMessageId}`);
+  }
+  const summaryIndex = rec.messages.findIndex((message) => message.id === summaryId);
+  if (summaryIndex < 0) throw new Error(`压缩摘要消息不存在：会话 ${rec.id}，消息 ${summaryId}`);
+  host.store.replaceMessages(rec.id, [
+    ...file.messages.slice(0, upToIndex + 1),
+    ...rec.messages.slice(summaryIndex + 1),
+  ]);
+  removeLineFile(host.home, rec.id, line.id);
+  rec.lines = rec.lines.slice(0, -1);
+  host.observeBudgets(rec);
+  host.broadcastSnapshot(rec);
+  host.broadcastSummary(rec);
 }
 
 /** 压缩请求的输入：先按与主请求相同的入口拼好引用回复，再按上下文预算裁剪。 */
