@@ -25,16 +25,17 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "url": "https://platform.claude.com/llms-full.txt",
-        "until": "All other models use the standard 0.1x multiplier",
+        "until": "## Using the Models API",
         "type": "markdown-table",
-        "header": "Max output tokens",
+        "header": "Capabilities: Context window",
         "columns": {
           "model": 0,
-          "maxOutputTokens": 1
+          "contextWindow": 1,
+          "maxOutputTokens": 2
         }
       }
     ],
-    "updatedAt": "2026-11-27",
+    "updatedAt": "2026-11-28",
     "models": [
       {
         "model": "claude-fable-5-2",
@@ -43,7 +44,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.2,
         "cacheWrite5m": 10,
         "cacheWrite1h": 16,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-mythos-5-2",
@@ -52,7 +54,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.2,
         "cacheWrite5m": 10,
         "cacheWrite1h": 16,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-fable-5-1",
@@ -61,7 +64,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.25,
         "cacheWrite5m": 12.5,
         "cacheWrite1h": 20,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-mythos-5-1",
@@ -70,7 +74,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.25,
         "cacheWrite5m": 12.5,
         "cacheWrite1h": 20,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-fable-5",
@@ -79,7 +84,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 1,
         "cacheWrite5m": 12.5,
         "cacheWrite1h": 20,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-mythos-5",
@@ -88,7 +94,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 1,
         "cacheWrite5m": 12.5,
         "cacheWrite1h": 20,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-opus-5-5",
@@ -97,7 +104,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.2,
         "cacheWrite5m": 5,
         "cacheWrite1h": 8,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-opus-5",
@@ -106,7 +114,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.5,
         "cacheWrite5m": 6.25,
         "cacheWrite1h": 10,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-opus-4-8",
@@ -115,7 +124,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.5,
         "cacheWrite5m": 6.25,
         "cacheWrite1h": 10,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-opus-4-7",
@@ -124,7 +134,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.5,
         "cacheWrite5m": 6.25,
         "cacheWrite1h": 10,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-opus-4-6",
@@ -133,7 +144,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.5,
         "cacheWrite5m": 6.25,
         "cacheWrite1h": 10,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-opus-4-5",
@@ -142,7 +154,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.5,
         "cacheWrite5m": 6.25,
         "cacheWrite1h": 10,
-        "maxOutputTokens": 64000
+        "maxOutputTokens": 64000,
+        "contextWindow": 200000
       },
       {
         "model": "claude-opus-4-1",
@@ -150,7 +163,9 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 75,
         "cacheRead": 1.5,
         "cacheWrite5m": 18.75,
-        "cacheWrite1h": 30
+        "cacheWrite1h": 30,
+        "maxOutputTokens": 32000,
+        "contextWindow": 200000
       },
       {
         "model": "claude-opus-4",
@@ -158,7 +173,9 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 75,
         "cacheRead": 1.5,
         "cacheWrite5m": 18.75,
-        "cacheWrite1h": 30
+        "cacheWrite1h": 30,
+        "maxOutputTokens": 32000,
+        "contextWindow": 200000
       },
       {
         "model": "claude-sonnet-5-5",
@@ -167,7 +184,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.1,
         "cacheWrite5m": 2.5,
         "cacheWrite1h": 4,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-sonnet-5",
@@ -176,7 +194,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.2,
         "cacheWrite5m": 2.5,
         "cacheWrite1h": 4,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-sonnet-4-6",
@@ -185,7 +204,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.3,
         "cacheWrite5m": 3.75,
         "cacheWrite1h": 6,
-        "maxOutputTokens": 128000
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       },
       {
         "model": "claude-sonnet-4-5",
@@ -194,7 +214,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.3,
         "cacheWrite5m": 3.75,
         "cacheWrite1h": 6,
-        "maxOutputTokens": 64000
+        "maxOutputTokens": 64000,
+        "contextWindow": 200000
       },
       {
         "model": "claude-sonnet-4",
@@ -202,7 +223,9 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 15,
         "cacheRead": 0.3,
         "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6
+        "cacheWrite1h": 6,
+        "maxOutputTokens": 64000,
+        "contextWindow": 200000
       },
       {
         "model": "claude-haiku-5-5",
@@ -212,6 +235,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheWrite5m": 0.125,
         "cacheWrite1h": 0.2,
         "maxOutputTokens": 128000,
+        "contextWindow": 1000000,
         "longPrompt": {
           "threshold": 100000,
           "rates": {
@@ -230,7 +254,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.1,
         "cacheWrite5m": 1.25,
         "cacheWrite1h": 2,
-        "maxOutputTokens": 64000
+        "maxOutputTokens": 64000,
+        "contextWindow": 200000
       }
     ]
   },
@@ -502,27 +527,30 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
           "input": "INPUT TOKENS (CACHE MISS)",
           "cacheRead": "INPUT TOKENS (CACHE HIT)",
           "output": "OUTPUT TOKENS",
-          "maxOutputTokens": "MAX OUTPUT"
+          "maxOutputTokens": "MAX OUTPUT",
+          "contextWindow": "CONTEXT LENGTH"
         },
         "variant": "PEAK",
         "nth": 1
       }
     ],
-    "updatedAt": "2026-11-27",
+    "updatedAt": "2026-11-28",
     "models": [
       {
         "model": "deepseek-flash",
         "input": 0.3,
         "output": 1.2,
         "cacheRead": 0.006,
-        "maxOutputTokens": 384000
+        "maxOutputTokens": 384000,
+        "contextWindow": 1000000
       },
       {
         "model": "deepseek-v4-pro",
         "input": 1.32,
         "output": 3.96,
         "cacheRead": 0.044,
-        "maxOutputTokens": 384000
+        "maxOutputTokens": 384000,
+        "contextWindow": 1000000
       }
     ]
   },
@@ -578,63 +606,92 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
           "output": 4
         },
         "nth": 7
+      },
+      {
+        "url": "https://docs.z.ai/guides/overview/overview",
+        "type": "html-table",
+        "table": "table",
+        "columns": {
+          "model": 0,
+          "contextWindow": 3
+        },
+        "nth": 1
+      },
+      {
+        "url": "https://docs.z.ai/guides/overview/overview",
+        "type": "html-table",
+        "table": "table",
+        "columns": {
+          "model": 0,
+          "contextWindow": 3
+        },
+        "nth": 2
       }
     ],
-    "updatedAt": "2026-11-27",
+    "updatedAt": "2026-11-28",
     "models": [
       {
         "model": "glm-5.3",
         "input": 1.4,
         "output": 4.4,
-        "cacheRead": 0.26
+        "cacheRead": 0.26,
+        "contextWindow": 1000000
       },
       {
         "model": "glm-5.3-flash",
         "input": 0.15,
         "output": 0.5,
-        "cacheRead": 0.03
+        "cacheRead": 0.03,
+        "contextWindow": 1000000
       },
       {
         "model": "glm-5.3-flashx",
         "input": 0.37,
         "output": 1.25,
-        "cacheRead": 0.075
+        "cacheRead": 0.075,
+        "contextWindow": 1000000
       },
       {
         "model": "glm-5.3-flashx-legal",
         "input": 0.37,
         "output": 1.25,
-        "cacheRead": 0.075
+        "cacheRead": 0.075,
+        "contextWindow": 1000000
       },
       {
         "model": "glm-5.2",
         "input": 1.4,
         "output": 4.4,
-        "cacheRead": 0.26
+        "cacheRead": 0.26,
+        "contextWindow": 1000000
       },
       {
         "model": "glm-5.1",
         "input": 1.4,
         "output": 4.4,
-        "cacheRead": 0.26
+        "cacheRead": 0.26,
+        "contextWindow": 200000
       },
       {
         "model": "glm-5",
         "input": 1,
         "output": 3.2,
-        "cacheRead": 0.2
+        "cacheRead": 0.2,
+        "contextWindow": 200000
       },
       {
         "model": "glm-4.7",
         "input": 0.6,
         "output": 2.2,
-        "cacheRead": 0.11
+        "cacheRead": 0.11,
+        "contextWindow": 200000
       },
       {
         "model": "glm-4.6",
         "input": 0.6,
         "output": 2.2,
-        "cacheRead": 0.11
+        "cacheRead": 0.11,
+        "contextWindow": 200000
       },
       {
         "model": "glm-4.7-flashx",
@@ -704,7 +761,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-11-27",
+    "updatedAt": "2026-11-28",
     "models": [
       {
         "model": "kimi-k3.1-pro",
