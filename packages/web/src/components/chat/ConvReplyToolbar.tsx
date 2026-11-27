@@ -40,7 +40,7 @@ function replyRegionOf(node: Node | null): Element | null {
 }
 
 /**
- * 会话正文划词「回复」（product/conversation.md CONV-1…7）：
+ * 会话正文划词「回复」（product/features/quote-reply.md CONV-1…7）：
  * 松开鼠标后在选区旁出现「回复」，点开原位写一句回复，确认后作为条目挂到输入框草稿上。
  * 移动端不触发；只在传入的消息列 ref 内生效（分屏时各窗格互不干扰）。
  */
