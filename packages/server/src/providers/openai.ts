@@ -9,13 +9,27 @@ import { applyOpenAiUsage } from '../upstream/usage.js';
 import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
 import type { StreamRequest, StreamResult } from './types.js';
-import { openaiReasoningEffort } from './capabilities.js';
+import { openaiReasoningEffort, reasoningReplayFor } from './capabilities.js';
 import { allowedMaxTokens, correctedLimitFor, correctedLimitKey, rememberCorrectedLimit } from './output-limit.js';
 
 type AnyRecord = Record<string, any>;
 
+/** 历史回复里要原样带回的思考凭证（按上游家族决定字段名）。 */
+type ReasoningReplay = 'reasoning_content' | 'thought_signature';
+
+export interface OpenAiMessageOptions {
+  /** 该型号要求带回的思考凭证；undefined 表示不带回。 */
+  replay?: ReasoningReplay;
+  /** 本次请求是否带 tools：DeepSeek 只在带工具时才要求回传 reasoning_content。 */
+  hasTools?: boolean;
+}
+
 /** 内部消息 -> OpenAI messages（tool_use/tool_result 映射为 tool_calls / role:tool）。 */
-export function toOpenAIMessages(messages: Message[], system: string): AnyRecord[] {
+export function toOpenAIMessages(
+  messages: Message[],
+  system: string,
+  options: OpenAiMessageOptions = {},
+): AnyRecord[] {
   const out: AnyRecord[] = [{ role: 'system', content: system }];
 
   for (const msg of messages) {
@@ -37,7 +51,7 @@ export function toOpenAIMessages(messages: Message[], system: string): AnyRecord
             content: block.content,
           });
         }
-        // thinking 不回传给模型
+        // thinking 块按型号规则以 reasoning_content / thought_signature 带回，见 assistant 分支
       }
       out.push(...toolMessages);
       if (parts.length > 0) {
@@ -49,15 +63,21 @@ export function toOpenAIMessages(messages: Message[], system: string): AnyRecord
       }
     } else {
       const texts: string[] = [];
+      const thinking: string[] = [];
       const toolCalls: AnyRecord[] = [];
       for (const block of msg.content) {
         if (block.type === 'text') {
           if (block.text) texts.push(block.text);
+        } else if (block.type === 'thinking') {
+          if (block.text) thinking.push(block.text);
         } else if (block.type === 'tool_use') {
           toolCalls.push({
             id: block.id,
             type: 'function',
             function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) },
+            ...(options.replay === 'thought_signature' && block.thoughtSignature
+              ? { extra_content: { google: { thought_signature: block.thoughtSignature } } }
+              : {}),
           });
         }
       }
@@ -66,6 +86,10 @@ export function toOpenAIMessages(messages: Message[], system: string): AnyRecord
         role: 'assistant',
         content: texts.length > 0 ? texts.join('\n') : null,
       };
+      // DeepSeek：请求带 tools 时此前每一轮 assistant 的 reasoning_content 都要带回，缺了 400。
+      if (options.replay === 'reasoning_content' && options.hasTools) {
+        message.reasoning_content = thinking.join('\n');
+      }
       if (toolCalls.length > 0) message.tool_calls = toolCalls;
       out.push(message);
     }
@@ -104,7 +128,10 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
   const body: AnyRecord = {
     // 发给上游的是映射表里的上游 id（MODEL-13）；下面的模型判断仍用模型名。
     model: upstreamModelFor(req.profile, req.model),
-    messages: toOpenAIMessages(req.messages, req.system),
+    messages: toOpenAIMessages(req.messages, req.system, {
+      replay: reasoningReplayFor(req.profile.kind, req.model, upstreamModelFor(req.profile, req.model)),
+      hasTools: req.tools.length > 0,
+    }),
     stream: true,
     stream_options: { include_usage: true },
   };
@@ -316,6 +343,13 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
           if (!block || block.type !== 'tool_use') continue;
           if (tc.id && block.id.startsWith('call_')) block.id = tc.id;
           if (tc.function?.name && block.name === 'unknown') block.name = tc.function.name;
+          // Gemini 3 的思考签名随 tool_calls 的 extra_content 到达（并行调用只有第一个带），原样保存；
+          // 分片到达时按序拼接，只留最后一段会让签名失效。
+          const signature = tc.extra_content?.google?.thought_signature;
+          if (typeof signature === 'string' && signature) {
+            block.thoughtSignature = (block.thoughtSignature ?? '') + signature;
+            req.onBlockFinal?.(state.blockIndex, block);
+          }
           if (typeof tc.function?.arguments === 'string' && tc.function.arguments) {
             state.args += tc.function.arguments;
             req.onToolInput(state.blockIndex, tc.function.arguments);

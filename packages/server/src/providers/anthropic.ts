@@ -35,10 +35,8 @@ export function toAnthropicMessages(messages: Message[]): AnyBlock[] {
         if (block.text) content.push({ type: 'text', text: block.text });
       } else if (block.type === 'thinking') {
         // 有签名才回传（开启 extended thinking 后工具循环要求原样带回）
-        const signature = (block as AnyBlock).signature;
-        const redacted = (block as AnyBlock).redacted;
-        if (redacted) content.push({ type: 'redacted_thinking', data: redacted });
-        else if (signature) content.push({ type: 'thinking', thinking: block.text, signature });
+        if (block.redacted) content.push({ type: 'redacted_thinking', data: block.redacted });
+        else if (block.signature) content.push({ type: 'thinking', thinking: block.text, signature: block.signature });
       } else if (block.type === 'image') {
         content.push({
           type: 'image',
@@ -265,9 +263,7 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
           if (cb.type === 'text') block = { type: 'text', text: cb.text ?? '' };
           else if (cb.type === 'thinking') block = { type: 'thinking', text: cb.thinking ?? '' };
           else if (cb.type === 'redacted_thinking') {
-            block = { type: 'thinking', text: '[思考内容已加密]' };
-            // 工具循环要求把加密块原样带回，data 存在内部字段，不进入协议
-            (block as AnyBlock).redacted = cb.data;
+            block = { type: 'thinking', text: '[思考内容已加密]', redacted: cb.data };
           }
           else if (cb.type === 'tool_use') {
             block = { type: 'tool_use', id: cb.id, name: cb.name, input: {} };
@@ -292,7 +288,8 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
             block.text += text;
             req.onText(index, text);
           } else if (delta.type === 'signature_delta') {
-            (block as AnyBlock).signature = delta.signature;
+            // 签名可能分片到达，按序拼接；只留最后一段会让签名失效。
+            if (block.type === 'thinking') block.signature = (block.signature ?? '') + delta.signature;
           } else if (delta.type === 'input_json_delta' && block.type === 'tool_use') {
             const partial = delta.partial_json ?? '';
             inputBuf.set(index, (inputBuf.get(index) ?? '') + partial);
@@ -312,6 +309,7 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
             }
             inputBuf.delete(index);
           }
+          if (block) req.onBlockFinal?.(index, block);
           break;
         }
         case 'message_delta': {

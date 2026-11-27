@@ -89,6 +89,20 @@ export interface ModelProxyContext {
 
 export type ProxyEmitter = (event: WorkspaceModelProxyEvent) => void;
 
+/** 块上只需主机保留、不随流逐字推送的字段；前端不需要看到它们。 */
+function retainedFields(
+  block: ContentBlock,
+): { signature?: string; redacted?: string; thoughtSignature?: string } {
+  if (block.type === 'thinking') {
+    return {
+      ...(block.signature ? { signature: block.signature } : {}),
+      ...(block.redacted ? { redacted: block.redacted } : {}),
+    };
+  }
+  if (block.type === 'tool_use' && block.thoughtSignature) return { thoughtSignature: block.thoughtSignature };
+  return {};
+}
+
 function rateLimitToJson(info: ProviderRateLimit): Record<string, unknown> {
   return { ...info };
 }
@@ -246,10 +260,19 @@ export async function streamAccountModel(
         },
         onEffortDropped: (detail) => send({ type: 'effort_dropped', detail }),
         onBlockStart: (index, block) => send({ type: 'block_start', index, block: structuredClone(block) }),
+        onBlockFinal: (index, block) => {
+          const retained = retainedFields(block);
+          if (Object.keys(retained).length > 0) send({ type: 'block_final', index, ...retained });
+        },
         onText: (index, text) => send({ type: 'text', index, text }),
         onToolInput: (index, partialJson) => send({ type: 'tool_input', index, partialJson }),
       });
       if (signal.aborted) return;
+      // 兜底再补一次：上游没发块结束事件时，已到齐的字段同样要落到主机保存的消息里。
+      blocks.forEach((block, index) => {
+        const retained = retainedFields(block);
+        if (Object.keys(retained).length > 0) send({ type: 'block_final', index, ...retained });
+      });
       if (key) updateKeySuccess(ctx.profiles, ctx.accountId, input.profileId, input.groupId, key.id);
       const price = resolvePriceForModel(effective, model);
       const costUsd = costOfUsage(price?.price, response.usage, callProfile.kind) ?? 0;

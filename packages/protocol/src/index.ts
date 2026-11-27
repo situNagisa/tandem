@@ -782,9 +782,23 @@ export interface ModelPricePreview {
 // ---------- 消息 ----------
 export type ContentBlock =
   | { type: 'text'; text: string }
-  | { type: 'thinking'; text: string }
+  | {
+      type: 'thinking';
+      text: string;
+      /** Anthropic 思考签名：同一轮工具循环与后续轮次都要原样带回上游。 */
+      signature?: string;
+      /** 加密思考块（redacted_thinking）的原始数据。 */
+      redacted?: string;
+    }
   | { type: 'image'; mediaType: string; dataBase64: string }
-  | { type: 'tool_use'; id: string; name: string; input: unknown }
+  | {
+      type: 'tool_use';
+      id: string;
+      name: string;
+      input: unknown;
+      /** Gemini 3 随 tool_calls 下发的 thought_signature，后续请求要原样放回。 */
+      thoughtSignature?: string;
+    }
   | {
       type: 'tool_result';
       toolUseId: string;
@@ -1517,6 +1531,8 @@ export interface WorkspaceModelProxyInput {
 /** 工作站回到主机的流式事件（NDJSON，一行一个）。 */
 export type WorkspaceModelProxyEvent =
   | { type: 'block_start'; index: number; block: ContentBlock }
+  /** 块结束后才到达、只需主机保留的字段（思考签名/加密数据、工具签名）；前端不展示。 */
+  | { type: 'block_final'; index: number; signature?: string; redacted?: string; thoughtSignature?: string }
   | { type: 'text'; index: number; text: string }
   | { type: 'tool_input'; index: number; partialJson: string }
   | { type: 'rate_limit'; info: Record<string, unknown>; keyId?: string }

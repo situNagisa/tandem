@@ -22,3 +22,5 @@
 - **CONV-19** 待送达的插队消息与排队消息保存在服务端：刷新页面后仍在，状态与服务端一致，仍可取消、编辑、立即发送。
 
 自由：气泡操作与队列条的图标与样式、「已插队」的样式、输入框占位文字、手机上排队的入口。
+
+验收测试：packages/server/test/send-while-running.acceptance.test.ts、[CONV-8]、[CONV-9]、[CONV-10]、[CONV-11]、[CONV-12]、[CONV-13]、[CONV-14]、[CONV-15]、[CONV-16]、[CONV-17]、[CONV-18]、[CONV-19]

@@ -55,6 +55,8 @@ export interface StreamRequest {
   /** 响应头里的限流额度（provider 支持时）；用于按 Key 记录剩余额度。 */
   onRateLimit?: (info: ProviderRateLimit, keyId?: string) => void;
   onBlockStart: (index: number, block: ContentBlock) => void;
+  /** 块结束（或需要保留的字段到齐）时调用：签名/加密数据/工具签名不随流逐字推送，经它交给上层保存。 */
+  onBlockFinal?: (index: number, block: ContentBlock) => void;
   onText: (index: number, text: string) => void;
   onToolInput: (index: number, partialJson: string) => void;
 }

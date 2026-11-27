@@ -26,6 +26,7 @@ import { recoverAfterRestart as recoverRuns, resumeSession } from '../agent/resu
 import { createWorktree, gitRepoRoot, removeWorktree, worktreeCleanliness } from '../worktree.js';
 import { errorMessage } from '../util/text.js';
 import { expandHome } from '../util/path.js';
+import { stripContentCredentials, stripMessagesCredentials } from '../redact.js';
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
 import { EFFORTS, PERMISSION_MODES, httpError, sanitizeVoiceSettings } from './helpers.js';
@@ -382,7 +383,8 @@ export function messagePage(
   }
   const paged = truncateLargeToolOutputs(messages);
   return {
-    messages: paged,
+    // 分页接口同样发给客户端：剥掉只用于回传上游的凭证。
+    messages: stripMessagesCredentials(paged),
     totalMessages,
     ...(paged[0] ? { firstMessageId: paged[0].id } : {}),
     ...(lastMessageId ? { lastMessageId } : {}),
@@ -416,7 +418,7 @@ export function messageBlock(
   if (!message || !Number.isInteger(index) || index < 0 || index >= message.content.length) {
     return undefined;
   }
-  return message.content[index];
+  return stripContentCredentials(message.content[index]!);
 }
 
 export function broadcastSummary(host: Host, rec: SessionRecord): void {

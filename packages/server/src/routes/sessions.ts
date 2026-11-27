@@ -15,6 +15,7 @@ import { createPullRequest, failedCheckPrompt, getVcsState, mergePullRequest } f
 import { bad, statusOf, str, type RouteDeps } from './common.js';
 import { isOwnerLike, canAccessPath, canSeeSession, principalOf } from '../access.js';
 import { expandHome } from '../util/path.js';
+import { stripMessagesCredentials, stripSessionCredentials } from '../redact.js';
 import type { SessionRecord } from '../types.js';
 import path from 'node:path';
 
@@ -146,9 +147,9 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const query = (req.query ?? {}) as { tail?: string };
     const tail = Number(query.tail);
     if (query.tail !== undefined && Number.isFinite(tail) && tail > 0) {
-      return host.toSessionPaged(rec, tail);
+      return stripSessionCredentials(host.toSessionPaged(rec, tail));
     }
-    return host.toSession(rec);
+    return stripSessionCredentials(host.toSession(rec));
   });
 
   // 向前翻页：只回一小段，客户端滚到顶/跳转未加载的轮时按需取。
@@ -212,7 +213,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     if (!backup || backup.noticeId !== noticeId) {
       return bad(reply, '原文已不可用（只保留最近一次压缩的原文）', 409);
     }
-    return { summary: notice.compaction.summary, messages: backup.messages };
+    return { summary: notice.compaction.summary, messages: stripMessagesCredentials(backup.messages) };
   });
 
   // 撤销压缩：恢复压缩前的消息；只允许撤销最近一次压缩。
@@ -240,7 +241,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     host.broadcastSnapshot(rec);
     host.broadcastSummary(rec);
     clearCompactionBackup(host.home, id);
-    return host.toSession(rec);
+    return stripSessionCredentials(host.toSession(rec));
   });
 
   app.get('/api/sessions/:id/context', async (req, reply) => {
@@ -497,12 +498,13 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     if (!host.getSession(id)) return bad(reply, '会话不存在', 404);
     const body = (req.body ?? {}) as Partial<RewindInput>;
     try {
-      return host.rewind(id, {
+      const restored = host.rewind(id, {
         checkpointId: typeof body.checkpointId === 'string' ? body.checkpointId : '',
         restoreFiles: body.restoreFiles === true,
         restoreConversation: body.restoreConversation === true,
         ...(typeof body.messageId === 'string' ? { messageId: body.messageId } : {}),
       });
+      return restored ? stripSessionCredentials(restored) : restored;
     } catch (err) {
       return bad(reply, (err as Error).message, statusOf(err));
     }

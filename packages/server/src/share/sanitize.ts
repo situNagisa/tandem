@@ -119,15 +119,23 @@ function sanitizeBlock(
 ): ContentBlock {
   switch (block.type) {
     case 'text':
-    case 'thinking':
     case 'context':
       return {
         ...block,
         text: sanitizeText(block.text, cwd, options.hidePaths, envValues),
       } as ContentBlock;
-    case 'tool_use':
+    case 'thinking':
+      // 思考的签名与加密数据只用于回传上游，分享页不需要。
       return {
-        ...block,
+        type: 'thinking',
+        text: sanitizeText(block.text, cwd, options.hidePaths, envValues),
+      };
+    case 'tool_use':
+      // 工具签名同样只用于回传上游；入参照常脱敏。
+      return {
+        type: 'tool_use',
+        id: block.id,
+        name: block.name,
         input: sanitizeUnknown(block.input, cwd, options.hidePaths, envValues),
       };
     case 'tool_result': {

@@ -25,6 +25,7 @@
 | [账号与模型](features/model-accounts.md) | 分组 Key 保护、拉取模型只选最新、下拉统一共享组件 |
 | [输出上限](features/output-limit.md) | 单次输出上限的来源与覆盖、菜单与会话信息显示、发送规则、上游 400 纠正、截断表现 |
 | [对话区](features/conversation.md) | 轮次大纲（用量着色、固定、Alt 只看已固定）；消息耗时与轮次耗时汇总；上下文卡分类与缓存命中 |
+| [回复原样回传](features/history-replay.md) | 思考签名/加密块/推理文本与工具签名随回复保存、按上游规则带回；工具配对；分享页剥离 |
 | [项目 Wiki](features/wiki.md) | 概览/模块/术语表阅读区；固定阅读列宽度、宽内容内部滚动 |
 | [会话图](features/session-graph.md) | 右栏 git graph：轮次主线、子代理合并分支、分叉不合并分支；彩色泳道、同形节点 |
 | [会话树](features/session-tree.md) | 分叉与原会话共用侧栏一行；悬停行的会话拓扑图；右栏按当前分叉切主线 |

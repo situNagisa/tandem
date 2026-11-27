@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284]
+export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284, 290, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -232,6 +232,44 @@ export function register(checks, ctx) {
     seeded,
     host,
   } = ctx
+
+  // ------------------------------------------------------------------
+  // 运行中发送（product/features/send-while-running.md CONV-8…19）
+  //
+  // 入口约定（验收测试登记后不可改；图标、位置与样式自由）：
+  //   插队消息气泡下的操作容器  [data-conv-steer-actions]
+  //     ├ 复制                 可访问名称「复制」
+  //     ├ 取消并编辑            可访问名称「取消并编辑」
+  //     └ 立即插队              可访问名称「立即插队」
+  //   已送达标记               [data-conv-steer-delivered]，文字「已插队」
+  //   输入框上方的队列条        [data-conv-queue]，文字含「N 条消息已排队」
+  //     └ 每条消息              [data-conv-queue-item]，三个操作「立即发送」「编辑」「删除」
+  //   会话快照里的待送达消息     session.pending = { steer: PendingSend[], queued: PendingSend[] }
+  // ------------------------------------------------------------------
+  const swrBox = (page) => page.locator('[aria-label="消息输入框"]').first()
+  const swrSteerActions = (page) => page.locator('[data-conv-steer-actions]')
+  const swrQueue = (page) => page.locator('[data-conv-queue]')
+  const swrQueueItems = (page) => page.locator('[data-conv-queue-item]')
+  const swrRow = (page, textValue) => page.locator('.msg-row').filter({ hasText: textValue })
+  const swrMessage = async (page, value, queue = false) => {
+    const box = swrBox(page)
+    await box.fill(value)
+    await box.press(queue ? 'Control+Enter' : 'Enter')
+  }
+  const swrWaitTool = async (page) => {
+    await page.locator('[data-tool-elapsed]').first().waitFor({ state: 'visible', timeout: 25_000 })
+  }
+  const swrWaitIdle = async (page, timeout = 90_000) => {
+    await page.locator('button[aria-label="发送消息"]').first().waitFor({ state: 'visible', timeout })
+    await page.locator('[data-turn-activity]').first().waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {})
+  }
+  const swrTurnCount = (page) => page.locator('[data-turn-id]').count()
+  const swrStop = async (page) => {
+    const stop = page.locator('button[aria-label="停止生成"]').first()
+    if (await stop.count()) await stop.click().catch(() => {})
+    await swrWaitIdle(page).catch(() => {})
+  }
+  const swrSessionMessages = async (id) => (await api(base, token, `/api/sessions/${id}`)).messages
 
 desktop('长会话打开贴在最新消息', async (page) => {
       await openSession(page, 'long')
@@ -4349,5 +4387,620 @@ desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，�
       assert.equal(requests[0].max_tokens, 128000, '首次请求应使用模型输出上限')
       assert.equal(requests[1].max_tokens, 64000, '重试应使用上游给出的最大值')
     })
+
+desktop('思考签名经工作站代理与真实工具循环原样保存并带回上游', async (page) => {
+  // 真实链路：主机循环 → 工作站代理（另一个进程）→ 本地假 Anthropic 上游。
+  // 假上游第一次回带签名的思考 + 加密块 + 工具调用；第二次请求必须原样带回带签名的思考块，
+  // 否则 400。回合结束后从落盘会话文件里确认块上的签名还在。
+  const SIGNATURE = `sig_${'aB12'.repeat(200)}`
+  const REDACTED = `enc_${'Zm9vYmFy'.repeat(64)}`
+  const TOOL_ID = 'toolu_e2e_replay'
+  const TEXT = '先看看目录，再决定下一步。'
+  const requests = []
+  const writeSse = (res, events) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (const event of events) res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    res.end()
+  }
+  const textReply = (res, value) =>
+    writeSse(res, [
+      { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 0 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: value } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 6 } },
+      { type: 'message_stop' },
+    ])
+  const server = http.createServer((req, res) => {
+    let raw = ''
+    req.on('data', (chunk) => (raw += chunk))
+    req.on('end', () => {
+      let body = {}
+      try {
+        body = raw ? JSON.parse(raw) : {}
+      } catch {
+        body = {}
+      }
+      requests.push(body)
+      if (isTitleRequest(body)) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ content: [{ type: 'text', text: '回传验证' }] }))
+        return
+      }
+      const messages = Array.isArray(body.messages) ? body.messages : []
+      const assistant = messages.find((message) => message.role === 'assistant')
+      if (!assistant) {
+        writeSse(res, [
+          { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 0 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: TEXT } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: SIGNATURE } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'content_block_start', index: 1, content_block: { type: 'redacted_thinking', data: REDACTED } },
+          { type: 'content_block_stop', index: 1 },
+          {
+            type: 'content_block_start',
+            index: 2,
+            content_block: { type: 'tool_use', id: TOOL_ID, name: 'Bash', input: {} },
+          },
+          { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"command":"echo replay-ok"}' } },
+          { type: 'content_block_stop', index: 2 },
+          { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 20 } },
+          { type: 'message_stop' },
+        ])
+        return
+      }
+      const content = Array.isArray(assistant.content) ? assistant.content : []
+      const thinking = content.find((block) => block?.type === 'thinking')
+      const redacted = content.find((block) => block?.type === 'redacted_thinking')
+      const hasResult = messages.some(
+        (message) => message.role === 'user' && Array.isArray(message.content)
+          && message.content.some((block) => block?.type === 'tool_result' && block.tool_use_id === TOOL_ID),
+      )
+      if (!hasResult || thinking?.signature !== SIGNATURE || redacted?.data !== REDACTED) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: '思考块没有带签名回来' } }))
+        return
+      }
+      textReply(res, '目录看完了。')
+    })
+  })
+  const port = await listen(server)
+  let profileId
+  let sessionId
+  let ws
+  try {
+    const profile = await api(wsBase, token, '/api/workstation/profiles', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '回传验证假上游',
+        kind: 'anthropic',
+        baseUrl: `http://127.0.0.1:${port}`,
+        apiKey: 'sk-e2e-history-replay',
+        models: ['claude-sonnet-4-5'],
+        defaultModel: 'claude-sonnet-4-5',
+      }),
+    })
+    profileId = profile.id
+    const created = await api(base, token, '/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        cwd: repo,
+        profileId,
+        model: 'claude-sonnet-4-5',
+        permissionMode: 'bypassPermissions',
+        title: '回传验证',
+      }),
+    })
+    sessionId = created.id
+    const socket = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`)
+    ws = socket
+    let wsError = ''
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`连接主机超时${wsError}`)), 10_000)
+        ws.on('open', () => {
+          ws.send(JSON.stringify({ type: 'subscribe', sessionId }))
+          ws.send(JSON.stringify({ type: 'send', sessionId, content: [{ type: 'text', text: `[#e2e-replay] ${TEXT}` }] }))
+          clearTimeout(timer)
+          resolve()
+        })
+        ws.on('message', (raw) => {
+          let message
+          try {
+            message = JSON.parse(String(raw))
+          } catch {
+            return
+          }
+          if (message.type === 'error') wsError = `：${message.message}`
+        })
+        ws.on('error', reject)
+      })
+    } catch (err) {
+      throw new Error(`发送消息失败${wsError}：${err.message}`)
+    }
+    const deadline = Date.now() + 30_000
+    let session
+    for (;;) {
+      const rec = await api(base, token, `/api/sessions/${sessionId}`)
+      if (rec.status !== 'running' && rec.messages?.some((message) => message.role === 'assistant')) {
+        session = rec
+        break
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`回传验证回合超时（状态 ${rec.status}，消息 ${rec.messages?.length ?? 0} 条）${wsError}`)
+      }
+      await sleep(500)
+    }
+    ws.close()
+    const assistant = session.messages.find((message) => message.role === 'assistant' && message.model === 'claude-sonnet-4-5')
+    assert.ok(assistant, '会话里没有这一轮 assistant 消息')
+    assert.ok(assistant.content.some((block) => block.type === 'tool_use' && block.id === TOOL_ID), '没有工具调用块')
+    // 会话接口发给客户端的消息不含只用于回传上游的字段。
+    assert.equal(JSON.stringify(session).includes(SIGNATURE), false, '会话接口把思考签名发给了客户端')
+    assert.equal(JSON.stringify(session).includes(REDACTED), false, '会话接口把加密块数据发给了客户端')
+
+    const loopRequests = requests.filter((body) => !isTitleRequest(body))
+    assert.equal(loopRequests.length, 2, `工具循环向假上游发起的请求数不对：${loopRequests.length}`)
+    const replay = loopRequests[1].messages.find((message) => message.role === 'assistant')
+    assert.equal(replay?.content?.[0]?.type, 'thinking', '第二次请求的思考块不在工具调用之前')
+    assert.equal(replay?.content?.[0]?.signature, SIGNATURE, '第二次请求没有原样带回思考签名')
+    assert.ok(
+      replay?.content?.some((block) => block.type === 'redacted_thinking' && block.data === REDACTED),
+      '第二次请求没有原样带回加密块',
+    )
+
+    // 落盘：消息在线程日志里，等节流写盘后读取。
+    const logFile = path.join(configDir, 'sessions', `${sessionId}.jsonl`)
+    const stored = await waitForValue(() => {
+      let lines = []
+      try {
+        lines = readFileSync(logFile, 'utf8').split('\n').filter(Boolean)
+      } catch {
+        return undefined
+      }
+      const messages = new Map()
+      for (const line of lines) {
+        let entry
+        try {
+          entry = JSON.parse(line)
+        } catch {
+          continue
+        }
+        for (const message of Array.isArray(entry.messages) ? entry.messages : [entry]) {
+          if (message?.id) messages.set(message.id, message)
+        }
+      }
+      const record = messages.get(assistant.id)
+      return record?.content?.some((block) => block.type === 'thinking' && block.signature === SIGNATURE)
+        ? record
+        : undefined
+    }, 15_000, '会话文件写入思考签名')
+    const storedThinking = stored.content.find((block) => block.type === 'thinking' && block.signature)
+    assert.equal(storedThinking?.signature, SIGNATURE, '落盘会话里的思考签名不完整')
+    assert.equal(
+      stored.content.find((block) => block.type === 'thinking' && block.redacted)?.redacted,
+      REDACTED,
+      '落盘会话里的加密块数据不完整',
+    )
+
+    // WS 出口：发给客户端的消息同样不含这些字段。
+    const snapshot = await wsSessionSnapshot(base, token, sessionId)
+    const snapshotJson = JSON.stringify(snapshot.msg)
+    assert.equal(snapshotJson.includes(SIGNATURE), false, 'WS 快照把思考签名发给了客户端')
+    assert.equal(snapshotJson.includes(REDACTED), false, 'WS 快照把加密块数据发给了客户端')
+  } finally {
+    ws?.close()
+    server.close()
+    if (sessionId) await api(base, token, `/api/sessions/${sessionId}`, { method: 'DELETE' }).catch(() => undefined)
+    if (profileId) await api(wsBase, token, `/api/workstation/profiles/${profileId}`, { method: 'DELETE' }).catch(() => undefined)
+  }
+})
+
+desktop('[CONV-8] 运行中 Enter 发插队消息、Ctrl+Enter 发排队消息；空闲时 Enter 照常发送', async (page) => {
+  // 运行中发消息的入口：Enter = 插队（对话末尾的用户气泡，带操作），Ctrl+Enter = 排队（输入框上方的队列条）。
+  // 触发文本与假上游分支见 lib/mock-provider.mjs 的 [#swr-step]。
+  await openSession(page, 'swr8')
+  await waitModelReady(page)
+  // 空闲时 Enter：普通用户消息，没有插队操作。
+  await swrMessage(page, '空闲发送')
+  await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+  assert.equal(await swrSteerActions(page).count(), 0, '空闲时发送被当成了插队消息')
+
+  await swrMessage(page, '[#swr-step] 开始慢步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '插队甲')
+  const steerRow = swrRow(page, '插队甲').last()
+  await steerRow.locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 8_000 })
+  assert.equal(await swrQueueItems(page).count(), 0, '插队消息进了队列条')
+
+  await swrMessage(page, '排队甲', true)
+  await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
+  assert.match(await swrQueue(page).innerText(), /1 条消息已排队/, '队列条没有显示排队条数')
+  assert.equal(await swrQueueItems(page).filter({ hasText: '排队甲' }).count(), 1, '排队消息没有进入队列条')
+  assert.equal(await swrRow(page, '排队甲').count(), 0, '排队消息出现在对话流里')
+
+  await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 40_000 })
+  await swrWaitIdle(page)
+})
+
+desktop('[CONV-9] 插队消息气泡下有三个操作，且不打断模型当前这一步', async (page) => {
+  await openSession(page, 'swr9')
+  await waitModelReady(page)
+  await swrMessage(page, '[#swr-step] 开始慢步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '不要碰那个文件')
+  const row = swrRow(page, '不要碰那个文件').last()
+  const actions = row.locator('[data-conv-steer-actions]')
+  await actions.waitFor({ state: 'visible', timeout: 8_000 })
+  for (const name of ['复制', '取消并编辑', '立即插队']) {
+    assert.equal(
+      await actions.getByRole('button', { name, exact: true }).count(),
+      1,
+      `插队气泡缺少「${name}」操作`,
+    )
+  }
+  // 不打断当前这一步：工具继续运行到完成，随后才送达插队消息。
+  await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 40_000 })
+  assert.ok(
+    (await page.getByText('第一步开始。', { exact: false }).count()) >= 1,
+    '发送插队消息后当前这一步已经产生的输出丢失了',
+  )
+  await page.locator('[data-tool-elapsed]').first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
+  await swrWaitIdle(page)
+})
+
+desktop('[CONV-10] 这一步结束后插队消息送达：气泡操作消失、出现「已插队」', async (page) => {
+  await openSession(page, 'swr10')
+  await waitModelReady(page)
+  await swrMessage(page, '[#swr-step] 开始慢步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '插队乙')
+  const row = swrRow(page, '插队乙').last()
+  await row.locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 8_000 })
+
+  await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 40_000 })
+  await page
+    .waitForFunction(() => document.querySelectorAll('[data-conv-steer-actions]').length === 0, null, {
+      timeout: 10_000,
+    })
+  await row.locator('[data-conv-steer-delivered]').first().waitFor({ state: 'visible', timeout: 8_000 })
+  assert.match(await row.innerText(), /已插队/, '送达后没有显示「已插队」')
+
+  // 服务端顺序：工具结果之后、下一次助手回复之前。
+  const messages = await swrSessionMessages('swr10')
+  const toolAt = messages.findIndex((message) =>
+    (message.content ?? []).some((block) => block.type === 'tool_result'),
+  )
+  assert.ok(toolAt >= 0, '历史里没有工具结果')
+  const flattened = messages.slice(toolAt).flatMap((message) => message.content ?? [])
+  const steerAt = flattened.findIndex((block) => block.type === 'text' && block.text.includes('插队乙'))
+  const replyAt = flattened.findIndex((block) => block.type === 'text' && block.text.includes('插队已送达'))
+  assert.ok(steerAt >= 0, '插队消息没有排在工具结果之后')
+  assert.ok(replyAt === -1 || steerAt < replyAt, '插队消息排在了下一次助手回复之后')
+  await swrWaitIdle(page)
+})
+
+desktop('[CONV-11] 插队消息不单独成轮：轮次条/大纲条目数不增加', async (page) => {
+  await openSession(page, 'swr11')
+  await waitModelReady(page)
+  const before = await swrTurnCount(page)
+  const outlineBefore = await page.locator('[data-testid="turn-readout"] li').count()
+
+  await swrMessage(page, '[#swr-step] 开始慢步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '插队丙')
+  await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 40_000 })
+  await swrWaitIdle(page)
+
+  assert.equal(await swrTurnCount(page), before + 1, '插队消息新增了一个轮次行')
+  const outlineAfter = await page.locator('[data-testid="turn-readout"] li').count()
+  assert.equal(outlineAfter, outlineBefore + 1, '插队消息在轮次大纲里新增了条目')
+
+  const messages = await swrSessionMessages('swr11')
+  const steer = messages.find((message) =>
+    (message.content ?? []).some((block) => block.type === 'text' && block.text.includes('插队丙')),
+  )
+  assert.ok(steer, '历史里没有插队消息')
+  assert.equal(steer.delivery, 'steered', '送达后没有标记 delivery="steered"')
+  assert.equal(
+    await page.locator(`[data-turn-id="${steer.id}"]`).count(),
+    0,
+    '插队消息被渲染成了新的一轮',
+  )
+})
+
+desktop('[CONV-12] 取消并编辑：插队消息消失，文字、图片与引用条目回到输入框', async (page) => {
+  await openSession(page, 'swr12')
+  await waitModelReady(page)
+  await swrMessage(page, '[#swr-step] 开始慢步骤')
+  await swrWaitTool(page)
+
+  const box = swrBox(page)
+  await box.fill('回到输入框的话')
+  await box.evaluate((el) => {
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82])
+    const data = new DataTransfer()
+    data.items.add(new File([bytes], 'swr.png', { type: 'image/png' }))
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await page.getByRole('button', { name: '移除图片' }).first().waitFor({ timeout: 8_000 })
+
+  // 划词引用：选中种子回复，加一条引用条目。
+  const selected = await page.evaluate(() => {
+    const node = document.querySelector('[data-message-id="swr12a"] .md.chat-md p')
+    if (!node) return null
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return range.toString().trim()
+  })
+  assert.ok(selected, '找不到可引用的正文')
+  await page.evaluate(() => document.dispatchEvent(new Event('selectionchange')))
+  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
+  await page.locator('[data-conv-reply-button]').first().click()
+  await page.locator('[data-conv-reply-popover] [data-conv-reply-input]').first().fill('引用回复')
+  await page.keyboard.press('Enter')
+  await page.locator('[data-conv-reply-entry]').first().waitFor({ state: 'visible', timeout: 8_000 })
+
+  await box.press('Enter')
+  const row = swrRow(page, '回到输入框的话').last()
+  await row.locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 8_000 })
+  assert.ok((await row.locator('img').count()) >= 1, '插队气泡里没有图片')
+  assert.ok((await row.locator('[data-conv-reply-quote]').count()) >= 1, '插队气泡里没有引用条目')
+
+  await row
+    .locator('[data-conv-steer-actions]')
+    .getByRole('button', { name: '取消并编辑', exact: true })
+    .click()
+  await row.waitFor({ state: 'detached', timeout: 8_000 })
+  assert.equal(await swrBox(page).getAttribute('data-value'), '回到输入框的话', '文字没有回到输入框')
+  assert.equal(await page.getByRole('button', { name: '移除图片' }).count(), 1, '图片没有回到输入框')
+  assert.equal(await page.locator('[data-conv-reply-entry]').count(), 1, '引用条目没有回到输入框')
+  await swrStop(page)
+})
+
+desktop('[CONV-13] 立即插队：当前这一步被中断（已产生内容保留），消息送达，模型继续', async (page) => {
+  await openSession(page, 'swr13')
+  await waitModelReady(page)
+  const before = await swrTurnCount(page)
+  await swrMessage(page, '[#swr-step] 开始慢步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '立即插队这条')
+  const row = swrRow(page, '立即插队这条').last()
+  const actions = row.locator('[data-conv-steer-actions]')
+  await actions.waitFor({ state: 'visible', timeout: 8_000 })
+
+  await actions.getByRole('button', { name: '立即插队', exact: true }).click()
+  // 当前这一步被中断：工具卡停止运行；已产生的内容保留。
+  await page.locator('[data-tool-elapsed]').first().waitFor({ state: 'detached', timeout: 15_000 })
+  assert.ok(
+    (await page.getByText('第一步开始。', { exact: false }).count()) >= 1,
+    '中断当前这一步后，已产生的输出丢失了',
+  )
+  await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 30_000 })
+  await page.waitForFunction(() => document.querySelectorAll('[data-conv-steer-actions]').length === 0, null, {
+    timeout: 10_000,
+  })
+  assert.match(await row.innerText(), /已插队/, '立即插队后没有显示「已插队」')
+  assert.equal(await swrTurnCount(page), before + 1, '立即插队把同一轮拆成了多轮')
+  await swrWaitIdle(page)
+})
+
+desktop('[CONV-14] 本轮正好结束时插队消息作为新一轮发出', async (page) => {
+  await openSession(page, 'swr14')
+  await waitModelReady(page)
+  const before = await swrTurnCount(page)
+  await swrMessage(page, '[#swr-final] 慢结束')
+  await page.locator('.md.chat-md.is-streaming').first().waitFor({ timeout: 20_000 })
+  await swrMessage(page, '插队丁')
+  await swrMessage(page, '排队丁', true)
+  const steerRow = swrRow(page, '插队丁').last()
+  await steerRow.locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 8_000 })
+
+  await page.getByText('插队作为新一轮收到。', { exact: true }).first().waitFor({ timeout: 40_000 })
+  await page.getByText('排队作为新一轮收到。', { exact: true }).first().waitFor({ timeout: 40_000 })
+  await swrWaitIdle(page)
+
+  // 插队作为新一轮发出，并且先于排队消息。
+  const texts = await page.locator('.msg-row').evaluateAll((rows) =>
+    rows.map((row) => (row.textContent ?? '').replace(/\s+/g, ' ').trim()),
+  )
+  const steerAt = texts.findIndex((value) => value.includes('插队丁'))
+  const queueAt = texts.findIndex((value) => value.includes('排队丁'))
+  assert.ok(steerAt >= 0, '插队消息不在对话流里')
+  assert.ok(queueAt >= 0, '排队消息不在对话流里')
+  assert.ok(steerAt < queueAt, '排队消息排在了插队消息之前')
+  assert.equal(await swrTurnCount(page), before + 3, '插队与排队应当各自成为新一轮')
+  assert.match(await steerRow.innerText(), /已插队/, '作为新一轮发出的插队消息没有显示「已插队」')
+})
+
+desktop('[CONV-15] 队列条显示排队条数，每条有立即发送 / 编辑 / 删除', async (page) => {
+  await openSession(page, 'swr15')
+  await waitModelReady(page)
+  await swrMessage(page, '[#swr-queue] 队列步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '排队一', true)
+  await swrMessage(page, '排队二', true)
+  await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
+  assert.match(await swrQueue(page).innerText(), /2 条消息已排队/, '队列条没有显示「2 条消息已排队」')
+  assert.equal(await swrQueueItems(page).count(), 2, '队列条没有列出两条消息')
+  const second = swrQueueItems(page).filter({ hasText: '排队二' })
+  for (const name of ['立即发送', '编辑', '删除']) {
+    assert.equal(
+      await second.getByRole('button', { name, exact: true }).count(),
+      1,
+      `队列项缺少「${name}」操作`,
+    )
+  }
+
+  // 编辑：取出到输入框，从队列里消失。
+  await second.getByRole('button', { name: '编辑', exact: true }).click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-conv-queue-item]').length === 1, null, {
+    timeout: 8_000,
+  })
+  assert.match(await swrQueue(page).innerText(), /1 条消息已排队/, '编辑后排队条数没有减少')
+  assert.equal(await swrBox(page).getAttribute('data-value'), '排队二', '编辑没有把文字放回输入框')
+
+  // 删除：从队列里消失。
+  await swrQueueItems(page)
+    .filter({ hasText: '排队一' })
+    .getByRole('button', { name: '删除', exact: true })
+    .click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-conv-queue-item]').length === 0, null, {
+    timeout: 8_000,
+  })
+
+  // 立即发送：中断当前一轮，这一条作为新的一轮立刻发出。
+  await swrBox(page).fill('')
+  await swrMessage(page, '排队三', true)
+  await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
+  await swrQueueItems(page)
+    .filter({ hasText: '排队三' })
+    .getByRole('button', { name: '立即发送', exact: true })
+    .click()
+  await page.getByText('排队三已立刻处理。', { exact: true }).first().waitFor({ timeout: 30_000 })
+  await swrWaitIdle(page)
+})
+
+desktop('[CONV-16] 轮结束后排队消息依次发出，各自独立成轮', async (page) => {
+  await openSession(page, 'swr16')
+  await waitModelReady(page)
+  const before = await swrTurnCount(page)
+  await swrMessage(page, '[#swr-queue] 队列步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '排队一', true)
+  await swrMessage(page, '排队二', true)
+
+  await page.getByText('本轮完成。', { exact: true }).first().waitFor({ timeout: 40_000 })
+  await page.getByText('排队一完成。', { exact: true }).first().waitFor({ timeout: 40_000 })
+  await page.getByText('排队二完成。', { exact: true }).first().waitFor({ timeout: 40_000 })
+  await swrWaitIdle(page)
+
+  // 顺序：本轮回复 → 排队一 → 排队二；下一条等上一条那一轮结束再发。
+  const texts = await page.locator('.msg-row').evaluateAll((rows) =>
+    rows.map((row) => (row.textContent ?? '').replace(/\s+/g, ' ').trim()),
+  )
+  const firstReply = texts.findIndex((value) => value.includes('本轮完成。'))
+  const firstQueued = texts.findIndex((value) => value.includes('排队一完成。'))
+  const secondQueued = texts.findIndex((value) => value.includes('排队二完成。'))
+  assert.ok(firstReply >= 0 && firstQueued > firstReply, '排队消息没有在本轮结束后发出')
+  assert.ok(secondQueued > firstQueued, '第二条排队消息没有在第一条那一轮之后发出')
+  assert.equal(await swrTurnCount(page), before + 3, '排队消息没有各自独立成轮')
+
+  const messages = await swrSessionMessages('swr16')
+  const queuedTwo = messages.findIndex((message) =>
+    (message.content ?? []).some((block) => block.type === 'text' && block.text.includes('排队二')),
+  )
+  assert.ok(
+    messages
+      .slice(0, queuedTwo)
+      .some((message) => (message.content ?? []).some((block) => block.type === 'text' && block.text.includes('排队一完成'))),
+    '第二条排队消息没有等第一条那一轮结束就发出',
+  )
+})
+
+desktop('[CONV-17] 以 / 开头的命令与 # 开头的记忆指令作为排队消息', async (page) => {
+  await openSession(page, 'swr17')
+  await waitModelReady(page)
+  await swrMessage(page, '[#swr-queue] 队列步骤')
+  await swrWaitTool(page)
+  // 命令后面带一个空格：避免回车被斜杠命令补全吞掉（补全不会在有尾随空格时打开）。
+  await swrMessage(page, '/help ')
+  await swrMessage(page, '#记住 记住这条回归事实')
+  await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
+  assert.match(await swrQueue(page).innerText(), /2 条消息已排队/, '命令与记忆指令没有被排队')
+  assert.equal(await swrQueueItems(page).filter({ hasText: '/help' }).count(), 1, '/help 不在队列条里')
+  assert.equal(
+    await swrQueueItems(page).filter({ hasText: '#记住 记住这条回归事实' }).count(),
+    1,
+    '#记住 不在队列条里',
+  )
+  assert.equal(await swrSteerActions(page).count(), 0, '命令或记忆指令被当成了插队消息')
+  // 直接删掉，避免把记忆条目写进共享仓库（分类已是上面断言的内容）。
+  for (let i = 0; i < 2; i++) {
+    const remove = swrQueueItems(page).getByRole('button', { name: '删除', exact: true }).first()
+    await remove.click()
+    await page.waitForTimeout(200)
+  }
+  await page.waitForFunction(() => document.querySelectorAll('[data-conv-queue-item]').length === 0, null, {
+    timeout: 8_000,
+  })
+  assert.equal(await swrRow(page, '/help').count(), 0, '命令出现在对话流里')
+  await swrStop(page)
+})
+
+desktop('[CONV-18] 点停止后依次发出待送达消息：先插队、后排队', async (page) => {
+  await openSession(page, 'swr18')
+  await waitModelReady(page)
+  await swrMessage(page, '[#swr-stop] 停止步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '停止插队')
+  await swrMessage(page, '停止排队', true)
+  await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
+  const steerRow = swrRow(page, '停止插队').last()
+  await steerRow.locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 8_000 })
+
+  await page.locator('button[aria-label="停止生成"]').first().click()
+  await page.getByText('停止后先发插队。', { exact: true }).first().waitFor({ timeout: 40_000 })
+  await page.getByText('停止后后发排队。', { exact: true }).first().waitFor({ timeout: 40_000 })
+  await swrWaitIdle(page)
+
+  const texts = await page.locator('.msg-row').evaluateAll((rows) =>
+    rows.map((row) => (row.textContent ?? '').replace(/\s+/g, ' ').trim()),
+  )
+  const steerAt = texts.findIndex((value) => value.includes('停止插队'))
+  const queueAt = texts.findIndex((value) => value.includes('停止排队'))
+  assert.ok(steerAt >= 0 && queueAt >= 0, '停止后待送达消息没有发出')
+  assert.ok(steerAt < queueAt, '停止后先发出的不是插队消息')
+  assert.match(await steerRow.innerText(), /已插队/, '停止后发出的插队消息没有显示「已插队」')
+})
+
+desktop('[CONV-19] 刷新页面后待送达消息仍在，仍可取消 / 编辑 / 立即发送', async (page) => {
+  await openSession(page, 'swr19')
+  await waitModelReady(page)
+  await swrMessage(page, '[#swr-step] 开始慢步骤')
+  await swrWaitTool(page)
+  await swrMessage(page, '刷新插队')
+  await swrMessage(page, '刷新排队', true)
+  await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
+
+  const snapshot = await wsSessionSnapshot(base, token, 'swr19')
+  assert.equal(snapshot.msg.session.pending?.steer?.length, 1, '会话快照里没有待送达的插队消息')
+  assert.equal(snapshot.msg.session.pending?.queued?.length, 1, '会话快照里没有待送达的排队消息')
+
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await swrBox(page).waitFor({ state: 'visible', timeout: 30_000 })
+  const steerRow = swrRow(page, '刷新插队').last()
+  await steerRow.locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 15_000 })
+  await swrQueue(page).waitFor({ state: 'visible', timeout: 15_000 })
+  assert.match(await swrQueue(page).innerText(), /1 条消息已排队/, '刷新后队列条丢失')
+  assert.equal(
+    await swrQueueItems(page).filter({ hasText: '刷新排队' }).count(),
+    1,
+    '刷新后排队消息丢失',
+  )
+
+  // 刷新后仍可取消并编辑。
+  await steerRow
+    .locator('[data-conv-steer-actions]')
+    .getByRole('button', { name: '取消并编辑', exact: true })
+    .click()
+  await steerRow.waitFor({ state: 'detached', timeout: 8_000 })
+  assert.equal(await swrBox(page).getAttribute('data-value'), '刷新插队', '刷新后取消并编辑没有把文字放回输入框')
+
+  // 刷新后仍可立即发送：中断当前一轮，这一条作为新的一轮立刻发出。
+  await swrQueueItems(page)
+    .filter({ hasText: '刷新排队' })
+    .getByRole('button', { name: '立即发送', exact: true })
+    .click()
+  await page.getByText('排队已收到：刷新排队', { exact: false }).first().waitFor({ timeout: 30_000 })
+  await page.waitForFunction(() => document.querySelectorAll('[data-conv-queue-item]').length === 0, null, {
+    timeout: 8_000,
+  })
+  await swrStop(page)
+})
 
 }
