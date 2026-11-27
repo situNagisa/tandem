@@ -595,3 +595,136 @@ test('[MODEL-22] 写入时与其它厂商的模型重名：报错，错误里有
     },
   );
 });
+
+// ---------- MODEL-5：上下文长度 ----------
+
+test('[MODEL-5] 表的模型条目带 contextWindow，取不到时没有这个字段', async () => {
+  await withTable(
+    'context-read',
+    (home) =>
+      writeTableFile(home, [
+        vendor({
+          models: [
+            { model: 'table-ctx-model-a', input: 3, output: 15, contextWindow: 1_000_000 },
+            { model: 'table-ctx-model-b', input: 1, output: 2 },
+          ],
+        }),
+      ]),
+    async (env) => {
+      const table = await env.get();
+      assert.equal(
+        modelOf(table, 'test-vendor', 'table-ctx-model-a')?.contextWindow,
+        1_000_000,
+        '模型条目没有 contextWindow',
+      );
+      assert.equal(
+        modelOf(table, 'test-vendor', 'table-ctx-model-b')?.contextWindow,
+        undefined,
+        '取不到上下文长度的模型不应凭空有 contextWindow',
+      );
+    },
+  );
+});
+
+// ---------- MODEL-6：规则映射上下文长度 ----------
+
+test('[MODEL-6] 规则把一列或转置表的一行映射成上下文长度：1M / 200K tokens / 1,048,576，多个数进 skipped，预览差异含 contextWindow', async () => {
+  const html = `<!doctype html><html><body>
+    <table id="contexts">
+      <thead><tr><th>模型</th><th>输入</th><th>输出</th><th>上下文长度</th></tr></thead>
+      <tbody>
+        <tr><td>table-ctx-a</td><td>$1 / MTok</td><td>$2 / MTok</td><td>1M</td></tr>
+        <tr><td>table-ctx-b</td><td>$1 / MTok</td><td>$2 / MTok</td><td>200K tokens</td></tr>
+        <tr><td>table-ctx-c</td><td>$1 / MTok</td><td>$2 / MTok</td><td>1,048,576</td></tr>
+        <tr><td>table-ctx-skip</td><td>$1 / MTok</td><td>$2 / MTok</td><td>8000 / 16000</td></tr>
+      </tbody>
+    </table>
+  </body></html>`;
+  const transpose = `<!doctype html><html><body>
+    <table>
+      <tr><td>MODEL</td><td>table-ctx-t1</td><td>table-ctx-t2</td></tr>
+      <tr><td>CONTEXT LENGTH</td><td>256K</td><td>2M</td></tr>
+      <tr><td>INPUT TOKENS</td><td>$1 / MTok</td><td>$2 / MTok</td></tr>
+      <tr><td>OUTPUT TOKENS</td><td>$3 / MTok</td><td>$4 / MTok</td></tr>
+    </table>
+  </body></html>`;
+  await serve(
+    {
+      '/contexts': { status: 200, body: html },
+      '/transpose': { status: 200, body: transpose },
+    },
+    async (baseUrl) => {
+      await withTable(
+        'context-refresh',
+        (home) =>
+          writeTableFile(home, [
+            vendor({
+              models: [{ model: 'table-ctx-a', input: 1, output: 2, contextWindow: 500 }],
+              rules: [
+                {
+                  type: 'html-table',
+                  url: `${baseUrl}/contexts`,
+                  table: '#contexts',
+                  columns: { model: 0, input: 1, output: 2, contextWindow: 3 },
+                },
+                {
+                  type: 'html-table',
+                  url: `${baseUrl}/transpose`,
+                  table: 'table',
+                  modelRow: 'MODEL',
+                  transpose: true,
+                  rows: {
+                    input: 'INPUT TOKENS',
+                    output: 'OUTPUT TOKENS',
+                    contextWindow: 'CONTEXT LENGTH',
+                  },
+                },
+              ],
+            }),
+          ]),
+        async (env) => {
+          const refreshed = await env.refresh('test-vendor');
+          assert.equal(refreshed.status, 200, JSON.stringify(refreshed.json));
+          const preview = refreshed.json.preview;
+          const byModel = (model: string) => preview.models.find((item) => item.model === model);
+          assert.equal(byModel('table-ctx-a')?.contextWindow, 1_000_000, '1M 没有解析成 1000000');
+          assert.equal(byModel('table-ctx-b')?.contextWindow, 200_000, '200K tokens 没有解析成 200000');
+          assert.equal(byModel('table-ctx-c')?.contextWindow, 1_048_576, '1,048,576 没有原样解析');
+          assert.equal(byModel('table-ctx-t1')?.contextWindow, 262_144, '转置表的 CONTEXT LENGTH 行没有取到');
+          assert.equal(byModel('table-ctx-t2')?.contextWindow, 2_000_000);
+          assert.equal(byModel('table-ctx-t1')?.input, 1, '转置表的单价没有与上下文长度合并到同一模型');
+          assert.equal(byModel('table-ctx-t1')?.output, 3);
+
+          const skipped: ModelPriceSkippedRow[] = preview.skipped ?? [];
+          const row = skipped.find(
+            (item) => (item.text ?? '').includes('8000') && (item.text ?? '').includes('16000'),
+          );
+          assert.ok(row, `一个单元格两个数且没有标注时没有进 skipped：${JSON.stringify(skipped)}`);
+          assert.equal(row!.rule, 1, 'skipped 没有写规则序号');
+          assert.equal(
+            preview.models.some((item) => item.model === 'table-ctx-skip'),
+            false,
+            '取不出上下文长度的行进了 models',
+          );
+
+          const change = preview.changes.find((item) => item.model === 'table-ctx-a');
+          assert.ok(change, `预览没有列出 table-ctx-a 的变化：${JSON.stringify(preview.changes)}`);
+          assert.ok(
+            change!.fields.includes('contextWindow'),
+            `预览差异没有 contextWindow：${JSON.stringify(change!.fields)}`,
+          );
+
+          const applied = await env.apply('test-vendor', preview.models);
+          assert.equal(applied.status, 200, JSON.stringify(applied.json));
+          const saved = await env.get();
+          assert.equal(
+            modelOf(saved, 'test-vendor', 'table-ctx-a')?.contextWindow,
+            1_000_000,
+            '确认写入后表里没有上下文长度',
+          );
+          assert.equal(modelOf(saved, 'test-vendor', 'table-ctx-t1')?.contextWindow, 262_144);
+        },
+      );
+    },
+  );
+});
