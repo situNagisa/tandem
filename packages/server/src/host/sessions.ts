@@ -260,6 +260,7 @@ export function toSession(host: Host, rec: SessionRecord): Session {
     ...host.toSummary(rec),
     messages: rec.messages,
     todos: rec.todos,
+    pending: host.pendingOf(rec.id),
     ...(rec.plan ? { plan: { ...rec.plan } } : {}),
   };
 }
@@ -272,6 +273,7 @@ export function toSessionPaged(host: Host, rec: SessionRecord, tail: number): Se
     ...host.toSummary(rec),
     messages,
     todos: rec.todos,
+    pending: host.pendingOf(rec.id),
     ...(rec.plan ? { plan: { ...rec.plan } } : {}),
     totalMessages: rec.messages.length,
     firstMessageId: messages[0]?.id,

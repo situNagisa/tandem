@@ -1,18 +1,29 @@
 // 消息入口、回合调度、中断、排队与 /compact。
 import { randomUUID } from 'node:crypto';
-import type { ContentBlock, ConversationQuote, Message, Todo, TurnRouteOverride, Usage } from '@tandem/protocol';
+import type {
+  ContentBlock,
+  ConversationQuote,
+  Message,
+  PendingSend,
+  PendingSends,
+  Todo,
+  TurnRouteOverride,
+  Usage,
+} from '@tandem/protocol';
 import { BUILTIN_NAMES, findCommandBody, parseSlashCommand } from '../agent/commands.js';
 import { runTurn, type TurnResult } from '../agent/loop.js';
 import { estimateTokens } from '../context.js';
 import { planTurnRoute, routePlanInjection, routePlanText } from '../model-routing.js';
 import { completeText } from '../providers/index.js';
-import { persist as persistRunState } from '../run-state.js';
 import { costOf, priceForModel } from '../usage.js';
 import { errorMessage } from '../util/text.js';
-import type { SessionRecord, SessionRuntime } from '../types.js';
+import type { QueuedUserInput, SessionRecord, SessionRuntime } from '../types.js';
 import type { Host } from '../host.js';
 import { compactHistory } from './compaction.js';
 import { cleanTitle, isContentBlock, rememberTextOf } from './helpers.js';
+
+/** 本轮结束后这段窗口内发出的消息仍按插队 / 排队处理（用户按下时模型还在收尾）。 */
+const STEER_SETTLE_MS = 150;
 
 export function ensureRuntime(host: Host, id: string): SessionRuntime {
   let rt = host.runtimes.get(id);
@@ -21,7 +32,8 @@ export function ensureRuntime(host: Host, id: string): SessionRuntime {
       running: false,
       interrupted: false,
       draining: false,
-      queue: [],
+      // 重建 Host 后从会话记录恢复待送达的排队消息（刷新页面 / 重启后仍在）。
+      queue: cloneQueue(host.store.get(id)?.pendingQueue ?? []),
       pending: new Map(),
       deleted: false,
     };
@@ -30,12 +42,73 @@ export function ensureRuntime(host: Host, id: string): SessionRuntime {
   return rt;
 }
 
+function cloneQueue(queue: QueuedUserInput[]): QueuedUserInput[] {
+  return JSON.parse(JSON.stringify(queue)) as QueuedUserInput[];
+}
+
+/** 排队消息落盘：不在 rec.messages 里，只随会话记录保存。 */
+function persistQueue(host: Host, rec: SessionRecord, rt: SessionRuntime): void {
+  if (rt.queue.length > 0) rec.pendingQueue = cloneQueue(rt.queue);
+  else delete rec.pendingQueue;
+  host.store.markDirty(rec.id, true);
+}
+
+function pendingEntryOf(item: QueuedUserInput | Message): PendingSend {
+  return {
+    id: item.id,
+    content: item.content,
+    ...(item.quotes?.length ? { quotes: item.quotes } : {}),
+    createdAt: item.createdAt,
+  };
+}
+
+/** 待送达的插队 / 排队消息；插队条目直接来自对话末尾仍标记 pending-steer 的用户消息。 */
+export function pendingOf(host: Host, sessionId: string): PendingSends {
+  const rec = host.store.get(sessionId);
+  if (!rec) return { steer: [], queued: [] };
+  const steer = rec.messages
+    .filter((message) => message.role === 'user' && message.delivery === 'pending-steer')
+    .map(pendingEntryOf);
+  const rt = host.runtimes.get(sessionId);
+  const queued = (rt?.queue ?? rec.pendingQueue ?? []).map(pendingEntryOf);
+  return { steer, queued };
+}
+
+/** 待送达消息变化时推给客户端（气泡下的操作与队列条随服务端状态同步）。 */
+function broadcastPending(host: Host, rec: SessionRecord): void {
+  host.hub.broadcastSession(rec.id, {
+    type: 'pending',
+    sessionId: rec.id,
+    pending: pendingOf(host, rec.id),
+  });
+}
+
+/** 以 / 开头的命令与 #记住 记忆指令不插队，只能作为排队消息处理（CONV-17）。 */
+function queuesOnly(host: Host, rec: SessionRecord, content: ContentBlock[]): boolean {
+  if (rememberTextOf(content) !== undefined) return true;
+  const first = content[0];
+  if (content.length !== 1 || first?.type !== 'text' || !first.text.trim().startsWith('/')) return false;
+  const cmd = parseSlashCommand(first.text);
+  return (
+    !!cmd &&
+    (BUILTIN_NAMES.has(cmd.name) ||
+      findCommandBody(cmd.name, rec.cwd) !== undefined ||
+      host.skills.list(rec.cwd).some((skill) => skill.name === cmd.name))
+  );
+}
+
+export interface SendOptions {
+  /** 运行中发送：缺省为插队（界面 Enter），'queue' 为排队（界面 Ctrl+Enter）。 */
+  mode?: 'steer' | 'queue';
+}
+
 export async function send(
   host: Host,
   sessionId: string,
   content: ContentBlock[],
   route?: TurnRouteOverride,
   quotes?: ConversationQuote[],
+  options: SendOptions = {},
 ): Promise<void> {
   const rec = host.store.get(sessionId);
   if (!rec) throw new Error('会话不存在');
@@ -44,10 +117,43 @@ export async function send(
   const blocks = Array.isArray(content) ? content.filter(isContentBlock) : [];
   const quoted = sanitizeQuotes(quotes);
   if (blocks.length === 0 && quoted.length === 0) throw new Error('消息不能为空');
-  // 运行中发送：排队，等本轮（含工具循环）结束后执行；一次性覆盖只对立即发送的消息生效
-  if (rt.running || rt.draining) {
-    rt.queue.push({ content: blocks, ...(quoted.length ? { quotes: quoted } : {}) });
-    persistRunState(host, rec);
+  // 运行中发送：一次性覆盖只对立即发送的消息生效。
+  // 用户按下发送时模型可能刚好收尾（本轮已结束）：极短窗口内仍按插队 / 排队处理，
+  // 待送达后立刻发出——否则同一动作会因毫秒级时序差而走出不同语义。
+  const settling =
+    !rt.running && rt.lastTurnEndAt !== undefined && Date.now() - rt.lastTurnEndAt < STEER_SETTLE_MS;
+  if (rt.running || rt.draining || settling) {
+    // draining 但不在某一轮里（两条排队消息之间）：没有正在进行的这一步，也只能排队
+    if (options.mode === 'queue' || (!rt.running && rt.draining) || queuesOnly(host, rec, blocks)) {
+      // 排队消息：只进队列，本轮（含工具循环）结束后各自成一轮发出
+      rt.queue.push({
+        id: randomUUID(),
+        content: blocks,
+        ...(quoted.length ? { quotes: quoted } : {}),
+        createdAt: Date.now(),
+      });
+      persistQueue(host, rec, rt);
+      broadcastPending(host, rec);
+      if (!rt.running && !rt.draining) await host.drainQueue(sessionId);
+      return;
+    }
+    // 插队消息：立刻显示为对话末尾的用户气泡，本步结束后送达（不打断正在进行的请求与工具）
+    const message: Message = {
+      id: randomUUID(),
+      role: 'user',
+      content: blocks,
+      ...(quoted.length ? { quotes: quoted } : {}),
+      createdAt: Date.now(),
+      delivery: 'pending-steer',
+    };
+    rec.messages.push(message);
+    host.hub.broadcastSession(rec.id, { type: 'message_start', sessionId: rec.id, message });
+    host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message });
+    host.store.markDirty(rec.id, true);
+    host.broadcastSummary(rec);
+    broadcastPending(host, rec);
+    // 本轮已经收尾：待送达的插队消息作为新一轮立刻发出
+    if (!rt.running && !rt.draining) await host.drainQueue(sessionId);
     return;
   }
   await host.handleUserContent(rec, blocks, route, quoted);
@@ -71,6 +177,7 @@ export async function handleUserContent(
   content: ContentBlock[],
   route?: TurnRouteOverride,
   quotes?: ConversationQuote[],
+  options: { delivery?: Message['delivery'] } = {},
 ): Promise<void> {
   // #记住…：直接写入项目记忆，不发给模型
   const remembered = rememberTextOf(content);
@@ -100,7 +207,7 @@ export async function handleUserContent(
       if (await host.handleCommand(rec, cmd)) return;
     }
   }
-  await host.sendToModel(rec, content, route, quotes);
+  await host.sendToModel(rec, content, route, quotes, options);
 }
 
 /**
@@ -135,6 +242,7 @@ export async function sendToModel(
   content: ContentBlock[],
   route?: TurnRouteOverride,
   quotes?: ConversationQuote[],
+  options: { delivery?: Message['delivery'] } = {},
 ): Promise<void> {
   // 用户主动发新消息：取消尚未处理的交接卡/等待计时器，按新回合继续
   if (rec.handoff && rec.handoff.status !== 'done') host.cancelHandoff(rec);
@@ -175,6 +283,7 @@ export async function sendToModel(
     content,
     ...(quotes?.length ? { quotes } : {}),
     createdAt: Date.now(),
+    ...(options.delivery ? { delivery: options.delivery } : {}),
     ...(userUsage ? { usage: userUsage } : {}),
   };
   rec.messages.push(message);
@@ -304,6 +413,43 @@ export async function autoTitle(host: Host, rec: SessionRecord, firstText: strin
   }
 }
 
+/**
+ * 这一步已结束、下一次请求之前送达插队消息：气泡标记为已送达并并入本轮，
+ * 下一次请求按顺序带上它们（CONV-10）；模型的下一次请求据此调整。
+ */
+export function deliverSteerMessages(host: Host, rec: SessionRecord): void {
+  const pending = rec.messages.filter(
+    (message) => message.role === 'user' && message.delivery === 'pending-steer',
+  );
+  if (pending.length === 0) return;
+  for (const message of pending) {
+    message.delivery = 'steered';
+    message.inTurn = true;
+  }
+  for (const message of pending) {
+    host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message });
+  }
+  // 送达后在对话流里留一行状态（与气泡上的「已插队」互补，说明这一步已交给模型）
+  host.appendNotice(rec, '插队已送达');
+  host.store.markDirty(rec.id, true);
+  host.broadcastSummary(rec);
+  broadcastPending(host, rec);
+}
+
+/** 本轮正好结束时把一条待送达的插队消息作为新一轮发出（先于排队消息，CONV-14）。 */
+async function deliverSteerAsTurn(host: Host, rec: SessionRecord, message: Message): Promise<void> {
+  const index = rec.messages.indexOf(message);
+  if (index >= 0) rec.messages.splice(index, 1);
+  host.hub.broadcastSession(rec.id, { type: 'message_removed', sessionId: rec.id, messageId: message.id });
+  host.store.markDirty(rec.id, true);
+  broadcastPending(host, rec);
+  await host.handleUserContent(rec, message.content, undefined, message.quotes, { delivery: 'steered' });
+}
+
+/**
+ * 依次发出待送达消息：先「立即发送」取出的那条，再插队消息（各自成一轮），最后排队消息。
+ * 每条都等上一条那一轮结束再发。
+ */
 export async function drainQueue(host: Host, sessionId: string): Promise<void> {
   const rec = host.store.get(sessionId);
   if (!rec) return;
@@ -311,9 +457,25 @@ export async function drainQueue(host: Host, sessionId: string): Promise<void> {
   if (rt.running || rt.draining || rt.deleted) return;
   rt.draining = true;
   try {
-    while (rt.queue.length > 0 && !rt.deleted) {
+    for (;;) {
+      if (rt.deleted) break;
+      const priority = rt.priority;
+      if (priority) {
+        rt.priority = undefined;
+        await host.handleUserContent(rec, priority.content, undefined, priority.quotes);
+        continue;
+      }
+      const steer = rec.messages.find(
+        (message) => message.role === 'user' && message.delivery === 'pending-steer',
+      );
+      if (steer) {
+        await deliverSteerAsTurn(host, rec, steer);
+        continue;
+      }
+      if (rt.queue.length === 0) break;
       const next = rt.queue.shift()!;
-      persistRunState(host, rec);
+      persistQueue(host, rec, rt);
+      broadcastPending(host, rec);
       await host.handleUserContent(rec, next.content, undefined, next.quotes);
     }
   } finally {
@@ -321,6 +483,78 @@ export async function drainQueue(host: Host, sessionId: string): Promise<void> {
   }
 }
 
+/** 取消一条待送达消息（取消并编辑 / 编辑 / 删除共用），返回内容供回填输入框。 */
+export async function removePending(
+  host: Host,
+  sessionId: string,
+  pendingId: string,
+): Promise<PendingSend | undefined> {
+  const rec = host.store.get(sessionId);
+  if (!rec) return undefined;
+  const rt = host.ensureRuntime(sessionId);
+  const index = rec.messages.findIndex(
+    (message) => message.id === pendingId && message.role === 'user' && message.delivery === 'pending-steer',
+  );
+  if (index >= 0) {
+    const [message] = rec.messages.splice(index, 1);
+    host.hub.broadcastSession(rec.id, { type: 'message_removed', sessionId: rec.id, messageId: message.id });
+    host.store.markDirty(rec.id, true);
+    host.broadcastSummary(rec);
+    broadcastPending(host, rec);
+    return pendingEntryOf(message);
+  }
+  if (rt.priority?.id === pendingId) {
+    const item = rt.priority;
+    rt.priority = undefined;
+    broadcastPending(host, rec);
+    return pendingEntryOf(item);
+  }
+  const queueIndex = rt.queue.findIndex((item) => item.id === pendingId);
+  if (queueIndex < 0) return undefined;
+  const [item] = rt.queue.splice(queueIndex, 1);
+  persistQueue(host, rec, rt);
+  broadcastPending(host, rec);
+  return pendingEntryOf(item);
+}
+
+/**
+ * 立即插队 / 立即发送：中断当前这一步（模型输出或工具执行，已产生内容保留），
+ * 随即送达待送达的插队消息并在同一轮继续；排队条目则中断本轮、作为新的一轮立刻发出。
+ */
+export async function sendPendingNow(host: Host, sessionId: string, pendingId: string): Promise<void> {
+  const rec = host.store.get(sessionId);
+  if (!rec) return;
+  const rt = host.ensureRuntime(sessionId);
+  const steer = rec.messages.some(
+    (message) => message.id === pendingId && message.role === 'user' && message.delivery === 'pending-steer',
+  );
+  if (steer) {
+    console.log('[dbg-spn]', { running: rt.running, interrupted: rt.interrupted, stepAbort: !!rt.stepAbort });
+    if (rt.running && !rt.interrupted) {
+      rt.steerRequested = true;
+      rt.stepAbort?.abort();
+      return;
+    }
+    await host.drainQueue(sessionId);
+    return;
+  }
+  if (rt.priority?.id === pendingId) return;
+  const queueIndex = rt.queue.findIndex((item) => item.id === pendingId);
+  if (queueIndex < 0) return;
+  const [item] = rt.queue.splice(queueIndex, 1);
+  persistQueue(host, rec, rt);
+  broadcastPending(host, rec);
+  if (rt.running) {
+    // 先排队、再中断本轮：本轮结束后 drainQueue 优先发出这一条，其余排队消息仍按序。
+    rt.priority = item;
+    host.interrupt(sessionId);
+    return;
+  }
+  await host.handleUserContent(rec, item.content, undefined, item.quotes);
+  void host.drainQueue(sessionId);
+}
+
+/** 中断当前一轮；待送达的插队与排队消息保留，随后先发插队、再发排队（CONV-18）。 */
 export function interrupt(host: Host, sessionId: string): void {
   // 先级联中断子代理会话，再中断主会话
   for (const child of host.store.list()) {
@@ -330,7 +564,6 @@ export function interrupt(host: Host, sessionId: string): void {
   }
   const rt = host.runtimes.get(sessionId);
   if (!rt) return;
-  rt.queue = [];
   if (!rt.running) return;
   rt.interrupted = true;
   rt.abort?.abort();

@@ -7,7 +7,7 @@ import type { SessionRecord } from '../types.js';
 import { runTurn } from './loop.js';
 import { executeTool } from '../tools/index.js';
 import { errorMessage, truncateMiddle } from '../util/text.js';
-import { noteMessageCompleted, restoreQueue, setAssistantMessage } from '../run-state.js';
+import { noteMessageCompleted, setAssistantMessage } from '../run-state.js';
 
 export interface ResumeOptions {
   /** 等待审批中的请求（来自 runState），恢复后按原 id 重新广播。 */
@@ -63,7 +63,6 @@ export async function resumeSession(host: Host, rec: SessionRecord): Promise<voi
     }
     return;
   }
-  restoreQueue(host, rec);
   delete rec.resumePaused;
   // 注意：先取最后一条非 notice 消息，再插入恢复 notice（notice 是 assistant，会遮住真实断点）
   let last: SessionRecord['messages'][number] | undefined;
@@ -114,7 +113,7 @@ export async function resumeSession(host: Host, rec: SessionRecord): Promise<voi
   }
 
   // 最后一条 assistant 已完整（没有未完成工具调用）：这一轮其实已经结束，
-  // 只是 runState 还没来得及清除；直接清掉并执行排队消息。
+  // 只是 runState 还没来得及清除；直接清掉并执行待送达的插队 / 排队消息。
   delete rec.runState;
   host.store.saveNow(rec.id);
   host.setStatus(rec, 'idle');

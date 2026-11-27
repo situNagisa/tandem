@@ -1,5 +1,6 @@
 // 会话分页的纯函数：尾部截取、超大工具输出截断、轮次大纲。
 import type { Message, SessionTurnMark } from '@tandem/protocol';
+import { isSteerDelivery } from '@tandem/protocol';
 
 /** 单条工具输出超过 64KB 时只下发首尾各 8KB。 */
 export const TOOL_OUTPUT_LIMIT_BYTES = 64 * 1024;
@@ -91,7 +92,7 @@ export function tailMessages(
 export function sessionTurns(messages: Message[]): SessionTurnMark[] {
   const turns: SessionTurnMark[] = [];
   for (const message of messages) {
-    if (message.role !== 'user') continue;
+    if (message.role !== 'user' || isSteerDelivery(message)) continue;
     const texts: string[] = [];
     let hasImage = false;
     for (const block of message.content) {

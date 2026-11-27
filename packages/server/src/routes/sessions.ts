@@ -486,6 +486,28 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     }
   });
 
+  // ---------- 待送达消息（插队气泡下的操作 / 队列条） ----------
+  // 取消一条待送达消息（取消并编辑 / 编辑 / 删除共用），返回内容供回填输入框。
+  app.post('/api/sessions/:id/pending/:pendingId/cancel', async (req, reply) => {
+    const { id, pendingId } = req.params as { id: string; pendingId: string };
+    const principal = principalOf(req);
+    const rec = host.getSession(id);
+    if (!rec || !canSeeSession(principal, rec)) return bad(reply, '会话不存在', 404);
+    const removed = await host.removePending(id, pendingId);
+    if (!removed) return bad(reply, '待送达消息不存在', 404);
+    return removed;
+  });
+
+  // 立即插队 / 立即发送。
+  app.post('/api/sessions/:id/pending/:pendingId/send-now', async (req, reply) => {
+    const { id, pendingId } = req.params as { id: string; pendingId: string };
+    const principal = principalOf(req);
+    const rec = host.getSession(id);
+    if (!rec || !canSeeSession(principal, rec)) return bad(reply, '会话不存在', 404);
+    await host.sendPendingNow(id, pendingId);
+    return reply.code(204).send();
+  });
+
   // ---------- 检查点 ----------
   app.get('/api/sessions/:id/checkpoints', async (req, reply) => {
     const { id } = req.params as { id: string };

@@ -11,7 +11,7 @@ import type {
   ModelCapabilities,
   ProviderKind,
 } from '@tandem/protocol';
-import { isSystemInjectionText } from '@tandem/protocol';
+import { isSteerDelivery, isSystemInjectionText } from '@tandem/protocol';
 import type { ToolDefinition } from './types.js';
 import { builtinCapabilities, contextNoteOf, contextWindowWithChoice, overrideFor } from './providers/capabilities.js';
 import { subagentListing } from './agent/prompt.js';
@@ -109,11 +109,12 @@ export interface EstimateInput {
   agents?: Array<{ name: string; description?: string }>;
 }
 
-/** 用户消息里只要不是纯 tool_result、也不是外部会话注入的系统提示，就算新的一轮开始；压缩摘要不计一轮。 */
+/** 用户消息里只要不是纯 tool_result、外部会话注入的系统提示或插队消息，就算新的一轮开始；压缩摘要不计一轮。 */
 export function isTurnStart(message: Message): boolean {
   return (
     message.role === 'user' &&
     !message.summary &&
+    !isSteerDelivery(message) &&
     (message.quotes?.some((quote) => !!quote.text.trim()) ||
       message.content.some(
         (block) =>

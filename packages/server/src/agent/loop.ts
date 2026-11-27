@@ -50,6 +50,7 @@ import {
   type RouteSignals,
 } from '../model-routing.js';
 import { appendNotice } from '../host/commands.js';
+import { deliverSteerMessages } from '../host/turns.js';
 import { handoffSettings } from '../handoff.js';
 import {
   finishRun,
@@ -213,6 +214,16 @@ export async function runTurn(
         reason = 'interrupted';
         break;
       }
+      // 「立即插队」请求送达：同一轮里先送达待送达的插队消息，再发下一次请求（CONV-13）
+      if (rt.steerRequested) {
+        rt.steerRequested = false;
+        deliverSteerMessages(host, rec);
+      }
+      // 这一步的取消信号：点「立即插队」只中断当前这一步（模型输出或工具执行），本轮继续
+      const stepAbort = new AbortController();
+      rt.stepAbort = stepAbort;
+      const stepSignal = AbortSignal.any([abort.signal, stepAbort.signal]);
+      const stepCancelled = () => stepAbort.signal.aborted && !abort.signal.aborted;
 
       host.setStatus(rec, 'running');
       if (routePlan?.mode === 'division' && rt.costCapHit) {
@@ -325,7 +336,7 @@ export async function runTurn(
         redactMessages(
           applyQuoteText(
             trimOldToolResults(
-              rec.messages.filter((m) => !m.notice && m.id !== excludeId),
+              requestHistory(rec.messages.filter((m) => !m.notice && m.id !== excludeId)),
               contextSettings,
             ).messages,
           ),
@@ -370,7 +381,7 @@ export async function runTurn(
           contextSettings,
         )
       ) {
-        const compacted = await compactHistory(host, rec, rec.messages, {
+        const compacted = await compactHistory(host, rec, requestHistory(rec.messages), {
           model,
           keepTurns: contextSettings.autoCompactKeepTurns,
           auto: true,
@@ -432,7 +443,7 @@ export async function runTurn(
             result = await withNetworkRetry(
               host,
               rec,
-              abort.signal,
+              stepSignal,
               async () => {
                 keyErrors.clear();
                 const attemptKeys = host.keyCandidates(requestProfileId, requestGroupId, keyOptions);
@@ -458,7 +469,7 @@ export async function runTurn(
                       messages: requestMessages,
                       tools,
                       blocks: assistant.content,
-                      signal: abort.signal,
+                      signal: stepSignal,
                       idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
                       maxTokens: MAX_TOKENS,
                       maxOutputTokens: maxOutputTokensFor(
@@ -565,7 +576,7 @@ export async function runTurn(
             }
             contextRetryUsed = true;
             const index = rec.messages.findIndex((m) => m.id === assistant.id);
-            const history = index >= 0 ? rec.messages.slice(0, index) : rec.messages;
+            const history = requestHistory(index >= 0 ? rec.messages.slice(0, index) : rec.messages);
             const tail = index >= 0 ? rec.messages.slice(index) : [];
             const compacted = await compactHistory(host, rec, history, {
               model,
@@ -627,6 +638,7 @@ export async function runTurn(
             if (outcome === 'continue') continue;
             reason = 'interrupted';
           }
+        } else if (stepCancelled()) {
         } else if (rt.interrupted || abort.signal.aborted) reason = 'interrupted';
         else {
           reason = 'error';
@@ -747,6 +759,33 @@ export async function runTurn(
           assistant.content.some((b) => b.type === 'tool_use') ? 'tools' : 'model',
         );
       }
+      // 「立即插队」中断了这一步：上游可能把已发出的片段当成完整响应，也不再执行它的工具调用；
+      // 已产生的内容保留，送达插队消息后在同一轮里继续（CONV-13）
+      if (stepCancelled() && !abort.signal.aborted) {
+        const orphanToolUses = assistant.content.filter((b) => b.type === 'tool_use');
+        if (orphanToolUses.length > 0) {
+          const orphanMessage: Message = {
+            id: randomUUID(),
+            role: 'user',
+            content: orphanToolUses.map<ContentBlock>((t) => ({
+              type: 'tool_result',
+              toolUseId: t.id,
+              content: '用户中断',
+              isError: true,
+            })),
+            createdAt: Date.now(),
+          };
+          const pendingIndex = rec.messages.findIndex((message) => message.delivery === 'pending-steer');
+          if (pendingIndex >= 0) rec.messages.splice(pendingIndex, 0, orphanMessage);
+          else rec.messages.push(orphanMessage);
+          host.hub.broadcastSession(rec.id, { type: 'message_start', sessionId: rec.id, message: orphanMessage });
+          host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message: orphanMessage });
+          host.store.markDirty(rec.id, true);
+          host.broadcastSummary(rec);
+        }
+        deliverSteerMessages(host, rec);
+        continue;
+      }
       if (result && effortDropped !== undefined && !effortNoticeShown) {
         effortNoticeShown = true;
         host.appendNotice(rec, `上游拒绝了思考参数：${effortDropped}（本轮已去掉思考参数后重试）`);
@@ -815,7 +854,7 @@ export async function runTurn(
             content: orphanToolUses.map<ContentBlock>((t) => ({
               type: 'tool_result',
               toolUseId: t.id,
-              content: reason === 'interrupted' ? '用户中断' : '模型请求失败，工具未执行',
+              content: reason === 'interrupted' || stepCancelled() ? '用户中断' : '模型请求失败，工具未执行',
               isError: true,
             })),
             createdAt: Date.now(),
@@ -833,6 +872,10 @@ export async function runTurn(
           });
           host.store.markDirty(rec.id, true);
           host.broadcastSummary(rec);
+        }
+        if (stepCancelled()) {
+          deliverSteerMessages(host, rec);
+          continue;
         }
         break;
       }
@@ -1021,7 +1064,7 @@ export async function runTurn(
       let executed: ContentBlock[] = [];
       if (reason !== 'interrupted' && activeToolUses.length > 0) {
         const toolStartedAt = Date.now();
-        executed = await executeToolUses(host, rec, activeToolUses, abort.signal, hookEntries, redact);
+        executed = await executeToolUses(host, rec, activeToolUses, stepSignal, hookEntries, redact);
         toolDurationMs = toolTiming(toolStartedAt);
       }
       const executedById = new Map(
@@ -1059,7 +1102,10 @@ export async function runTurn(
         createdAt: Date.now(),
         ...(toolDurationMs !== undefined ? { toolDurationMs } : {}),
       };
-      rec.messages.push(toolMessage);
+      // 工具结果排在待送达的插队消息之前：下一次请求里 tool_result 在前、插队文本紧随其后
+      const pendingSteerIndex = rec.messages.findIndex((message) => message.delivery === 'pending-steer');
+      if (pendingSteerIndex >= 0) rec.messages.splice(pendingSteerIndex, 0, toolMessage);
+      else rec.messages.push(toolMessage);
       host.hub.broadcastSession(rec.id, {
         type: 'message_start',
         sessionId: rec.id,
@@ -1078,6 +1124,11 @@ export async function runTurn(
         reason = 'interrupted';
         break;
       }
+      // 这一步结束、下一次请求之前送达插队消息（本步的工具结果已追加）；「立即插队」同一轮继续
+      if (stepCancelled() || hasPendingSteer(rec)) {
+        deliverSteerMessages(host, rec);
+        continue;
+      }
     }
     }
 
@@ -1095,9 +1146,12 @@ export async function runTurn(
   } finally {
     if (errorText) errorText = redact(errorText);
     rt.running = false;
+    rt.lastTurnEndAt = Date.now();
     rt.abort = undefined;
+    rt.stepAbort = undefined;
+    rt.steerRequested = false;
     rt.turnMessageId = undefined;
-    // 本轮结束：清除运行意图（若还有排队消息则保留 queue，等 drainQueue）
+    // 本轮结束：清除运行意图（待送达的插队 / 排队消息另行落盘，随后由 drainQueue 发出）
     finishRun(host, rec);
     if (rec.autoRoute && routingSettings) {
       noteTurnEnd(rec, reason, host.routeBiasFor(rec), turnHadToolFailure);
@@ -1126,6 +1180,16 @@ export async function runTurn(
     ...(lastAssistantText(rec) ? { lastText: lastAssistantText(rec) } : {}),
     ...(turnMessageId ? { turnMessageId } : {}),
   };
+}
+
+/** 待送达的插队消息：它们还不参与模型请求，本步结束后才送达。 */
+function hasPendingSteer(rec: SessionRecord): boolean {
+  return rec.messages.some((message) => message.delivery === 'pending-steer');
+}
+
+/** 合并请求用的历史：待送达的插队消息不进请求（送达后才带上）。 */
+function requestHistory(messages: Message[]): Message[] {
+  return messages.filter((message) => message.delivery !== 'pending-steer');
 }
 
 /** 本轮已执行的工具调用数（自动路由的工具深度信号）。 */
@@ -1284,10 +1348,17 @@ async function executeToolUses(
       redact,
     };
     const def = host.toolDefinition(tool.name, rec.cwd);
-    const res =
-      def?.mcp && tool.name.startsWith('mcp__')
-        ? await host.mcp.callTool(def.mcp.server, def.mcp.tool, tool.input, signal)
-        : await executeTool(tool.name, tool.input, toolCtx);
+    let res: Awaited<ReturnType<typeof executeTool>>;
+    try {
+      res =
+        def?.mcp && tool.name.startsWith('mcp__')
+          ? await host.mcp.callTool(def.mcp.server, def.mcp.tool, tool.input, signal)
+          : await executeTool(tool.name, tool.input, toolCtx);
+    } catch (err) {
+      // 被中断时工具可能直接抛 AbortError：补一条「用户中断」结果，保持历史有效
+      if (signal.aborted) return [{ type: 'tool_result', toolUseId: tool.id, content: '用户中断', isError: true }];
+      throw err;
+    }
     let content = redact(truncateMiddle(res.content || '(无输出)'));
     const post = await host.runHooks(rec, hookEntries, 'PostToolUse', {
       toolName: tool.name,

@@ -18,8 +18,9 @@ import {
 } from 'node:fs';
 import { appendFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type { ContentBlock, PermissionMode, SessionEnv } from '@tandem/protocol';
-import type { RunState, SessionRecord } from './types.js';
+import type { QueuedUserInput, RunState, SessionRecord } from './types.js';
 import { isInjectedTitle, titleFromMessages } from './external.js';
 import { normalizeDelegation, normalizeRouteBias } from './routing-settings.js';
 
@@ -194,9 +195,45 @@ function normalizeRecord(raw: SessionRecord): SessionRecord {
   const runState = normalizeRunState(raw.runState);
   if (runState) rec.runState = runState;
   else delete rec.runState;
+  // 待送达的排队消息：落盘在会话记录里（重建 Host 后仍在）；旧版 runState.queue 顺带迁过来。
+  const pendingQueue = normalizeQueuedList(raw.pendingQueue);
+  for (const legacy of runState?.queue ?? []) pendingQueue.push(legacy);
+  if (runState?.queue?.length) delete runState.queue;
+  if (pendingQueue.length) {
+    const seen = new Set<string>();
+    rec.pendingQueue = pendingQueue.filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  } else {
+    delete rec.pendingQueue;
+  }
   if (raw.resumePaused === true) rec.resumePaused = true;
   else delete rec.resumePaused;
   return rec;
+}
+
+/** 兼容老版本/损坏数据：排队消息逐一校验，旧版裸 ContentBlock[] 自动补 id 与时间。 */
+function normalizeQueuedList(value: unknown): QueuedUserInput[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): QueuedUserInput[] => {
+    if (Array.isArray(item)) {
+      return [{ id: randomUUID(), content: item as ContentBlock[], createdAt: Date.now() }];
+    }
+    if (!item || typeof item !== 'object' || !Array.isArray((item as { content?: unknown }).content)) {
+      return [];
+    }
+    const entry = item as { id?: unknown; content: ContentBlock[]; quotes?: QueuedUserInput['quotes']; createdAt?: unknown };
+    return [
+      {
+        id: typeof entry.id === 'string' && entry.id ? entry.id : randomUUID(),
+        content: entry.content,
+        ...(entry.quotes ? { quotes: entry.quotes } : {}),
+        createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
+      },
+    ];
+  });
 }
 
 /** 兼容老版本/损坏数据：runState 字段逐一校验，非法条目丢弃。 */
@@ -214,21 +251,8 @@ function normalizeRunState(value: unknown): RunState | undefined {
           typeof (item as { toolName?: unknown }).toolName === 'string',
       )
     : [];
-  const queue = Array.isArray(raw.queue)
-    ? raw.queue.flatMap((item): RunState['queue'] => {
-        // 旧版 queue 是裸的 ContentBlock[]；新版是 { content, quotes? }。
-        if (Array.isArray(item)) return [{ content: item as ContentBlock[] }];
-        if (
-          item &&
-          typeof item === 'object' &&
-          Array.isArray((item as { content?: unknown }).content)
-        ) {
-          const entry = item as { content: ContentBlock[]; quotes?: RunState['queue'][number]['quotes'] };
-          return [{ content: entry.content, ...(entry.quotes ? { quotes: entry.quotes } : {}) }];
-        }
-        return [];
-      })
-    : [];
+  // 旧版把排队消息写在 runState.queue：读回后由 normalizeRecord 迁到 pendingQueue。
+  const queue = normalizeQueuedList(raw.queue);
   const inFlightTools = Array.isArray(raw.inFlightTools)
     ? raw.inFlightTools.filter(
         (item): item is RunState['inFlightTools'][number] =>
