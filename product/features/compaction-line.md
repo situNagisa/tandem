@@ -12,3 +12,5 @@
 - **TREE-31** 轮次图与对话区显示正在看的那条线；在会话图上点另一条线的节点，就看那条线并跳到那一轮（CONV-28）。
 
 自由：摘要节点的样子、在原线上能做哪些操作。
+
+验收测试：packages/server/test/lines.acceptance.test.ts、[TREE-30]、[TREE-31]
