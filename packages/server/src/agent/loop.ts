@@ -8,14 +8,13 @@ import type {
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
 import { upstreamModelFor } from '../config.js';
-import { truncatedByLimit } from '../providers/output-limit.js';
 import { errorMessage } from '../util/text.js';
-import { costOfUsage, priceForModel } from '../usage.js';
 import { replayUnfinishedTools } from './resume.js';
-import { requestTiming, toolTiming } from './timing.js';
+import { toolTiming } from './timing.js';
 import { executeToolUses } from './turn/tools.js';
 import { resolveRequestTarget } from './turn/route.js';
 import { openRequest, prepareRequest, sendRequest } from './turn/request.js';
+import { settleResponse } from './turn/response.js';
 import type { StepSignals } from './turn/step.js';
 import {
   looksLikeInvalidJson,
@@ -129,227 +128,17 @@ export async function runTurn(
       const routed = target.routed;
       const requestProfileId = target.profileId;
       const requestGroupId = target.groupId;
-      const profile = target.profile;
       const model = target.model;
-      const outputLimit = target.outputLimit;
-      const keyOptions = target.keyOptions;
-      const retryCoolingKeys = target.retryCoolingKeys;
 
       const built = await prepareRequest(ctx, target);
       const state = openRequest(ctx, target, built);
       const step: StepSignals = { signal: stepSignal, cancelled: stepCancelled };
       if ((await sendRequest(ctx, target, state, step)) === 'continue') continue;
-      const { assistant, result, usedKeyId, requestStartedAt, firstTokenAt } = state;
+      const { assistant } = state;
 
-      // 耗时在 message_end 之前落盘：成功、失败与中断都能看到本次请求花了多久。
-      Object.assign(assistant, requestTiming(requestStartedAt, firstTokenAt));
-      if (result) {
-        const inputTokens = result.usage.inputTokens || 0;
-        const outputTokens = result.usage.outputTokens || 0;
-        const cacheReadTokens = result.usage.cacheReadTokens || 0;
-        const cacheWriteTokens = result.usage.cacheWriteTokens || 0;
-        const reasoningTokens = result.usage.reasoningTokens || 0;
-        // 单价：账号 price 覆盖 > 内置参考价；未知模型只统计 token
-        const price = priceForModel(profile, model);
-        const usage = {
-          ...result.usage,
-          inputTokens,
-          outputTokens,
-          cacheReadTokens,
-          cacheWriteTokens,
-          reasoningTokens,
-        };
-        const cost = price ? costOfUsage(price, usage, profile.kind) : undefined;
-        assistant.usage = {
-          ...usage,
-          ...(cost !== undefined ? { costUsd: cost } : {}),
-          ...(usedKeyId ? { keyId: usedKeyId } : {}),
-        };
-        rec.usage.inputTokens += inputTokens;
-        rec.usage.outputTokens += outputTokens;
-        rec.usage.cacheReadTokens = (rec.usage.cacheReadTokens ?? 0) + cacheReadTokens;
-        rec.usage.cacheWriteTokens = (rec.usage.cacheWriteTokens ?? 0) + cacheWriteTokens;
-        rec.usage.reasoningTokens = (rec.usage.reasoningTokens ?? 0) + reasoningTokens;
-        if (cost !== undefined) rec.usage.costUsd = roundCost((rec.usage.costUsd ?? 0) + cost);
-        rt.turnCostUsd = (rt.turnCostUsd ?? 0) + (cost ?? 0);
-        if (cost !== undefined) {
-          rec.routeState = rec.routeState ?? {
-            tierBias: 0,
-            simpleSuccesses: 0,
-            toolFailStreak: 0,
-            lastFailed: false,
-          };
-          rec.routeState.lastTurnCostUsd = rt.turnCostUsd;
-        }
-        host.calibrateContext(rec, built.estimate, inputTokens + cacheReadTokens + cacheWriteTokens);
-        const routeRole = (rec.routeRole ?? ctx.mainRole) as import('@tandem/protocol').RouteRole | undefined;
-        const saved =
-          rec.autoRoute || routeRole
-            ? recordRouteSavings(host, rec, assistant.usage!, cost, routeRole)
-            : undefined;
-        if (host.profiles.get(requestProfileId)?.kind !== 'demo') {
-          host.usage.record({
-            hostId: host.config.hostId,
-            profileId: requestProfileId,
-            model,
-            // 日统计的输入包含缓存读写，保持总输入口径一致
-            inputTokens: inputTokens + cacheReadTokens + cacheWriteTokens,
-            outputTokens,
-            costUsd: cost ?? 0,
-            ...(usedKeyId ? { keyId: usedKeyId } : {}),
-            ...(requestGroupId ? { groupId: requestGroupId } : {}),
-            ...(routeRole ? { role: routeRole } : {}),
-            ...(saved && saved > 0 ? { routeSavedUsd: saved } : {}),
-          });
-        }
-        const costCap =
-          host.delegationFor(rec) === 'more' ? routingSettingsOf(host)?.division?.costCapUsdPerTurn : undefined;
-        if (
-          ctx.routePlan?.mode === 'division' &&
-          costCap !== undefined &&
-          !rt.costCapHit &&
-          rt.turnCostUsd >= costCap
-        ) {
-          rt.costCapHit = true;
-          host.appendNotice(
-            rec,
-            `本轮花费已达上限 $${costCap.toFixed(4)}，不再继续派发或请求；已执行的结果保留。`,
-          );
-        }
-        host.refreshQuota(rec);
-      }
-
-      // 回复被输出上限截断（CONV-20）：本轮按出错结束，说明只走下方标准错误行。
-      // 助手消息里可能只剩没有签名的思考块：发给上游时会被跳过，前后两条用户消息按既有
-      // 逻辑合并成一条（模型同时看到未得到回答的上一条和新消息），不加任何占位。
-      const truncated = !!result && truncatedByLimit(result.stopReason);
-      const truncatedMaxTokens = truncated ? (result!.maxTokens ?? outputLimit.maxOutputTokens) : 0;
-      const truncatedPartial = truncated
-        ? assistant.content.some((b) => (b.type === 'text' && b.text.trim()) || b.type === 'tool_use')
-        : false;
-
-      // 无论成功失败都下发最终消息（失败时可能是部分内容）；成功时带上本次用量
-      broadcastMessageEnd(host, rec, assistant);
-      host.store.markDirty(rec.id, true);
-      host.broadcastSummary(rec);
-      if (result) {
-        noteMessageCompleted(
-          host,
-          rec,
-          assistant.id,
-          assistant.content.some((b) => b.type === 'tool_use') ? 'tools' : 'model',
-        );
-      }
-      // 「立即插队」中断了这一步：上游可能把已发出的片段当成完整响应，也不再执行它的工具调用；
-      // 已产生的内容保留，送达插队消息后在同一轮里继续（CONV-13）
-      if (stepCancelled() && !abort.signal.aborted) {
-        const orphanToolUses = assistant.content.filter((b) => b.type === 'tool_use');
-        if (orphanToolUses.length > 0) {
-          const orphanMessage: Message = {
-            id: randomUUID(),
-            role: 'user',
-            content: orphanToolUses.map<ContentBlock>((t) => ({
-              type: 'tool_result',
-              toolUseId: t.id,
-              content: '用户中断',
-              isError: true,
-            })),
-            createdAt: Date.now(),
-          };
-          const pendingIndex = rec.messages.findIndex((message) => message.delivery === 'pending-steer');
-          if (pendingIndex >= 0) rec.messages.splice(pendingIndex, 0, orphanMessage);
-          else rec.messages.push(orphanMessage);
-          broadcastMessageStart(host, rec, orphanMessage);
-          broadcastMessageEnd(host, rec, orphanMessage);
-          host.store.markDirty(rec.id, true);
-          host.broadcastSummary(rec);
-        }
-        deliverSteerMessages(host, rec);
-        continue;
-      }
-      if (result && ctx.effortDropped !== undefined && !ctx.effortNoticeShown) {
-        ctx.effortNoticeShown = true;
-        host.appendNotice(rec, `上游拒绝了思考参数：${ctx.effortDropped}（本轮已去掉思考参数后重试）`);
-      }
-      if (result && ctx.limitCorrected !== undefined) {
-        // 工作站代理的账号在本机写不了分组数据：实际值由工作站写进它的存储。
-        if (!profile.proxied) {
-          host.profiles.recordOutputLimit(requestProfileId, requestGroupId, model, ctx.limitCorrected);
-        }
-        // 纠正值已落盘（主机或工作站）：让客户端重新取账号数据。
-        host.notifyProfilesChanged();
-        host.appendNotice(
-          rec,
-          `已按上游上限重试成功。本次实际使用 ${ctx.limitCorrected} tokens，并写入分组的输出上限。`,
-        );
-        ctx.limitCorrected = undefined;
-      }
-      // 用量落账后检查预算；notice 放在本轮回复之后，避免打断输出顺序
-      if (result) {
-        host.observeBudgets(rec);
-        host.refreshQuota(rec);
-      }
-
-      // 回复被输出上限截断：工具参数可能残缺，不执行；补错误 tool_result 保持历史有效，
-      // 然后按请求失败结束本轮（界面显示错误行），而不是当成正常完成。
-      if (truncated) {
-        const truncatedToolUses = assistant.content.filter((b) => b.type === 'tool_use');
-        if (truncatedToolUses.length > 0) {
-          const orphanMessage: Message = {
-            id: randomUUID(),
-            role: 'user',
-            content: truncatedToolUses.map<ContentBlock>((t) => ({
-              type: 'tool_result',
-              toolUseId: t.id,
-              content: '输出在上限处被截断，工具调用未执行',
-              isError: true,
-            })),
-            createdAt: Date.now(),
-          };
-          rec.messages.push(orphanMessage);
-          broadcastMessageStart(host, rec, orphanMessage);
-          broadcastMessageEnd(host, rec, orphanMessage);
-          host.store.markDirty(rec.id, true);
-          host.broadcastSummary(rec);
-          // 工具卡默认折叠：把「未执行」如实告诉用户（CONV-21）。
-          host.appendNotice(rec, '输出在上限处被截断，工具调用未执行。');
-        }
-        const partial = truncatedPartial;
-        ctx.reason = 'error';
-        ctx.errorText =
-          `回复到达输出上限（${truncatedMaxTokens} tokens）被截断：` +
-          (partial ? '回答只输出了一部分' : '本次输出全部是思考，没有产生回答');
-        break;
-      }
-
-      if (!result) {
-        // 请求失败或中断时若已解析出 tool_use，必须补上对应 tool_result，
-        // 否则下一轮会把悬空 tool_calls 发给模型，OpenAI 兼容接口会直接 400。
-        const orphanToolUses = assistant.content.filter((b) => b.type === 'tool_use');
-        if (orphanToolUses.length > 0) {
-          const orphanMessage: Message = {
-            id: randomUUID(),
-            role: 'user',
-            content: orphanToolUses.map<ContentBlock>((t) => ({
-              type: 'tool_result',
-              toolUseId: t.id,
-              content: ctx.reason === 'interrupted' || stepCancelled() ? '用户中断' : '模型请求失败，工具未执行',
-              isError: true,
-            })),
-            createdAt: Date.now(),
-          };
-          rec.messages.push(orphanMessage);
-          broadcastMessageStart(host, rec, orphanMessage);
-          broadcastMessageEnd(host, rec, orphanMessage);
-          host.store.markDirty(rec.id, true);
-          host.broadcastSummary(rec);
-        }
-        if (stepCancelled()) {
-          deliverSteerMessages(host, rec);
-          continue;
-        }
-        break;
-      }
+      const settled = await settleResponse(ctx, target, state, step);
+      if (settled === 'continue') continue;
+      if (settled === 'break') break;
 
       if (rt.interrupted || abort.signal.aborted) ctx.reason = 'interrupted';
 
