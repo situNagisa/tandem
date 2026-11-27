@@ -49,6 +49,8 @@ export interface AppState {
   sessionViews: Record<string, ActiveSession>
   /** 回合结束后自增，改动审阅据此刷新。 */
   changesNonce: number
+  /** 收到含 Memory 工具调用的消息时自增，右侧记忆卡据此重取。 */
+  memoryNonce: number
   /** 已打开但尚未创建的 worktree 意图，键为 `${hostId}:${sessionId}`；发送下一条消息前创建。 */
   worktreeIntents: Record<string, boolean>
 
@@ -56,6 +58,7 @@ export interface AppState {
   checkConnections: () => void
   goOffline: () => void
   bumpChanges: () => void
+  bumpMemory: () => void
   /** 打开文件浏览器（预览面板左侧树）；path 给定时同时预览该文件。 */
   openFileBrowser: (path?: string) => void
   addHost: (input: {
@@ -185,15 +188,15 @@ export interface AppState {
   ) => Promise<void>
   forkSession: (hostId: string, sessionId: string, messageId?: string) => Promise<SessionSummary | null>
   deleteSession: (hostId: string, sessionId: string, force?: boolean) => Promise<void>
-  /** 滚到顶时向前加载一页更早的消息（保持滚动位置由消息列表处理）。 */
-  loadEarlierMessages: (target?: SessionTarget) => Promise<boolean>
-  /** 会话被截断时拉取服务端轮次大纲（轮号/消息 id/前 80 字）。 */
-  /** 大纲/搜索跳转：确保目标消息所在的一段已加载。 */
-  ensureMessageLoaded: (hostId: string, sessionId: string, messageId: string) => Promise<boolean>
-  /** 补齐分页缺口（继续加载缺口下方的一页）。 */
-  fillMessageGap: (hostId: string, sessionId: string, gapId: string) => Promise<boolean>
-  /** 占位条按轮次范围加载（加载前 N 轮 / 全部）：逐轮取回缺失的段。 */
-  loadTurnRange: (hostId: string, sessionId: string, messageIds: string[]) => Promise<boolean>
+  /** 窗口向前 / 向后接上一段（视口位置由浏览器滚动锚定保持）。 */
+  extendWindowEarlier: (target?: SessionTarget) => Promise<boolean>
+  extendWindowLater: (target?: SessionTarget) => Promise<boolean>
+  /** 跳转：目标不在窗口里时取回目标附近的一段并换窗口。 */
+  jumpWindowAround: (hostId: string, sessionId: string, messageId: string) => Promise<boolean>
+  /** 回到底部：窗口换成线尾一页。 */
+  jumpWindowTail: (target?: SessionTarget) => Promise<boolean>
+  /** 目标已在窗口里：就地切出目标附近的一段；窗口没变时返回 false。 */
+  narrowWindow: (target: SessionTarget, messageId: string) => boolean
   /** 单独停止一个 Task 子代理会话。 */
   interruptSubagent: (childId: string, target?: SessionTarget) => void
   /** 把 worktree 分支合回基准分支。 */

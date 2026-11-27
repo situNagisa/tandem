@@ -21,7 +21,7 @@ import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
 import { navigate } from '../../lib/router'
 import { navigateBoard } from '../../lib/boardRoute'
-import { focusMessage, focusTool } from '../../lib/jump'
+import { jumpTo, sessionJumpKey } from '../../conversation'
 import { formatRelative } from '../../lib/format'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
@@ -396,12 +396,13 @@ function openGroupTarget(hostId: string, group: HistoryGroup, detail?: InboxEven
   if (!sessionId) return
   useUiStore.getState().setInboxOpen(false)
   navigate({ kind: 'session', hostId, sessionId })
+  const key = sessionJumpKey(hostId, sessionId)
   if (detail) {
-    if (detail.permission?.toolUseId) focusTool(detail.permission.toolUseId)
-    else if (detail.kind === 'turn_end') focusMessage(detail.messageId)
+    if (detail.permission?.toolUseId) jumpTo({ toolUseId: detail.permission.toolUseId }, { key })
+    else if (detail.kind === 'turn_end') jumpTo({ messageId: detail.messageId }, { key })
     return
   }
-  if (group.turnEnd?.messageId) focusMessage(group.turnEnd.messageId)
+  if (group.turnEnd?.messageId) jumpTo({ messageId: group.turnEnd.messageId }, { key })
 }
 
 function HistoryGroupRow({

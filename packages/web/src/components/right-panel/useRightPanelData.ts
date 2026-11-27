@@ -92,16 +92,8 @@ export function useRightPanelData() {
   const openMemoryEditor = useUiStore((s) => s.openMemoryEditor)
   const [memory, setMemory] = useState<MemoryFile | null>(null)
   const [memoryLoading, setMemoryLoading] = useState(false)
-  // 工具写入记忆后刷新卡片（messages 中 Memory 调用数变化）
-  const memoryToolCalls = useMemo(
-    () =>
-      messages.reduce(
-        (n, message) =>
-          n + message.content.filter((b) => b.type === 'tool_use' && b.name === 'Memory').length,
-        0,
-      ),
-    [messages],
-  )
+  // 工具写入记忆后刷新卡片：由收到含 Memory 工具调用的消息这一实时事件触发。
+  const memoryNonce = useAppStore((s) => s.memoryNonce)
   const teamRole = useAppStore((s) =>
     s.active?.hostId ? s.runtimes[s.active.hostId]?.team?.role : undefined,
   )
@@ -126,7 +118,7 @@ export function useRightPanelData() {
     return () => {
       cancelled = true
     }
-  }, [host, summary?.cwd, memoryToolCalls, memoryEditorOpen, teamRole])
+  }, [host, summary?.cwd, memoryNonce, memoryEditorOpen, teamRole])
   const memoryPreview = useMemo(() => {
     if (!memory?.exists) return []
     const body = stripMemoryMeta(memory.text)
@@ -161,14 +153,29 @@ export function useRightPanelData() {
     }
     return { count: list.length, cost, tokens, byModel: [...byModel.entries()] }
   }, [subagents])
+  // 整个会话每个 Key 的调用次数由服务端按整条线汇总（不随挂载的窗口变化）。
+  const [keyCalls, setKeyCalls] = useState<Array<{ keyId: string; calls: number }> | null>(null)
+  useEffect(() => {
+    if (!host || !sessionId) {
+      setKeyCalls(null)
+      return
+    }
+    let cancelled = false
+    api
+      .sessionUsage(host, sessionId)
+      .then((breakdown) => {
+        if (!cancelled) setKeyCalls(breakdown.keys)
+      })
+      .catch(() => {
+        if (!cancelled) setKeyCalls(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [host, sessionId, summary?.updatedAt])
   const keyUsage = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const message of messages) {
-      const keyId = message.usage?.keyId
-      if (keyId && message.role === 'assistant') {
-        counts.set(keyId, (counts.get(keyId) ?? 0) + 1)
-      }
-    }
+    for (const item of keyCalls ?? []) counts.set(item.keyId, item.calls)
     if (counts.size <= 1) return null
     const profile = profiles?.find((p) => p.id === summary?.profileId)
     const group = profile?.groups?.find(
@@ -181,7 +188,7 @@ export function useRightPanelData() {
         return `${label} ×${count}`
       })
       .join(' · ')
-  }, [messages, profiles, summary?.profileId, summary?.groupId])
+  }, [keyCalls, profiles, summary?.profileId, summary?.groupId])
   const fileChanges = changes?.isRepo ? changes.files : []
   const additions = fileChanges.reduce((n, f) => n + f.additions, 0)
   const deletions = fileChanges.reduce((n, f) => n + f.deletions, 0)

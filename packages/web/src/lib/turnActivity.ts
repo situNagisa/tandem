@@ -12,7 +12,7 @@ export function activeToolUses(
 ): { ids: Set<string>; name?: string } {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!
-    if (message.gap || message.local || message.compaction || isSteerDelivery(message)) continue
+    if (message.local || message.compaction || isSteerDelivery(message)) continue
     if (message.role === 'user') {
       if (message.content.some((block) => block.type === 'text' || block.type === 'image')) {
         return { ids: new Set() }

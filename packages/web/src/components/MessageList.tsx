@@ -4,9 +4,7 @@ import { GitFork } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useSessionView } from './session/SessionScope'
 import { cn } from '../lib/cn'
-import { isJumpCurrent, settleJump, subscribeJump, focusMessage, type JumpRequest } from '../lib/jump'
-import { useChatScroll } from '../lib/scroll/ChatScrollScope'
-import { MESSAGE_PAGE_SIZE, gapMessage } from '../lib/messagePaging'
+import { useChatScroll, useConversation, useJumpRequest, useJumpRunner, useLocalWindow, useWindowEdges, type WindowApi } from '../conversation'
 import { activeToolUses } from '../lib/turnActivity'
 import { navigate } from '../lib/router'
 import { prettyModel } from '../lib/modelName'
@@ -23,12 +21,10 @@ import { delegationLabel, routeBiasLabel } from '../lib/routeLabels'
 import { UserMessage } from './chat/UserMessage'
 import { AssistantMessage } from './chat/AssistantMessage'
 import { ContextNote, InjectionsNote, InjectionChangeNote } from './chat/MessageNotes'
-import { useConversation } from '../conversation'
 import '../styles/chat.css'
 
 const EMPTY: UiMessage[] = []
 const EMPTY_HOOKS: HookNotice[] = []
-const EMPTY_IDS: string[] = []
 const EMPTY_REQUESTS: PermissionRequest[] = []
 const EMPTY_TRAIL: PermissionTrailEntry[] = []
 const EMPTY_RUNNING_TOOLS: { ids: Set<string>; name?: string } = { ids: new Set() }
@@ -52,71 +48,6 @@ function SkeletonMessages() {
     </div>
   )
 }
-
-/** 未加载 / 未挂载的连续轮次：固定高度占位条，加载后原位替换，滚动位置不跳。 */
-const GapBand = memo(function GapBand({
-  gap,
-  gapId,
-  fromTurn,
-  toTurn,
-  loading,
-  onLoad,
-  onShow,
-}: {
-  gap: NonNullable<UiMessage['gap']>
-  gapId: string
-  fromTurn?: number
-  toTurn?: number
-  loading: boolean
-  onLoad?: (count: 'first' | 'all') => void
-  onShow?: () => void
-}) {
-  const count =
-    fromTurn !== undefined && toTurn !== undefined && toTurn >= fromTurn
-      ? toTurn - fromTurn + 1
-      : 0
-  const label = count
-    ? `第 ${fromTurn}${count > 1 ? `–${toTurn}` : ''} 轮${gap.unmounted ? '未显示' : '未加载'}（${count} 轮）`
-    : gap.unmounted
-      ? '这一段更早的对话未显示'
-      : '中间还有未加载的消息'
-  return (
-    <div
-      className="msg-gap-band"
-      data-message-gap={gapId}
-      data-unmounted={gap.unmounted ? 'true' : undefined}
-      data-turn-from={fromTurn}
-    >
-      <span className="msg-gap-label">
-        <span aria-hidden>⋯</span> {label}
-      </span>
-      {gap.unmounted ? (
-        <button data-raw-button type="button" className="msg-gap-btn" onClick={onShow}>
-          显示
-        </button>
-      ) : (
-        <>
-          <button data-raw-button
-            type="button"
-            disabled={loading}
-            onClick={() => onLoad?.('first')}
-            className="msg-gap-btn"
-          >
-            {loading ? '加载中…' : '加载前 10 轮'}
-          </button>
-          <button data-raw-button
-            type="button"
-            disabled={loading}
-            onClick={() => onLoad?.('all')}
-            className="msg-gap-btn"
-          >
-            全部
-          </button>
-        </>
-      )}
-    </div>
-  )
-})
 
 /**
  * 每行单独 memo：流式输出时只有正在增长的那条重新渲染，
@@ -339,12 +270,7 @@ const ToolRunRow = memo(function ToolRunRow({
   )
 })
 
-const INITIAL_WINDOW = 60
-const BACKFILL_STEP = 150
-// 常驻 DOM 上限：再往前的历史按需点按钮加载，保证 1000 轮会话也能流畅滚动。
-const MAX_WINDOW = 400
-
-/** 长会话渐进渲染：先显示最近 60 条，再分批补齐更早的历史。 */
+/** 长会话只挂载窗口里的消息：先末尾一屏多，空闲时补到初始大小（见 conversation/window.ts）。 */
 export function MessageList(props: {
   showSkeleton?: boolean
   messages?: UiMessage[]
@@ -394,15 +320,12 @@ function MessageListInner({
   subagentId?: string
   permissions?: PermissionRequest[]
 }) {
-  const storeMessages = useSessionView((s) => s?.messages ?? EMPTY)
   const storeSessionId = useSessionView((s) => s?.sessionId ?? null)
   const storeStreamingId = useSessionView((s) => s?.streamingMessageId)
   const storeRunning = useSessionView((s) => (messagesProp ? false : (s?.running ?? false)))
   const storeSummaryUpdatedAt = useSessionView((s) => s?.summary?.updatedAt ?? 0)
   const storeHooks = useSessionView((s) => s?.hookEvents ?? EMPTY_HOOKS)
-  // 按服务端历史的真实顺序渲染：插队消息在它被送达的那一步工具结果之后、该轮回复之前，
-  // 与模型看到的一致，不做按轮重排。
-  const messages = messagesProp ?? storeMessages
+  // 按服务端历史的真实顺序渲染：插队消息在它被送达的那一步工具结果之后、该轮回复之前。
   const hooks = messagesProp ? EMPTY_HOOKS : storeHooks
   const storeTrail = useSessionView((s) => (messagesProp ? undefined : s?.permissionTrail))
   const permissionResults = storeTrail ?? EMPTY_TRAIL
@@ -416,12 +339,78 @@ function MessageListInner({
   )
   const sessionId = messagesProp ? null : storeSessionId
   const streamingId = messagesProp ? undefined : storeStreamingId
+  const scopedLines = useSessionView((s) => (messagesProp ? undefined : s?.lines))
+  const lastSummaryId = scopedLines?.[scopedLines.length - 1]?.summaryId
+  const rootRef = useRef<HTMLDivElement>(null)
+  const scroll = useChatScroll()
+
+  // 窗口：普通会话在 store 里（一个连续窗口），只读视图在自己的内存里切。
+  const liveWindow = useMemo<WindowApi>(
+    () => ({
+      extendEarlier: () =>
+        activeHostId && storeSessionId
+          ? useAppStore.getState().extendWindowEarlier({ hostId: activeHostId, sessionId: storeSessionId })
+          : Promise.resolve(false),
+      extendLater: () =>
+        activeHostId && storeSessionId
+          ? useAppStore.getState().extendWindowLater({ hostId: activeHostId, sessionId: storeSessionId })
+          : Promise.resolve(false),
+      around: (messageId) =>
+        activeHostId && storeSessionId
+          ? useAppStore.getState().jumpWindowAround(activeHostId, storeSessionId, messageId)
+          : Promise.resolve(false),
+      tail: () =>
+        activeHostId && storeSessionId
+          ? useAppStore.getState().jumpWindowTail({ hostId: activeHostId, sessionId: storeSessionId })
+          : Promise.resolve(false),
+      narrow: (messageId) =>
+        activeHostId && storeSessionId
+          ? useAppStore.getState().narrowWindow({ hostId: activeHostId, sessionId: storeSessionId }, messageId)
+          : false,
+    }),
+    [activeHostId, storeSessionId],
+  )
+  const local = useLocalWindow({
+    messages: messagesProp ? messagesProp : EMPTY,
+    ...(turnsProp ? { turns: turnsProp } : {}),
+  })
+  const conversation = useConversation(
+    messagesProp
+      ? {
+          messages: local.window.messages,
+          ...(turnsProp ? { turns: turnsProp } : {}),
+          ...(conversationKey ? { key: conversationKey } : { key: 'preview' }),
+          hasEarlier: local.window.hasEarlier,
+          hasLater: local.window.hasLater,
+          ...(local.window.firstMessageTurnId
+            ? { firstMessageTurnId: local.window.firstMessageTurnId }
+            : {}),
+          window: local.api,
+        }
+      : conversationKey
+        ? { key: conversationKey, window: liveWindow }
+        : { window: liveWindow },
+  )
+  const messages = conversation.messages
+  const [box, setBox] = useState<HTMLElement | null>(null)
+  const findBox = useCallback(
+    () => rootRef.current?.closest<HTMLElement>('.chat-scroll') ?? null,
+    [],
+  )
+  useLayoutEffect(() => {
+    setBox(findBox())
+  }, [findBox, messagesProp, sessionId])
+  const jumpRequest = useJumpRequest(conversation.key)
+  useJumpRunner({ conversation, box, scroll })
+  useWindowEdges({
+    box,
+    conversation,
+    version: `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`,
+    paused: jumpRequest !== null,
+  })
+
   // 本轮仍在执行的工具：消息已结束、等工具返回时用它们显示转圈与已运行时长（反馈16#10）。
-  // 只在消息条数/末条 id/工具结果变化时重算，流式 delta 期间保持同一个 Set 引用，
-  // 让 memo 的行不必跟着每个 token 重新渲染。
   const tailMessage = messages[messages.length - 1]
-  // 流式消息先创建空壳、再用 block_delta 补内容，所以签名里要带末条消息的块数与工具结果数，
-  // 这样工具调用/工具返回到达时重算，而普通文本 delta 保持同一个 Set 引用。
   const activitySignature = `${messages.length}:${tailMessage?.id ?? ''}:${tailMessage?.content.length ?? 0}:${
     toolResults ? Object.keys(toolResults).length : 0
   }`
@@ -430,47 +419,18 @@ function MessageListInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [storeRunning, activitySignature],
   )
-  // 流式消息还没有任何文字（等首个 token）时也算「在等待」，在流末尾显示活动行。
   const streamingMessage = streamingId ? messages.find((m) => m.id === streamingId) : undefined
   const streamingStarted = !!streamingMessage?.content.some(
     (block) => (block.type === 'text' || block.type === 'thinking') && !!block.text.trim(),
   )
-  const scopedHasEarlier = useSessionView((s) => s?.hasEarlier ?? false)
-  const scopedLoadingEarlier = useSessionView((s) => s?.loadingEarlier ?? false)
-  const scopedLoadingSegment = useSessionView((s) => s?.loadingSegment ?? false)
-  const scopedPinnedTurns = useSessionView((s) => (messagesProp ? undefined : s?.summary?.pinnedTurns))
-  const hasEarlier = messagesProp ? false : scopedHasEarlier
-  const loadingEarlier = messagesProp ? false : scopedLoadingEarlier
-  const loadingSegment = messagesProp ? false : scopedLoadingSegment
-  const scopedLines = useSessionView((s) => (messagesProp ? undefined : s?.lines))
-  const conversation = useConversation(
-    messagesProp
-      ? {
-          messages: messagesProp,
-          ...(turnsProp ? { turns: turnsProp } : {}),
-          ...(conversationKey ? { key: conversationKey } : {}),
-        }
-      : conversationKey
-        ? { key: conversationKey }
-        : {},
-  )
-  const lastSummaryId = scopedLines?.[scopedLines.length - 1]?.summaryId
-  const pinnedTurns = scopedPinnedTurns ?? EMPTY_IDS
-  const rootRef = useRef<HTMLDivElement>(null)
 
   // 首屏加载的消息不播放进入动画；之后新增的消息才淡入上移。
-  // animated 里的类名会一直保留，避免流式更新时把进场动画截断。
   const seen = useRef<{
     sessionId: string | null
     primed: boolean
     ids: Set<string>
     animated: Set<string>
-  }>({
-    sessionId: null,
-    primed: false,
-    ids: new Set(),
-    animated: new Set(),
-  })
+  }>({ sessionId: null, primed: false, ids: new Set(), animated: new Set() })
   if (seen.current.sessionId !== sessionId) {
     seen.current = { sessionId, primed: false, ids: new Set(), animated: new Set() }
   }
@@ -481,316 +441,6 @@ function MessageListInner({
   }
   const animateIds = seen.current.animated
 
-  // 只先挂载最近一段；挂载后按小批次向上补历史，避免一次 1s+ 的长任务。
-  const [windowSize, setWindowSize] = useState(INITIAL_WINDOW)
-  const [windowCap, setWindowCap] = useState(MAX_WINDOW)
-  const [bandBusy, setBandBusy] = useState<string | null>(null)
-  /**
-   * 挂载窗口的起点（消息 id）。null = 跟随尾部（流式/日常滚动）。
-   * 跳到早期轮次时把窗口移到目标附近，窗口外的消息不挂载，由占位条代替。
-   */
-  const [windowAnchorId, setWindowAnchorId] = useState<string | null>(null)
-  const anchorIndex = windowAnchorId
-    ? messages.findIndex((message) => message.id === windowAnchorId)
-    : -1
-  // 未超过常驻上限的会话一次渲完，避免历史补进时滚动位置跳动；
-  // 只有超长会话才启用渐进窗口。
-  const effectiveWindow =
-    messages.length <= MAX_WINDOW ? messages.length : Math.min(windowSize, messages.length)
-  const tailFrom = Math.max(0, messages.length - effectiveWindow)
-  const windowFrom =
-    anchorIndex >= 0 ? Math.min(anchorIndex, tailFrom) : tailFrom
-  const windowTo = Math.min(messages.length, windowFrom + effectiveWindow)
-  const target = Math.min(messages.length, windowCap)
-  useEffect(() => {
-    if (anchorIndex >= 0) return
-    if (messages.length <= MAX_WINDOW) return
-    if (windowSize >= target) return
-    const timer = setTimeout(() => {
-      setWindowSize((size) => Math.min(target, size + BACKFILL_STEP))
-    }, 30)
-    return () => clearTimeout(timer)
-  }, [windowSize, target, messages.length, anchorIndex])
-
-  // 服务端分页：滚到顶部附近时向前取一页；取页前后的位置由控制器的锚点保持
-  // （插入前 beginAnchor，数据落地、内容高度连续 2 帧不变后自动收尾，不用定时器）。
-  const scroll = useChatScroll()
-  const scrollBox = useCallback((): HTMLElement | null => {
-    return (rootRef.current?.closest('.chat-scroll') as HTMLElement | null) ?? null
-  }, [])
-  /** 在路上的取段/固定轮/补缺口；锚点保留到最后一个落地。 */
-  const anchorLoads = useRef(0)
-  const [anchorSettle, setAnchorSettle] = useState(0)
-  const beginAnchoredLoad = useCallback(() => {
-    anchorLoads.current += 1
-    scroll?.beginAnchor()
-  }, [scroll])
-  const finishAnchoredLoad = useCallback(() => {
-    anchorLoads.current = Math.max(0, anchorLoads.current - 1)
-    if (anchorLoads.current === 0) setAnchorSettle((n) => n + 1)
-  }, [])
-  const prevLength = useRef(messages.length)
-  useLayoutEffect(() => {
-    // 数据已经提交到 DOM（这次布局之前）：可以开始按稳定帧收尾锚点。
-    if (anchorLoads.current === 0) scroll?.endAnchor()
-    if (messages.length > prevLength.current) {
-      // 在顶部继续加载更早的历史 / 点占位条取段：把已加载的部分都挂上，
-      // 否则新取回的一页会立刻被挂载窗口裁掉（看不到刚加载的内容）。
-      const box = scrollBox()
-      if (box && box.scrollTop < 240) {
-        setWindowSize(messages.length)
-        setWindowCap(messages.length)
-      }
-    }
-    prevLength.current = messages.length
-  }, [messages, loadingEarlier, loadingSegment, anchorSettle, scroll, scrollBox])
-
-  const requestOlder = useCallback(() => {
-    if (messagesProp || !sessionId || !activeHostId || !hasEarlier) return
-    if (!scroll || scroll.state.kind === 'anchoring') return
-    const box = scrollBox()
-    if (!box) return
-    if (box.scrollHeight <= box.clientHeight + 120) return
-    beginAnchoredLoad()
-    // 先扩大渲染窗口，新页到达时才有位置可挂载。
-    setWindowCap((cap) => cap + MESSAGE_PAGE_SIZE)
-    setWindowSize((size) => size + MESSAGE_PAGE_SIZE)
-    void useAppStore
-      .getState()
-      .loadEarlierMessages({ hostId: activeHostId, sessionId })
-      .finally(finishAnchoredLoad)
-  }, [
-    messagesProp,
-    sessionId,
-    activeHostId,
-    hasEarlier,
-    scroll,
-    scrollBox,
-    beginAnchoredLoad,
-    finishAnchoredLoad,
-  ])
-
-  // 顶部取段由控制器的「到达顶部」结论触发（跳转中不触发，E×F）。
-  useEffect(() => scroll?.onReachTop(requestOlder), [scroll, requestOlder])
-
-  // 用户自己滚到挂载窗口底部：先扩大窗口；已经到会话末尾就恢复跟随尾部。
-  // 不再按距离猜（跳转结束后的距离判断会把窗口掰回尾部、把视口拉走）。
-  useEffect(() => {
-    if (!scroll) return
-    return scroll.onReachBottom(() => {
-      if (!windowAnchorId) return
-      if (windowTo < messages.length && windowSize < MAX_WINDOW) {
-        setWindowSize((size) => Math.min(messages.length, MAX_WINDOW, size + BACKFILL_STEP))
-      } else {
-        setWindowAnchorId(null)
-      }
-    })
-  }, [scroll, windowAnchorId, windowTo, windowSize, messages.length])
-
-  const fillGap = (gapId: string) => {
-    if (!sessionId || !activeHostId) return
-    beginAnchoredLoad()
-    setWindowCap((cap) => cap + MESSAGE_PAGE_SIZE)
-    setWindowSize((size) => size + MESSAGE_PAGE_SIZE)
-    void useAppStore
-      .getState()
-      .fillMessageGap(activeHostId, sessionId, gapId)
-      .finally(finishAnchoredLoad)
-  }
-
-  // 定位：轮次大纲/会话图/搜索/收件箱/上下文面板共用 lib/jump 这一个入口，
-  // 滚动交给消息区控制器（弹簧、远距离瞬移、落点复核、结束后不再写）。
-  const [jumpTick, setJumpTick] = useState(0)
-  const jumpRef = useRef<JumpRequest | null>(null)
-  const jumpLoadRef = useRef<string | null>(null)
-  const jumpLoadTimer = useRef(0)
-  const bumpJump = useCallback(() => setJumpTick((n) => n + 1), [])
-
-  useEffect(
-    () =>
-      subscribeJump((request) => {
-        jumpRef.current = request
-        bumpJump()
-      }),
-    [bumpJump],
-  )
-
-  useEffect(() => () => window.clearTimeout(jumpLoadTimer.current), [])
-
-  // 控制器结算这次跳转（到达/超时/被替换）：不再重复定位，之后消息变化不影响视口。
-  useEffect(() => {
-    if (!scroll) return
-    return scroll.onJumpEnd((token) => {
-      if (jumpRef.current?.token === token) jumpRef.current = null
-    })
-  }, [scroll])
-
-  useEffect(() => {
-    const request = jumpRef.current
-    if (!request || !scroll) return
-    if (!isJumpCurrent(request.token)) {
-      // 又有新的一次跳转（或已结束）：不再定位。
-      jumpRef.current = null
-      return
-    }
-    const root = rootRef.current
-    if (!root) return
-    const messageId = request.messageId
-    const toolUseId = request.toolUseId
-    if (!messageId && !toolUseId) return
-    if (toolUseId) {
-      const el = root.querySelector<HTMLElement>(
-        `[data-tool-use-id="${CSS.escape(toolUseId)}"]`,
-      )
-      el?.querySelector<HTMLElement>('.tool-row[aria-expanded="false"]')?.click()
-      if (el) scroll.jump({ toolUseId }, { token: request.token, align: request.align })
-      return
-    }
-    if (!messageId) return
-    if (root.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`)) {
-      scroll.jump({ messageId }, { token: request.token, align: request.align })
-      return
-    }
-    if (messagesProp || !activeHostId || !sessionId) return
-    const index = messages.findIndex((message) => message.id === messageId)
-    if (index < 0) {
-      // 目标还没加载：只取它所在的片段（服务端按 around 返回一页）。
-      if (jumpLoadRef.current === messageId) return
-      jumpLoadRef.current = messageId
-      let attempts = 0
-      const load = () => {
-        void useAppStore
-          .getState()
-          .ensureMessageLoaded(activeHostId, sessionId, messageId)
-          .then((ok) => {
-            if (jumpLoadRef.current !== messageId) return
-            // 别的取段正在占用时只重试加载（不派发定位），有上限。
-            if (!ok && attempts < 3 && isJumpCurrent(request.token)) {
-              attempts += 1
-              jumpLoadTimer.current = window.setTimeout(load, 200)
-              return
-            }
-            jumpLoadRef.current = null
-            // 取不到这一段就结束这次跳转，别让它一直挂着等后续消息变化。
-            if (!ok) {
-              settleJump(request.token)
-              if (scroll.state.kind === 'jumping' && scroll.state.token === request.token) {
-                scroll.cancelJump()
-              }
-            }
-            bumpJump()
-          })
-      }
-      load()
-      return
-    }
-    // 已加载但被挂载窗口裁掉：窗口锚到目标前 60 条，下一轮渲染再定位。
-    const anchor = messages[Math.max(0, index - 60)]
-    if (!anchor || windowAnchorId === anchor.id) return
-    setWindowAnchorId(anchor.id)
-    setWindowSize((size) => Math.max(size, Math.min(MAX_WINDOW, 320)))
-    setWindowCap((cap) => Math.max(cap, Math.min(MAX_WINDOW, 320)))
-  }, [
-    jumpTick,
-    messages,
-    windowAnchorId,
-    windowSize,
-    windowCap,
-    messagesProp,
-    activeHostId,
-    sessionId,
-    scroll,
-    bumpJump,
-  ])
-
-  // 固定轮次必须始终可用：即使不在挂载窗口里也要先取回并保持挂载（反馈11#05）。
-  // 被别的取段占用而失败、或快照重置了消息时允许重试；每轮最多试 3 次，避免死循环。
-  const pinnedLoadRef = useRef<Set<string>>(new Set())
-  const pinnedAttemptsRef = useRef<Map<string, number>>(new Map())
-  const pinnedRetryTimer = useRef(0)
-  const pinnedMessagesRef = useRef(messages)
-  const [, bumpPinned] = useState(0)
-  useEffect(() => {
-    if (messagesProp || !activeHostId || !sessionId || pinnedTurns.length === 0) return
-    if (pinnedMessagesRef.current !== messages) {
-      // 消息集合变了（取段成功/快照重置）：重新给固定轮次尝试机会。
-      pinnedMessagesRef.current = messages
-      pinnedAttemptsRef.current.clear()
-    }
-    const loaded = new Set(messages.map((message) => message.id))
-    for (const id of pinnedTurns) if (loaded.has(id)) pinnedAttemptsRef.current.delete(id)
-    const missing = pinnedTurns.filter(
-      (id) =>
-        !loaded.has(id) &&
-        !pinnedLoadRef.current.has(id) &&
-        (pinnedAttemptsRef.current.get(id) ?? 0) < 3,
-    )
-    if (missing.length === 0) return
-    for (const id of missing) {
-      pinnedLoadRef.current.add(id)
-      pinnedAttemptsRef.current.set(id, (pinnedAttemptsRef.current.get(id) ?? 0) + 1)
-    }
-    beginAnchoredLoad()
-    void useAppStore
-      .getState()
-      .loadTurnRange(activeHostId, sessionId, missing)
-      .finally(() => {
-        for (const id of missing) pinnedLoadRef.current.delete(id)
-        finishAnchoredLoad()
-      })
-      .then((ok) => {
-        if (ok) return
-        // 被其他取段占用而没成功：允许稍后重试。
-        window.clearTimeout(pinnedRetryTimer.current)
-        pinnedRetryTimer.current = window.setTimeout(() => bumpPinned((n) => n + 1), 700)
-      })
-  }, [
-    pinnedTurns,
-    messages,
-    messagesProp,
-    activeHostId,
-    sessionId,
-    beginAnchoredLoad,
-    finishAnchoredLoad,
-  ])
-  useEffect(() => () => window.clearTimeout(pinnedRetryTimer.current), [])
-
-  // 挂载集合 = 窗口 [windowFrom, windowTo) + 固定轮（含该轮的 assistant 回复）。
-  // 两段之间不连续的部分用固定高度占位条代替，已加载但未挂载与尚未加载分开标注。
-  const pinnedSet = new Set(pinnedTurns)
-  const selectedIndexes: number[] = []
-  for (let i = windowFrom; i < windowTo; i++) selectedIndexes.push(i)
-  messages.forEach((message, index) => {
-    if (!pinnedSet.has(message.id)) return
-    selectedIndexes.push(index)
-    for (let i = index + 1; i < messages.length; i++) {
-      const next = messages[i]!
-      if (next.role === 'user' || next.gap) break
-      selectedIndexes.push(i)
-    }
-  })
-  const orderedIndexes = [...new Set(selectedIndexes)].sort((a, b) => a - b)
-  const visibleMessages: UiMessage[] = []
-  // 服务端还有更早的消息、而挂载窗口已经覆盖到第一条：顶部也放一条固定高度占位条。
-  if (!messagesProp && hasEarlier && messages.length > 0 && !messages[0]!.gap) {
-    visibleMessages.push(gapMessage({ beforeId: messages[0]!.id }))
-  }
-  let prevIndex = -1
-  for (const index of orderedIndexes) {
-    if (index > prevIndex + 1) {
-      const skipped = messages.slice(prevIndex + 1, index)
-      visibleMessages.push(
-        gapMessage({
-          ...(prevIndex >= 0 ? { afterId: messages[prevIndex]!.id } : {}),
-          beforeId: messages[index]!.id,
-          unmounted: skipped.every((message) => !message.gap),
-        }),
-      )
-    }
-    visibleMessages.push(messages[index]!)
-    prevIndex = index
-  }
-
   useEffect(() => {
     const state = seen.current
     if (!state.primed) {
@@ -800,27 +450,18 @@ function MessageListInner({
     for (const m of messages) state.ids.add(m.id)
   }, [messages, sessionId])
 
-  // 当前待处理的审批若在视野之外（用户上翻过），自动滚进来。
-  // 必须放在 showSkeleton 的提前 return 之前：否则骨架屏与本体会调用不同数量的 Hook（R310）。
+  // 当前待处理的审批若在视野之外（用户上翻过），自动滚进来（写入留在滚动模块里）。
   const firstPendingId = permissions[0]?.id
   useEffect(() => {
-    if (!firstPendingId) return
+    if (!firstPendingId || !scroll) return
     const timer = window.setTimeout(() => {
       const card = rootRef.current?.querySelector<HTMLElement>(
         `[data-permission-id="${CSS.escape(firstPendingId)}"]`,
       )
-      const box = scrollBox()
-      if (!card || !box) return
-      const c = card.getBoundingClientRect()
-      const b = box.getBoundingClientRect()
-      if (c.top < b.top + 12) {
-        box.scrollTo({ top: box.scrollTop + c.top - b.top - 12, behavior: 'smooth' })
-      } else if (c.bottom > b.bottom - 12) {
-        box.scrollTo({ top: box.scrollTop + c.bottom - b.bottom + 12, behavior: 'smooth' })
-      }
+      if (card) scroll.reveal(card)
     }, 120)
     return () => window.clearTimeout(timer)
-  }, [firstPendingId, scrollBox])
+  }, [firstPendingId, scroll])
 
   if (showSkeleton) return <SkeletonMessages />
 
@@ -829,7 +470,6 @@ function MessageListInner({
   type Segment =
     | { kind: 'message'; message: UiMessage; animate: boolean }
     | { kind: 'notice'; message: UiMessage; animate: boolean }
-    | { kind: 'gap'; message: UiMessage }
     | { kind: 'run'; key: string; messages: UiMessage[]; animate: boolean }
   const segments: Segment[] = []
   let toolRun: UiMessage[] = []
@@ -853,12 +493,7 @@ function MessageListInner({
     }
     toolRun = []
   }
-  for (const m of visibleMessages) {
-    if (m.gap) {
-      flushRun()
-      segments.push({ kind: 'gap', message: m })
-      continue
-    }
+  for (const m of messages) {
     // 压缩摘要消息是线上的一行：带 compaction 的按摘要行显示（它不是一轮）。
     if (m.summary) {
       if (!m.compaction) continue
@@ -891,9 +526,8 @@ function MessageListInner({
     }
   }
   flushRun()
-
   const hooksByMessage = new Map<string, HookNotice[]>()
-  const messageIds = new Set(visibleMessages.map((m) => m.id))
+  const messageIds = new Set(messages.map((m) => m.id))
   const orphanHooks: HookNotice[] = []
   for (const hook of hooks) {
     if (hook.messageId && messageIds.has(hook.messageId)) {
@@ -943,90 +577,11 @@ function MessageListInner({
       </div>
     )
   }
-
-  // 占位条的轮次范围：取占位条两侧最近的已知轮，区间内的轮都算未加载/未显示。
-  const turnNoById = new Map<string, number>()
-  for (const mark of conversation.turns) turnNoById.set(mark.id, mark.no)
-  const lastTurnNo = conversation.turns.length
-  const gapRangeAt = (index: number): { fromTurn?: number; toTurn?: number } => {
-    if (!lastTurnNo) return {}
-    let prevNo = 0
-    for (let i = index - 1; i >= 0; i--) {
-      const no = turnNoById.get(visibleMessages[i]!.id)
-      if (no) {
-        prevNo = no
-        break
-      }
-    }
-    let nextNo = lastTurnNo + 1
-    for (let i = index + 1; i < visibleMessages.length; i++) {
-      const no = turnNoById.get(visibleMessages[i]!.id)
-      if (no) {
-        nextNo = no
-        break
-      }
-    }
-    const fromTurn = prevNo + 1
-    const toTurn = nextNo - 1
-    return toTurn >= fromTurn ? { fromTurn, toTurn } : {}
-  }
-  const gapRanges = new Map<string, { fromTurn?: number; toTurn?: number }>()
-  visibleMessages.forEach((message, index) => {
-    if (message.gap) gapRanges.set(message.id, gapRangeAt(index))
-  })
-
-  /** 占位条「加载前 10 轮 / 全部」：按大纲里的轮次 id 逐段取回。 */
-  const loadGapBand = (
-    gap: NonNullable<UiMessage['gap']>,
-    gapId: string,
-    range: { fromTurn?: number; toTurn?: number },
-    mode: 'first' | 'all',
-  ) => {
-    if (!sessionId || !activeHostId) return
-    if (!conversation.turns.length || range.fromTurn === undefined || range.toTurn === undefined) {
-      const real = messages.find(
-        (message) =>
-          message.gap?.beforeId === gap.beforeId &&
-          (message.gap?.afterId ?? '') === (gap.afterId ?? ''),
-      )
-      if (real) fillGap(real.id)
-      else void useAppStore.getState().loadEarlierMessages({ hostId: activeHostId, sessionId })
-      return
-    }
-    const total = range.toTurn - range.fromTurn + 1
-    const count = mode === 'first' ? Math.min(10, total) : total
-    const ids = conversation.turns
-      .slice(range.fromTurn - 1, range.fromTurn - 1 + count)
-      .map((mark) => mark.id)
-    beginAnchoredLoad()
-    setBandBusy(gapId)
-    void useAppStore
-      .getState()
-      .loadTurnRange(activeHostId, sessionId, ids)
-      .finally(() => {
-        setBandBusy(null)
-        finishAnchoredLoad()
-      })
-  }
-
-  /** 已加载但不在挂载窗口里：把窗口移到这一段，再跳到这一段的起点。 */
-  const showUnmounted = (gap: NonNullable<UiMessage['gap']>) => {
-    const afterIndex = gap.afterId
-      ? messages.findIndex((message) => message.id === gap.afterId)
-      : -1
-    const next = messages[afterIndex + 1] ?? messages[0]
-    if (!next) return
-    setWindowAnchorId(next.id)
-    setWindowSize((size) => Math.max(size, Math.min(MAX_WINDOW, 320)))
-    setWindowCap((cap) => Math.max(cap, Math.min(MAX_WINDOW, 320)))
-    focusMessage(next.id, 'start')
-  }
-
   // 助理消息的操作条以它所在的轮（服务端给的轮）的开头消息为锚点。
   const messageById = new Map(messages.map((message) => [message.id, message]))
   const turnUserByAssistant = new Map<string, UiMessage>()
   for (const m of messages) {
-    if (m.role !== 'assistant' || m.notice || m.gap) continue
+    if (m.role !== 'assistant' || m.notice) continue
     const turn = conversation.turnOf(m.id)
     const user = turn ? messageById.get(turn.id) : undefined
     if (user) turnUserByAssistant.set(m.id, user)
@@ -1042,11 +597,10 @@ function MessageListInner({
       assistantAfter = false
       continue
     }
-    if (m.role !== 'assistant' || m.notice || m.gap) continue
+    if (m.role !== 'assistant' || m.notice) continue
     if (!assistantAfter) lastAssistantOfTurn.add(m.id)
     assistantAfter = true
   }
-
   const changesByMessage = new Map<string, InjectionChange>()
   for (const change of storeInjections?.changes ?? []) {
     if (change.beforeMessageId) changesByMessage.set(change.beforeMessageId, change)
@@ -1093,7 +647,6 @@ function MessageListInner({
     }
     return nodes
   }
-
   const segmentRows = segments.map((seg) => {
     if (seg.kind === 'run') {
       return (
@@ -1119,22 +672,6 @@ function MessageListInner({
           hostId={activeHostId}
           sessionId={storeSessionId}
           canUndo={!!seg.message.compaction && seg.message.id === lastSummaryId}
-        />
-      )
-    }
-    if (seg.kind === 'gap') {
-      const range = gapRanges.get(seg.message.id) ?? {}
-      const gap = seg.message.gap!
-      return (
-        <GapBand
-          key={seg.message.id}
-          gap={gap}
-          gapId={seg.message.id}
-          fromTurn={range.fromTurn}
-          toTurn={range.toTurn}
-          loading={bandBusy === seg.message.id || loadingSegment}
-          onLoad={(mode) => loadGapBand(gap, seg.message.id, range, mode)}
-          onShow={() => showUnmounted(gap)}
         />
       )
     }
@@ -1180,8 +717,8 @@ function MessageListInner({
     )
   })
 
-  // 触发它们的工具调用不在当前挂载/加载范围内（子代理冒泡、历史未加载）：放到流末尾，
-  // 保证审批准能处理。已渲染过的不会重复。
+  // 触发它们的工具调用不在当前挂载范围内（子代理冒泡、历史未加载）：放到流末尾。
+  // 触发它们的工具调用不在当前挂载范围内（子代理冒泡）：放到流末尾，保证审批准能处理。
   const leftoverRows = [
     ...permissionResults
       .filter((entry) => !placedResults.has(entry.id))
@@ -1200,16 +737,12 @@ function MessageListInner({
   return (
     <div ref={rootRef} data-conv-reply-region="" className="flex flex-col gap-6 pb-2">
       {!messagesProp && <InjectionsNote cwd={cwd} />}
-      {messages.length > MAX_WINDOW && windowSize < messages.length && windowSize < windowCap && (
-        <div className="px-1 text-center text-[12px] text-muted" data-loading-history="true">
-          正在载入更早的消息…
-        </div>
-      )}
       {segmentRows}
       {leftoverRows}
       {storeRunning &&
         !readOnly &&
         !messagesProp &&
+        !conversation.hasLater &&
         permissions.length === 0 &&
         activeHostId &&
         sessionId &&
@@ -1228,4 +761,3 @@ function MessageListInner({
     </div>
   )
 }
-

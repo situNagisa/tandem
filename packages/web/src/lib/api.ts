@@ -511,13 +511,21 @@ export const api = {
   sessionMessages: (
     h: HostConfig,
     id: string,
-    options: { before?: string; around?: string; limit?: number } = {},
+    options: {
+      before?: string
+      after?: string
+      around?: string
+      countAfter?: string
+      limit?: number
+    } = {},
   ) =>
     request<MessagePage>(
       h,
       `/api/sessions/${encodeURIComponent(id)}/messages${qs({
         before: options.before,
+        after: options.after,
         around: options.around,
+        countAfter: options.countAfter,
         limit: options.limit ? String(options.limit) : undefined,
       })}`,
     ),

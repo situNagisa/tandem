@@ -30,6 +30,7 @@ export const useAppStore = create<AppState>((set, get) => {
     active: null,
     sessionViews: {},
     changesNonce: 0,
+    memoryNonce: 0,
     worktreeIntents: {},
 
     ...createHostsSlice(set, get, core),

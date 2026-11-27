@@ -29,9 +29,7 @@ export interface SceneTurn {
   share?: number
   pinned?: boolean
   /** 该轮消息尚未加载（长会话懒加载）：虚线刻度 + 行尾「未加载」。 */
-  unloaded?: boolean
   /** 正在加载这一轮所在的段。 */
-  loading?: boolean
   /** 只读预览：不显示固定图钉，也不在 tooltip 里编造「花费未知」。 */
   readOnly?: boolean
   hideUnknownCost?: boolean
@@ -351,8 +349,6 @@ export class RailScene {
 
   private bind(it: ItemRef, turn: number): void {
     const mark = this.turns[turn - 1]
-    const unloaded = !!mark?.unloaded
-    const loading = !!mark?.loading
     const no = mark?.no ?? turn
     const heat = mark?.heat ?? 1
     it.n.textContent = String(no)
@@ -360,24 +356,18 @@ export class RailScene {
     it.t.textContent = mark?.preview ?? ''
     const full = mark?.full || mark?.preview || ''
     // 反馈6#01：悬停只显示该轮用量，不再重复大纲文字；全文保留在 aria-label 与 sr-only 列表。
-    it.el.title = [
-      turnUsageLabel(mark?.stats, {
-        ...(mark?.share !== undefined ? { share: mark.share } : {}),
-        ...(mark?.hideUnknownCost ? { hideUnknownCost: true } : {}),
-      }),
-      loading ? '正在加载这一段…' : unloaded ? '未加载 · 点击加载并跳转' : '',
-    ]
-      .filter(Boolean)
-      .join(' · ')
+    it.el.title = turnUsageLabel(mark?.stats, {
+      ...(mark?.share !== undefined ? { share: mark.share } : {}),
+      ...(mark?.hideUnknownCost ? { hideUnknownCost: true } : {}),
+    })
     it.t.removeAttribute('title')
-    it.el.setAttribute('aria-label', `第 ${no} 轮：${full} · ${heatLabel(heat)}${unloaded ? ' · 未加载' : ''}`)
+    it.el.setAttribute('aria-label', `第 ${no} 轮：${full} · ${heatLabel(heat)}`)
     it.el.dataset.turnLabel = full
     it.el.dataset.turnPos = String(turn)
     it.el.dataset.turnNo = String(no)
+    it.el.dataset.turnId = mark?.id ?? ''
     it.el.dataset.heat = String(heat)
-    it.el.dataset.unloaded = unloaded ? 'true' : 'false'
-    it.el.dataset.loading = loading ? 'true' : 'false'
-    it.c.textContent = loading ? '加载中…' : unloaded ? '未加载' : ''
+    it.c.textContent = ''
     const canPin = !mark?.readOnly
     it.p.dataset.turn = canPin ? (mark?.id ?? '') : ''
     it.p.title = canPin ? (mark?.pinned ? '取消固定' : '固定此轮') : ''
@@ -445,8 +435,7 @@ export class RailScene {
       it.p.dataset.on = canPin && ((pinned && textIn > 0.4) || hov > 0.5) ? 'true' : 'false'
       it.p.dataset.pinned = pinned ? 'true' : 'false'
       it.d.style.opacity = f3(pinned ? (1 - smooth(0.05, 0.45, pc)) * (0.55 + 0.45 * act) : 0)
-      const tag = mark?.unloaded || mark?.loading
-      it.c.style.opacity = f3(tag ? textIn * (0.5 + 0.5 * lit) : 0)
+      it.c.style.opacity = '0'
       const restS = 0.42 + 0.4 * Math.exp(-Math.abs(dr) / 4)
       const sx = lerp(restS + 0.55 * act, 0.5 + 0.4 * lit, pc)
       const sy = 1 + 0.5 * act * (1 - pc)

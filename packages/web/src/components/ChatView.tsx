@@ -12,8 +12,7 @@ import { api } from '../lib/api'
 import { navigate } from '../lib/router'
 import { isLocalHostUrl, isSameOrigin } from '../lib/hostUrl'
 import { useElementWidth, useIsMobile } from '../lib/hooks'
-import { JUMP_EVENT } from '../lib/jump'
-import { ChatScrollScope, useChatScrollController } from '../lib/scroll/ChatScrollScope'
+import { ChatScrollScope, useConversationScroll } from '../conversation'
 import { cn } from '../lib/cn'
 import { MessageList } from './MessageList'
 import { HandoffCard } from './chat/HandoffCard'
@@ -56,6 +55,8 @@ export function ChatView() {
   const inlinePending = pending.filter((request) => request.toolName !== 'ExitPlanMode')
   const planRequest = pending.find((request) => request.toolName === 'ExitPlanMode') ?? null
   const messageCount = useSessionView((s) => s?.messages.length ?? 0)
+  // 窗口不在线尾：下面还有新内容，回到底部的入口一直显示（点了换成线尾并跟随）。
+  const windowHasLater = useSessionView((s) => s?.hasLater ?? false)
   const lastIsLocal = useSessionView(
     (s) => s?.messages[s.messages.length - 1]?.local ?? false,
   )
@@ -86,7 +87,7 @@ export function ChatView() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   // 消息区滚动：贴底、跟随、上翻、回到底部、切换会话与尺寸变化全部由控制器负责（唯一写 scrollTop 的地方）。
-  const scroll = useChatScrollController(scrollRef, contentRef, sessionId)
+  const scroll = useConversationScroll(scrollRef, contentRef, sessionId)
   const [showJump, setShowJump] = useState(false)
   useEffect(
     () => scroll.subscribe(() => setShowJump(scroll.showFollowButton())),
@@ -157,14 +158,6 @@ export function ChatView() {
     if (lastIsLocal) scroll.follow()
   }, [lastIsLocal, messageCount, scroll])
 
-  // 跳转（轮次大纲/会话图/搜索/收件箱）由 jump.ts 逐帧写 scrollTop：控制器先让出跟随，
-  // 否则内容增高时的补底会和弹簧互抢写点；跳转结束后视口归用户。
-  useEffect(() => {
-    const onJump = () => scroll.yieldToJump()
-    window.addEventListener(JUMP_EVENT, onJump)
-    return () => window.removeEventListener(JUMP_EVENT, onJump)
-  }, [scroll])
-
   useEffect(() => {
     if (!running) return
     const onKey = (e: KeyboardEvent) => {
@@ -221,7 +214,7 @@ export function ChatView() {
   }
 
   return (
-    <ChatScrollScope controller={scroll}>
+    <ChatScrollScope scroll={scroll}>
       <div ref={rootRef} data-compact={compact ? 'true' : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {announcement}
@@ -331,11 +324,7 @@ export function ChatView() {
           </div>
 
           {(!compact || isMobile) && (
-            <TurnRail
-              scrollRef={scrollRef}
-              sessionId={sessionId}
-              onBeforeJump={() => scroll.yieldToJump()}
-            />
+            <TurnRail scrollRef={scrollRef} sessionId={sessionId} />
           )}
 
           <IconButton
@@ -344,12 +333,18 @@ export function ChatView() {
             tooltipSide="top"
             className={cn(
               'chat-jump absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-surface text-text-soft shadow-md hover:text-text max-md:size-11',
-              showJump
+              showJump || windowHasLater
                 ? 'pointer-events-auto translate-y-0 opacity-100'
                 : 'pointer-events-none opacity-0',
             )}
           >
             <ChevronDown size={16} />
+            {running && windowHasLater && (
+              <span
+                className="absolute right-1 top-1 size-1.5 rounded-full bg-text-secondary running-dot"
+                data-tip="运行中"
+              />
+            )}
           </IconButton>
         </div>
 

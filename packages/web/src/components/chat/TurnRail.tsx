@@ -103,7 +103,15 @@ export function TurnRail({
     [conversation.turns],
   )
   const current = useCurrentTurn(conversation)
-  useCurrentTurnTracking({ scopeKey: conversation.key, turns: conversation.turns, scrollRef })
+  const storeFirstMessageId = useSessionView((s) => (external ? undefined : s?.messages[0]?.id))
+  const firstMessageId = external ? messages?.[0]?.id : storeFirstMessageId
+  const leadingTurn = firstMessageId ? conversation.turnOf(firstMessageId) : undefined
+  useCurrentTurnTracking({
+    scopeKey: conversation.key,
+    turns: conversation.turns,
+    scrollRef,
+    ...(leadingTurn ? { leadingTurnId: leadingTurn.id } : {}),
+  })
   // 反馈8#07：着色固定表示上下文占用，不再提供「花费 / 上下文」切换。
   const weights = useMemo(() => turns.map((turn) => turnWeight(turn.stats)), [turns])
   const totalWeight = useMemo(() => weights.reduce((sum, value) => sum + value, 0), [weights])
@@ -113,17 +121,6 @@ export function TurnRail({
   }
   const scopeTarget = useSessionTarget()
   const pinnedTurns = useSessionView((s) => (readOnly ? undefined : s?.summary?.pinnedTurns))
-  const storeMessages = useSessionView((s) => (external ? undefined : s?.messages))
-  const [loadingTurnId, setLoadingTurnId] = useState<string | null>(null)
-  const loadedIds = useMemo(
-    () =>
-      new Set(
-        external
-          ? (messages ?? []).map((message) => message.id)
-          : (storeMessages ?? EMPTY_MESSAGES).filter((message) => !message.gap).map((message) => message.id),
-      ),
-    [external, messages, storeMessages],
-  )
   const feedbackActive = useFeedbackStore((s) => s.active)
 
   // 反馈8#04：固定的轮按轮号排序列出，供 Alt/点击切换的仅固定视图使用。
@@ -134,19 +131,14 @@ export function TurnRail({
   const sceneTurns = useMemo(() => {
     const levels = heatLevels(weights)
     const pinned = new Set(pinnedTurns ?? [])
-    return turns.map((turn, index) => {
-      const unloaded = !external && !loadedIds.has(turn.id)
-      return {
-        ...turn,
-        heat: levels[index] ?? 1,
-        share: totalWeight > 0 ? Math.round((turnWeight(turn.stats) / totalWeight) * 100) : 0,
-        ...(pinned.has(turn.id) ? { pinned: true } : {}),
-        ...(external || readOnly ? { readOnly: true, hideUnknownCost: true } : {}),
-        ...(unloaded ? { unloaded: true } : {}),
-        ...(turn.id === loadingTurnId ? { loading: true } : {}),
-      }
-    })
-  }, [turns, weights, pinnedTurns, totalWeight, external, readOnly, loadedIds, loadingTurnId])
+    return turns.map((turn, index) => ({
+      ...turn,
+      heat: levels[index] ?? 1,
+      share: totalWeight > 0 ? Math.round((turnWeight(turn.stats) / totalWeight) * 100) : 0,
+      ...(pinned.has(turn.id) ? { pinned: true } : {}),
+      ...(external || readOnly ? { readOnly: true, hideUnknownCost: true } : {}),
+    }))
+  }, [turns, weights, pinnedTurns, totalWeight, external, readOnly])
   const total = turns.length
   const isMobile = useIsMobile()
   const railOn = total >= 2 && !isMobile
@@ -206,16 +198,6 @@ export function TurnRail({
     snapNext.current = true
   }, [sessionId])
 
-  // 跳转目标到达后收起「加载中」标记；长时间取不到就放弃（再点一次会重新取）。
-  useEffect(() => {
-    if (!loadingTurnId) return
-    if (loadedIds.has(loadingTurnId)) {
-      setLoadingTurnId(null)
-      return
-    }
-    const timer = window.setTimeout(() => setLoadingTurnId(null), 10_000)
-    return () => window.clearTimeout(timer)
-  }, [loadingTurnId, loadedIds])
 
   // 视图位置（仅固定视图时是 1..pinned.length）与真实轮次位置（1..total）互转。
   const viewPosOf = (id: string | undefined): number => {
@@ -238,8 +220,7 @@ export function TurnRail({
       scene?.setActive(viewPos)
       if (opts?.recenter !== false) scene?.setCenter(viewPos)
     }
-    setLoadingTurnId(loadedIds.has(mark.id) ? null : mark.id)
-  }, [loadedIds])
+  }, [])
 
   const goRef = useRef(go)
   goRef.current = go
@@ -567,13 +548,6 @@ export function TurnRail({
       ? current.filter((id) => id !== messageId)
       : [...current, messageId]
     void state.updateSession(active.hostId, active.sessionId, { pinnedTurns: next })
-    // 固定 = 一定加载：没在内存里的轮次立刻取回，之后点击固定轮总能直接跳转。
-    if (next.includes(messageId)) {
-      const loaded = state.sessionViews[`${active.hostId}:${active.sessionId}`]?.messages.some(
-        (message) => message.id === messageId,
-      )
-      if (!loaded) void state.loadTurnRange(active.hostId, active.sessionId, [messageId])
-    }
   }
 
   // 反馈8#04：按住 Alt / 点下方提示，同一个大纲切换为「只看已固定」，松开 / 再点恢复全部。

@@ -373,9 +373,13 @@ export function createServerMessageHandler(
         }
         patchActive(hostId, msg.sessionId, (active) => {
           const message = msg.message
+          // 窗口不在线尾：新消息不写进窗口（回去时按线尾重新取），只更新轮与状态。
           let messages = active.messages
-          const exists = messages.some((m) => m.id === message.id)
-          if (exists) {
+          const inTail = !active.hasLater
+          const exists = inTail && messages.some((m) => m.id === message.id)
+          if (!inTail) {
+            messages = active.messages
+          } else if (exists) {
             messages = messages.map((m) => (m.id === message.id ? message : m))
           } else {
             // 反馈16#11：只把内容一致的本地乐观消息（含排队中的消息）原位换成服务端消息。
@@ -407,7 +411,9 @@ export function createServerMessageHandler(
             }
           }
           const toolResults =
-            message.role === 'user' ? collectToolResults([message], active.toolResults) : active.toolResults
+            inTail && message.role === 'user'
+              ? collectToolResults([message], active.toolResults)
+              : active.toolResults
           return {
             ...active,
             messages,
@@ -515,11 +521,17 @@ export function createServerMessageHandler(
         }
         patchActive(hostId, msg.sessionId, (active) => {
           const message = msg.message
-          let messages: UiMessage[]
-          if (active.messages.some((m) => m.id === message.id)) {
-            messages = active.messages.map((m) => (m.id === message.id ? message : m))
-          } else {
-            messages = [...active.messages, message]
+          const inTail = !active.hasLater
+          let messages: UiMessage[] = active.messages
+          if (inTail) {
+            if (active.messages.some((m) => m.id === message.id)) {
+              messages = active.messages.map((m) => (m.id === message.id ? message : m))
+            } else {
+              messages = [...active.messages, message]
+            }
+          } else if (message.content.some((block) => block.type === 'tool_use' && block.name === 'Memory')) {
+            // 窗口不在线尾：记忆写入靠实时事件刷新右栏，不靠扫描窗口。
+            get().bumpMemory()
           }
           const prefix = `${message.id}:`
           const liveToolInputs = Object.fromEntries(

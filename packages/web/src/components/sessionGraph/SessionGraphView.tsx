@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -194,6 +195,8 @@ export function SessionGraphView({
   const [hoverOwner, setHoverOwner] = useState<string | null>(null)
   /** 指针所在的那个轮节点：同线整条高亮之外，它自己再放大一档并加外圈（反馈1110）。 */
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
+  /** 指针是否停在卡片上（此时不自动滚动，避免抢用户正在看的位置）。 */
+  const [pointerInside, setPointerInside] = useState(false)
 
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -223,6 +226,23 @@ export function SessionGraphView({
       observer.disconnect()
     }
   }, [height])
+
+  // 当前轮变化时把高亮节点滚进卡片的可见范围（CONV-27；指针在卡片上时不动）。
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !activeTurnId || pointerInside) return
+    const row = layout.nodes.find((node) => node.kind === 'turn' && node.id === activeTurnId)
+    if (!row) return
+    const top = row.row * GRAPH_ROW_H
+    const bottom = top + GRAPH_ROW_H
+    const viewTop = el.scrollTop
+    const viewBottom = viewTop + el.clientHeight
+    if (top >= viewTop + 4 && bottom <= viewBottom - 4) return
+    el.scrollTo({
+      top: Math.max(0, top - (el.clientHeight / 2 - GRAPH_ROW_H / 2)),
+      behavior: 'smooth',
+    })
+  }, [activeTurnId, layout, pointerInside])
 
   /** 每个会话最新一轮的轮号：运行中的会话只在这一轮上显示动画。 */
   const latestTurnOf = useMemo(() => {

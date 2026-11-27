@@ -6,7 +6,7 @@ import { formatCost, formatRelative, formatTime, formatTokens } from '../lib/for
 import { useCopy } from '../lib/useCopy'
 import { useUiStore } from '../store/useUiStore'
 import { IconButton } from './ui/Button'
-import { focusMessage } from '../lib/jump'
+import { jumpTo } from '../conversation'
 import { ReadOnlySessionGraph } from './sessionGraph/SessionGraphCard'
 import { PanelBar, PanelBody } from './ui/Panel'
 import { ResizeHandle } from './ui/ResizeHandle'
@@ -214,7 +214,7 @@ export function ExternalSessionPanel({
                   turns={session.turns ?? []}
                   title={session.title}
                   sessionId={`external:${source}:${session.id}`}
-                  onOpen={(node) => focusMessage(node.turnId)}
+                  onOpen={(node) => jumpTo({ messageId: node.turnId }, { key: `external:${source}:${session.id}`, align: 'start' })}
                 />
               ) : id === 'usage' ? (
                 <div>

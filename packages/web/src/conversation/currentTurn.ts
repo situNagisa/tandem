@@ -20,19 +20,24 @@ export function currentTurnNo(options: {
   return Math.min(total, Math.max(1, no))
 }
 
-/** 视口顶部之上（含顶部）最后一个块的轮号：轮开头消息行或缺口条标注的轮范围。 */
+/**
+ * 视口顶部所在的轮号：顶部之上（含顶部）最后一个轮开头行的轮号；
+ * 顶部落在窗口的第一条消息上（它之前没有轮开头行）时用这个窗口起点所在的轮。
+ */
 export function topTurnNoAt(
   root: HTMLElement,
   turnNoById: ReadonlyMap<string, number>,
+  leadingTurnNo?: number,
 ): number | null {
   const boxTop = root.getBoundingClientRect().top
   let top: number | null = null
-  for (const el of root.querySelectorAll<HTMLElement>('[data-turn-id],[data-turn-from]')) {
+  for (const el of root.querySelectorAll<HTMLElement>('[data-turn-id]')) {
     if (el.getBoundingClientRect().top - boxTop > 2) continue
     const id = el.dataset.turnId
-    const no = id ? turnNoById.get(id) : Number(el.dataset.turnFrom)
+    const no = id ? turnNoById.get(id) : undefined
     if (no && Number.isFinite(no)) top = no
   }
+  if (top === null && leadingTurnNo !== undefined) return leadingTurnNo
   return top
 }
 
@@ -59,8 +64,13 @@ export function useCurrentTurnTracking(options: {
   scopeKey: string
   turns: readonly ConversationTurn[]
   scrollRef: RefObject<HTMLElement | null>
+  /** 窗口第一条消息所在的轮（视口顶部落在它上面时按它算当前轮）。 */
+  leadingTurnId?: string
 }): void {
   const { scopeKey, turns, scrollRef } = options
+  const leadingTurnNo = options.leadingTurnId
+    ? turns.find((turn) => turn.id === options.leadingTurnId)?.no
+    : undefined
   useEffect(() => {
     return () => useTurnNav.getState().clear(scopeKey)
   }, [scopeKey])
@@ -79,7 +89,7 @@ export function useCurrentTurnTracking(options: {
       if (store.progress[scopeKey]?.sticky) return
       const distance = root.scrollHeight - root.scrollTop - root.clientHeight
       const no = currentTurnNo({
-        topTurnNo: topTurnNoAt(root, turnNoById),
+        topTurnNo: topTurnNoAt(root, turnNoById, leadingTurnNo),
         total: turns.length,
         atBottom: distance < 40,
       })
@@ -130,5 +140,5 @@ export function useCurrentTurnTracking(options: {
       root.removeEventListener('pointerdown', onUserScroll)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [scopeKey, turns, scrollRef])
+  }, [scopeKey, turns, scrollRef, leadingTurnNo])
 }

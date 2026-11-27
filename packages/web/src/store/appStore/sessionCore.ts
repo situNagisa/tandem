@@ -7,6 +7,7 @@ import type {
 import type { StoreApi } from 'zustand'
 import { api } from '../../lib/api'
 import { SESSION_TAIL_MESSAGES } from '../../lib/messagePaging'
+import { WINDOW_OPEN_ROWS, turnStartSet, windowFields, windowFromSnapshot } from '../../conversation'
 import { HostConnection } from '../../lib/ws'
 import type {
   ActiveSession,
@@ -369,12 +370,13 @@ export function createSessionCore(
         ? { ...state.runtimes, [hostId]: { ...rt, sessions: appendSummary(rt.sessions, summary) } }
         : state.runtimes
       const last = session.messages[session.messages.length - 1]
-      const totalMessages = session.totalMessages ?? session.messages.length
-      const hasEarlier = session.hasEarlier === true || session.messages.length < totalMessages
+      // 窗口：先挂末尾一屏多，空闲时由消息列表向上补到初始大小。
+      // 完整快照（回退、撤销压缩）不带分页字段，按「整条线都在这一段里」处理。
+      const window = windowFromSnapshot(session, WINDOW_OPEN_ROWS, turnStartSet(session.turns))
       const next: ActiveSession = {
         ...base,
         summary,
-        messages: session.messages,
+        ...windowFields(window),
         pending: pendingPermissions,
         pendingSends: session.pending ?? { steer: [], queued: [] },
         todos: session.todos ?? [],
@@ -395,12 +397,8 @@ export function createSessionCore(
         toolResults: collectToolResults(session.messages),
         plan: session.plan,
         hookEvents: [],
-        totalMessages,
-        firstMessageId: session.firstMessageId ?? session.messages[0]?.id,
-        firstMessageTurnId: session.firstMessageTurnId,
-        hasEarlier,
-        loadingEarlier: false,
-        loadingSegment: false,
+        firstMessageId: window.messages[0]?.id,
+        fetching: null,
         turns: session.turns,
         lines: session.lines,
       }

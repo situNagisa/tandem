@@ -16,7 +16,7 @@ import { useAppStore } from '../store/useAppStore'
 import { useUiStore } from '../store/useUiStore'
 import { api } from '../lib/api'
 import { navigate } from '../lib/router'
-import { focusMessage } from '../lib/jump'
+import { jumpTo, sessionJumpKey } from '../conversation'
 import { basename, formatRelative } from '../lib/format'
 import { cn } from '../lib/cn'
 import { Modal } from './ui/Modal'
@@ -307,7 +307,17 @@ export function SearchDialog() {
                 id: hit.sessionId,
               })
             }
-            if (hit.messageId) focusMessage(hit.messageId)
+            if (hit.messageId) {
+              jumpTo(
+                { messageId: hit.messageId },
+                {
+                  key:
+                    hit.source === 'tandem'
+                      ? sessionJumpKey(hit.hostId, hit.sessionId)
+                      : `external:${hit.source}:${hit.sessionId}`,
+                },
+              )
+            }
           },
         })
         if (items.length >= 40) break

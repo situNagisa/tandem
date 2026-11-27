@@ -90,7 +90,9 @@
 
 .chat-scroll {
   scrollbar-gutter: stable;
-  overflow-anchor: none;
+  /* 阅读时上方内容的高度变化由浏览器滚动锚定保持视口内容不动；
+     跟随输出时控制器把它关掉（只留一个在动）。 */
+  overflow-anchor: auto;
 }
 
 .chat-jump {
@@ -149,46 +151,6 @@
   margin-bottom: -10px;
 }
 
-/* 未加载 / 未挂载的连续轮次：固定高度占位条，替换时不改变滚动位置（反馈11#05）。 */
-.msg-gap-band {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 40px;
-  min-height: 40px;
-  max-height: 40px;
-  padding: 0 12px;
-  overflow: hidden;
-  border: 1px dashed var(--t-border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--t-surface-2) 32%, transparent);
-  color: var(--t-text-tertiary);
-  font-size: 12px;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-.msg-gap-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.msg-gap-btn {
-  height: 28px;
-  flex-shrink: 0;
-  padding: 0 8px;
-  border-radius: 6px;
-  color: var(--t-text-soft);
-  font-size: 12px;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.msg-gap-btn:hover:not(:disabled) {
-  background: var(--t-bg-hover);
-  color: var(--t-text);
-}
-.msg-gap-btn:disabled {
-  opacity: 0.6;
-}
 /* 带表格 / 代码块的消息行始终正常绘制：块内部要能横向滚动与点击，跳过 content-visibility
    可以避免 paint containment 裁掉滚动区（反馈16#02 起宽内容回到正文宽度，仍保留这条）。 */
 .msg-row:has(.md-table-wrap),
@@ -1705,6 +1667,23 @@ mark.chat-match {
 
 .msg-row[data-turn-id] {
   scroll-margin-top: 16px;
+}
+
+/* 跳到一条消息 / 一次工具调用：短暂高亮，1.2 秒后由跳转模块去掉这个类（CONV-29）。 */
+.msg-row.msg-jump-hit {
+  border-radius: 10px;
+  animation: msg-jump-hit 1.2s ease-out;
+}
+@keyframes msg-jump-hit {
+  0% {
+    background-color: color-mix(in srgb, var(--t-accent, var(--t-text)) 16%, transparent);
+  }
+  70% {
+    background-color: color-mix(in srgb, var(--t-accent, var(--t-text)) 10%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
 }
 
 @media (max-width: 767px) {

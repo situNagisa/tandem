@@ -8,6 +8,7 @@ import { cn } from '../../lib/cn'
 import { useIsMobile } from '../../lib/hooks'
 import { isRetryingStatus, isWaitingStatus } from '../../store/appStore/helpers'
 import { MessageList } from '../MessageList'
+import { ChatScrollScope, useConversationScroll } from '../../conversation'
 import { TurnRail } from './TurnRail'
 
 /**
@@ -26,6 +27,8 @@ export function SubagentSessionView({ hostId, id }: { hostId: string; id: string
   const sessionCount = useAppStore((s) => (s.runtimes[hostId]?.sessions.length ?? 0))
   const isMobile = useIsMobile()
   const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const scroll = useConversationScroll(scrollRef, contentRef, `agent:${id}`)
   const sub = view?.subagents[id]
   // 当前打开的会话里还没有这个子代理（例如从分叉视图点子代理节点）：补开树根视图并订阅快照。
   useEffect(() => {
@@ -63,6 +66,7 @@ export function SubagentSessionView({ hostId, id }: { hostId: string; id: string
             : '未加载'
 
   return (
+    <ChatScrollScope scroll={scroll}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         data-agent-breadcrumb=""
@@ -121,6 +125,7 @@ export function SubagentSessionView({ hostId, id }: { hostId: string; id: string
           className="chat-scroll h-full w-full overflow-y-auto overscroll-contain"
         >
           <div
+            ref={contentRef}
             className={cn(
               'mx-auto flex min-h-full w-full max-w-[808px] flex-col pb-8',
               isMobile ? 'px-2.5 pt-2' : 'px-4 pt-3 md:px-6 md:pt-5',
@@ -161,5 +166,6 @@ export function SubagentSessionView({ hostId, id }: { hostId: string; id: string
         )}
       </div>
     </div>
+      </ChatScrollScope>
   )
 }
