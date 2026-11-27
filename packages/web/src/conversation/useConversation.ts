@@ -34,6 +34,8 @@ export interface WindowApi {
   tail(): Promise<boolean>
   /** 目标已在窗口里：就地切出目标附近的一段；窗口没变时返回 false。 */
   narrow(messageId: string): boolean
+  /** 超过上限时从远端收回 count 行（只在远端离视口很远时调用）。 */
+  trim(side: 'start' | 'end', count: number): void
 }
 
 export interface ConversationOptions {
@@ -174,59 +176,6 @@ export function useCurrentTurn(conversation: Pick<Conversation, 'key' | 'turns'>
 }
 
 /**
- * 滚到窗口边缘时接上相邻的一段：视口离边缘不到 1.5 屏、那一端不是线尽头时取一段。
- * 取数由窗口自己做（单飞、并发时直接返回），这里只按位置与两端标记触发。
- */
-export function useWindowEdges(options: {
-  box: HTMLElement | null
-  conversation: Conversation
-  /** 窗口变了（接续落地）时重查一次边缘。 */
-  version: string
-  /** 跳转途中不接续（换窗口由跳转自己做，接续会改变正在滑动的落点）。 */
-  paused?: boolean
-}): void {
-  const { box, conversation, version } = options
-  const paused = options.paused === true
-  const windowApi = conversation.window
-  useEffect(() => {
-    if (!box || !windowApi) return
-    let frame = 0
-    let busy = false
-    const check = () => {
-      frame = 0
-      if (busy || paused) return
-      const threshold = box.clientHeight * 1.5
-      // 打开会话（窗口在线尾）时先补到初始大小；之后只在离边缘不到 1.5 屏时接续。
-      if (
-        conversation.hasEarlier &&
-        (box.scrollTop < threshold ||
-          (conversation.fill && !conversation.hasLater && conversation.messages.length < WINDOW_INITIAL_ROWS))
-      ) {
-        busy = true
-        void windowApi.extendEarlier().finally(() => {
-          busy = false
-        })
-      } else if (conversation.hasLater && box.scrollHeight - box.scrollTop - box.clientHeight < threshold) {
-        busy = true
-        void windowApi.extendLater().finally(() => {
-          busy = false
-        })
-      }
-    }
-    const schedule = () => {
-      if (frame) return
-      frame = requestAnimationFrame(check)
-    }
-    box.addEventListener('scroll', schedule, { passive: true })
-    schedule()
-    return () => {
-      if (frame) cancelAnimationFrame(frame)
-      box.removeEventListener('scroll', schedule)
-    }
-  }, [box, windowApi, conversation.hasEarlier, conversation.hasLater, conversation.fill, conversation.messages.length, paused, version])
-}
-
-/**
  * 领取跳转请求并驱动落点：目标在窗口里就滑过去（远时先就地换窗口），不在窗口里先取段；
  * 目标行挂上后按元素位置逐帧算落点，动画结束即停止写入（CONV-28…32）。
  */
@@ -364,6 +313,14 @@ export function useLocalWindow(options: {
       tail: async () => {
         setRange([Math.max(0, all.length - WINDOW_INITIAL_ROWS), all.length])
         return true
+      },
+      trim: (side, count) => {
+        if (count <= 0) return
+        setRange(([start, end]) => {
+          const next: [number, number] =
+            side === 'start' ? [Math.min(end, start + count), end] : [start, Math.max(start, end - count)]
+          return next[0] === start && next[1] === end ? [start, end] : next
+        })
       },
       narrow: (messageId) => {
         const at = all.findIndex((message) => message.id === messageId)

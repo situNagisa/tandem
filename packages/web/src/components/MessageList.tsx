@@ -367,6 +367,10 @@ function MessageListInner({
         activeHostId && storeSessionId
           ? useAppStore.getState().narrowWindow({ hostId: activeHostId, sessionId: storeSessionId }, messageId)
           : false,
+      trim: (side, count) => {
+        if (!activeHostId || !storeSessionId) return
+        useAppStore.getState().trimWindow({ hostId: activeHostId, sessionId: storeSessionId }, side, count)
+      },
     }),
     [activeHostId, storeSessionId],
   )

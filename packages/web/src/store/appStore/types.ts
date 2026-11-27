@@ -197,6 +197,8 @@ export interface AppState {
   jumpWindowTail: (target?: SessionTarget) => Promise<boolean>
   /** 目标已在窗口里：就地切出目标附近的一段；窗口没变时返回 false。 */
   narrowWindow: (target: SessionTarget, messageId: string) => boolean
+  /** 超过上限时从远端收回（远端离视口很远时）。 */
+  trimWindow: (target: SessionTarget, side: 'start' | 'end', count: number) => void
   /** 单独停止一个 Task 子代理会话。 */
   interruptSubagent: (childId: string, target?: SessionTarget) => void
   /** 把 worktree 分支合回基准分支。 */

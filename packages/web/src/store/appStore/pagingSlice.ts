@@ -3,7 +3,8 @@ import {
   JUMP_ROWS_ABOVE,
   JUMP_ROWS_BELOW,
   WINDOW_INITIAL_ROWS,
-  capWindow,
+  dropFromEnd,
+  dropFromStart,
   narrowAround,
   sessionSource,
   tailWindow,
@@ -26,6 +27,7 @@ export type PagingSlice = Pick<
   | 'jumpWindowAround'
   | 'jumpWindowTail'
   | 'narrowWindow'
+  | 'trimWindow'
 >
 
 /**
@@ -38,7 +40,6 @@ export function createPagingSlice(
   core: SessionCore,
 ): PagingSlice {
   const { getHost, patchView } = core
-
   const viewOf = (target?: SessionTarget | null) =>
     target ? get().sessionViews[viewKeyOf(target.hostId, target.sessionId)] : get().active
 
@@ -65,14 +66,13 @@ export function createPagingSlice(
         if (edge !== from) return { ...active, fetching: null }
         const turnStarts = turnStartSet(active.turns)
         const merged = dir === 'earlier' ? withEarlier(windowOf(active), page) : withLater(windowOf(active), page)
-        const capped = capWindow(merged, dir, turnStarts)
         return {
           ...active,
-          ...windowFields(capped),
-          firstMessageId: capped.messages[0]?.id,
+          ...windowFields(merged),
+          firstMessageId: merged.messages[0]?.id,
           fetching: null,
           windowFilled:
-            active.windowFilled || !capped.hasEarlier || capped.messages.length >= WINDOW_INITIAL_ROWS,
+            active.windowFilled || !merged.hasEarlier || merged.messages.length >= WINDOW_INITIAL_ROWS,
           toolResults: collectToolResults(page.messages, active.toolResults),
         }
       })
@@ -89,7 +89,16 @@ export function createPagingSlice(
     const view = get().sessionViews[key]
     if (!view) return false
     if (view.messages.some((message) => message.id === messageId)) return true
-    if (view.fetching) return false
+    // 打开会话的补数据 / 另一方向的接续在跑：等它落地再看目标是否已经进来，别把这次跳转直接丢掉。
+    if (view.fetching) {
+      for (let i = 0; i < 40 && get().sessionViews[key]?.fetching; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      const settled = get().sessionViews[key]
+      if (!settled) return false
+      if (settled.messages.some((message) => message.id === messageId)) return true
+      if (settled.fetching) return false
+    }
     const host = getHost(hostId)
     if (!host) return false
     patchView(hostId, sessionId, (active) => ({ ...active, fetching: 'around' }))
@@ -153,6 +162,27 @@ export function createPagingSlice(
     }
   }
 
+  /**
+   * 超过上限时从远端收回：只在远端离视口很远（调用方按挂载的行判断）时调用，
+   * 这样删掉的行不会改变视口里的内容。
+   */
+  const trimWindow = (target: SessionTarget, side: 'start' | 'end', count: number): void => {
+    if (count <= 0) return
+    const key = viewKeyOf(target.hostId, target.sessionId)
+    const view = get().sessionViews[key]
+    if (!view) return
+    const turnStarts = turnStartSet(view.turns)
+    const next =
+      side === 'start'
+        ? dropFromStart(windowOf(view), count, turnStarts)
+        : dropFromEnd(windowOf(view), count)
+    patchView(target.hostId, target.sessionId, (active) => ({
+      ...active,
+      ...windowFields(next),
+      firstMessageId: next.messages[0]?.id,
+    }))
+  }
+
   const narrowWindow = (target: SessionTarget, messageId: string): boolean => {
     const key = viewKeyOf(target.hostId, target.sessionId)
     const view = get().sessionViews[key]
@@ -182,5 +212,6 @@ export function createPagingSlice(
     jumpWindowAround,
     jumpWindowTail,
     narrowWindow,
+    trimWindow,
   }
 }
