@@ -46,6 +46,23 @@ test('R4 入：外部经目录内部文件引用即报错', (t) => {
   assert.match(out, /packages\/server\/src\/app\.ts:1：packages\/server\/src\/model 是已治理目录，外部只能引用入口 index\.ts/)
 })
 
+test('R4 入：entry 登记多个入口时，每个入口都可以被外部引用', (t) => {
+  const files = {
+    [INDEX]: 'export const a = 1\n',
+    [`${GOVERNED.path}/wire.ts`]: 'export const w = 1\n',
+    [`${GOVERNED.path}/util.ts`]: 'export const b = 1\n',
+    'packages/server/src/app.ts': "import { a } from './model'\nimport { w } from './model/wire'\n",
+  }
+  const root = track(t, fixture({ governed: [{ ...GOVERNED, entry: ['index.ts', 'wire.ts'] }], files }))
+  const first = runCheck(root)
+  assert.equal(first.code, 0, first.out)
+
+  const inner = { ...files, 'packages/server/src/app.ts': "import { b } from './model/util'\n" }
+  const second = runCheck(track(t, fixture({ governed: [{ ...GOVERNED, entry: ['index.ts', 'wire.ts'] }], files: inner })))
+  assert.equal(second.code, 1, second.out)
+  assert.match(second.out, /外部只能引用入口 index\.ts、wire\.ts/)
+})
+
 test('R4 入：外部经入口引用、测试文件引用内部都通过', (t) => {
   const root = track(
     t,

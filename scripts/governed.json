@@ -1,7 +1,22 @@
 {
-  "governed": [],
-  "docs": ["product", "AGENTS.md", "docs/HANDOFF.md"],
-  "docsExclude": ["product/escapes.md"],
+  "governed": [
+    {
+      "path": "packages/protocol/src",
+      "entry": [
+        "index.ts",
+        "wire.ts"
+      ],
+      "imports": []
+    }
+  ],
+  "docs": [
+    "product",
+    "AGENTS.md",
+    "docs/HANDOFF.md"
+  ],
+  "docsExclude": [
+    "product/escapes.md"
+  ],
   "concepts": [
     {
       "id": "session-tree",

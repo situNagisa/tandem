@@ -40,7 +40,7 @@ function bareCandidates(specifier, packages) {
 }
 
 function checkInbound(ctx, dir, outside, packages) {
-  const expected = `${dir.path}/${dir.entry}`
+  const expected = dir.entries.map((entry) => `${dir.path}/${entry}`)
   for (const rel of outside) {
     if (inside(rel, dir.path)) continue
     for (const imported of importsOf(astOf(ctx.root, rel))) {
@@ -48,9 +48,9 @@ function checkInbound(ctx, dir, outside, packages) {
         ? relativeCandidates(rel, imported.specifier)
         : bareCandidates(imported.specifier, packages)
       if (!candidates.some((candidate) => inside(candidate, dir.path))) continue
-      if (candidates.includes(expected)) continue
+      if (candidates.some((candidate) => expected.includes(candidate))) continue
       ctx.error(
-        `${rel}:${imported.line}：${dir.path} 是已治理目录，外部只能引用入口 ${dir.entry}（这里引用的是 ${imported.specifier}）`,
+        `${rel}:${imported.line}：${dir.path} 是已治理目录，外部只能引用入口 ${dir.entries.join('、')}（这里引用的是 ${imported.specifier}）`,
       )
     }
   }

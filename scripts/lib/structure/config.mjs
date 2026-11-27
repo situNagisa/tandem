@@ -35,16 +35,18 @@ function readGoverned(root, raw, problems) {
       problems.push(`已治理登记 ${dirPath} 不是目录（governed 只登记目录）`)
       continue
     }
-    const entry = typeof item.entry === 'string' && item.entry.trim() ? normalize(item.entry) : ''
-    if (!entry) {
+    // entry 是一个文件名或文件名数组（一个包有多个对外出口时逐个登记）。
+    const entries = strings(Array.isArray(item.entry) ? item.entry : [item.entry]).map(normalize)
+    if (entries.length === 0) {
       problems.push(`已治理目录 ${dirPath} 缺少入口文件 entry`)
       continue
     }
-    if (!existsSync(path.join(dirAbs, entry))) {
-      problems.push(`已治理目录 ${dirPath} 的入口文件 ${entry} 不存在`)
+    const missing = entries.find((entry) => !existsSync(path.join(dirAbs, entry)))
+    if (missing) {
+      problems.push(`已治理目录 ${dirPath} 的入口文件 ${missing} 不存在`)
       continue
     }
-    out.push({ path: dirPath, entry, imports: strings(item.imports) })
+    out.push({ path: dirPath, entries, imports: strings(item.imports) })
   }
   return out
 }
