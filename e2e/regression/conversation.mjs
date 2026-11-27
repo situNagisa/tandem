@@ -18,7 +18,7 @@ import { chromium } from 'playwright'
 import { AxeBuilder } from '@axe-core/playwright'
 import WebSocket from 'ws'
 import { DESKTOP, HOST_ENTRY, MOBILE, ROOT, SMALL, listen, sleep } from './lib/common.mjs'
-import { createMockProvider } from './lib/mock-provider.mjs'
+import { createMockProvider, isTitleRequest, lastAnthropicUserText } from './lib/mock-provider.mjs'
 import {
   api,
   auditA11y,
@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240]
+export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -4199,6 +4199,155 @@ desktop('引用条目超过 4 条时限高在内部滚动，输入框与发送�
         return area.scrollTop + area.clientHeight >= area.scrollHeight - 1
       })
       assert.ok(atBottom, '新加条目后条目区没有滚到底')
+    })
+
+desktop('[CONV-20] 输出被上限截断时这一轮显示为出错：全思考/部分回答两种提示，不自动重试', async (page) => {
+      // 约定（供实现者对照）：错误行是消息流末尾的 [role="status"]（内含 [data-tip="回合出错"]）。
+      // 「本次输出全是思考、没有产生回答」的文案含上限值（128K / 128,000 / 128000）与「思考」，
+      // 不含「一部分」；「回答只输出了一部分」的文案含「一部分」；两条文案不相同。
+      // 这一轮结束、会话不在运行；假上游对同一条消息只收到 1 次请求（不自动重试）。
+      const created = await api(base, token, '/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          cwd: repo,
+          profileId: 'p-limit',
+          groupId: 'g-limit-c',
+          model: 'claude-sonnet-5-5',
+          title: '输出上限截断',
+        }),
+      })
+      await gotoSession(page, created.id)
+      await waitModelReady(page)
+      const box = page.locator('[aria-label="消息输入框"]').first()
+      const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
+      const capsuleText = async () => capsule.innerText().catch(() => '')
+
+      const before = provider.anthropicRequests.length
+      await box.fill('[#truncate-thinking] 请回答')
+      await box.press('Enter')
+      await capsule.waitFor({ state: 'visible', timeout: 30_000 })
+      await waitUntil('全思考截断错误行', async () => /思考/.test(await capsuleText()), 15_000)
+      const thinkingText = await capsuleText()
+      assert.match(thinkingText, /128\s*,?\s*000|128\s*K/i, `错误行没有写明上限值：${thinkingText}`)
+      assert.equal(thinkingText.includes('一部分'), false, `全思考场景不应说「一部分」：${thinkingText}`)
+      await waitUntil(
+        '回合结束',
+        async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
+        15_000,
+      )
+      const requests = provider.anthropicRequests
+        .slice(before)
+        .filter((body) => !isTitleRequest(body) && lastAnthropicUserText(body).includes('[#truncate-thinking]'))
+      assert.equal(requests.length, 1, '输出被截断后不应自动重试')
+
+      await box.fill('[#truncate-text] 请回答')
+      await box.press('Enter')
+      await waitUntil('部分回答错误行', async () => /一部分/.test(await capsuleText()), 20_000)
+      const partialText = await capsuleText()
+      assert.match(partialText, /128\s*,?\s*000|128\s*K/i, `错误行没有写明上限值：${partialText}`)
+      assert.notEqual(partialText, thinkingText, '两种截断情形的错误行文字相同')
+
+      // 截断只提示，不阻断后续对话。
+      await box.fill('继续正常聊天')
+      await box.press('Enter')
+      await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+    })
+
+desktop('[CONV-21] 被截断回复里的工具不执行，补「未执行」结果，后续消息正常处理', async (page) => {
+      // 约定（供实现者对照）：[#truncate-tool] 的 tool_use 输入在 JSON 中途被截断且
+      // stop_reason=max_tokens；该工具不执行（假上游想 touch 的标记文件不存在），工具结果文本
+      // 含「未执行」，同时出现截断错误行。历史里 tool_use 有配对的 isError tool_result；
+      // 之后普通消息正常回复，假上游校验 tool_use/tool_result 配对（不满足会 400）。
+      rmSync(provider.truncateToolMarker, { force: true })
+      const created = await api(base, token, '/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          cwd: repo,
+          profileId: 'p-limit',
+          groupId: 'g-limit-c',
+          model: 'claude-sonnet-5-5',
+          // 实现前万一执行了截断工具，bypass 让它立即跑完并暴露副作用，而不是卡在审批上。
+          permissionMode: 'bypassPermissions',
+          title: '输出上限截断工具',
+        }),
+      })
+      await gotoSession(page, created.id)
+      await waitModelReady(page)
+      const box = page.locator('[aria-label="消息输入框"]').first()
+      const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
+
+      await box.fill('[#truncate-tool] 请执行命令')
+      await box.press('Enter')
+      await capsule.waitFor({ state: 'visible', timeout: 30_000 })
+      await waitUntil(
+        '截断错误行',
+        async () => /截断/.test(await capsule.innerText().catch(() => '')),
+        15_000,
+      )
+      assert.equal(
+        existsSync(provider.truncateToolMarker),
+        false,
+        '被截断回复里的工具被执行了（标记文件存在）',
+      )
+      await page.getByText(/未执行/).first().waitFor({ state: 'attached', timeout: 10_000 })
+
+      // 历史：tool_use 后面是配对的 isError tool_result，内容写明截断 / 未执行。
+      const session = await api(base, token, `/api/sessions/${created.id}`)
+      const assistant = session.messages.find(
+        (message) => message.role === 'assistant' && message.content.some((block) => block.type === 'tool_use'),
+      )
+      assert.ok(assistant, '历史里没有保留被截断的 tool_use')
+      const toolUse = assistant.content.find((block) => block.type === 'tool_use')
+      const resultMessage = session.messages
+        .slice(session.messages.indexOf(assistant) + 1)
+        .find((message) => message.content.some((block) => block.type === 'tool_result' && block.toolUseId === toolUse.id))
+      const toolResult = resultMessage?.content.find(
+        (block) => block.type === 'tool_result' && block.toolUseId === toolUse.id,
+      )
+      assert.ok(toolResult, '被截断的 tool_use 没有配对的 tool_result')
+      assert.equal(toolResult.isError, true, '被截断的工具结果没有标记为错误')
+      assert.match(String(toolResult.content), /截断|未执行/)
+
+      const checksBefore = provider.pairing.checks
+      await box.fill('现在继续')
+      await box.press('Enter')
+      await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+      assert.ok(provider.pairing.checks > checksBefore, '后续请求没有经过 tool_use/tool_result 配对校验')
+      assert.equal(provider.pairing.errors, 0, '后续请求里的 tool_use/tool_result 配对不合法')
+    })
+
+desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，并提示实际使用的值', async (page) => {
+      // 约定（供实现者对照）：[#reject-max-tokens] 在模型上限 128K 的会话里，第一次请求
+      // 128000 被假上游以 `max_tokens: 128000 > 64000` 拒绝；自动用 64000 重试一次成功，
+      // 会话里出现提示，写明实际使用的值（含 64000 / 64K / 64,000）。假上游只收到两次请求。
+      const created = await api(base, token, '/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          cwd: repo,
+          profileId: 'p-limit',
+          groupId: 'g-limit-reject',
+          model: 'claude-sonnet-5-5',
+          title: '上游拒绝输出上限',
+        }),
+      })
+      await gotoSession(page, created.id)
+      await waitModelReady(page)
+      const before = provider.anthropicRequests.length
+      const box = page.locator('[aria-label="消息输入框"]').first()
+      await box.fill('[#reject-max-tokens] 请回答')
+      await box.press('Enter')
+      await page.getByText('已按上游上限重试成功。', { exact: true }).first().waitFor({ timeout: 30_000 })
+      await waitUntil(
+        '提示实际使用的输出上限',
+        async () => /64\s*,?\s*000|64\s*K/i.test(await page.locator('body').innerText()),
+        15_000,
+      )
+      const requests = provider.anthropicRequests
+        .slice(before)
+        .filter((body) => !isTitleRequest(body) && lastAnthropicUserText(body).includes('[#reject-max-tokens]'))
+      assert.equal(requests.length, 2, '上游拒绝后应只重试一次')
+      assert.equal(requests[0].max_tokens, 128000, '首次请求应使用模型输出上限')
+      assert.equal(requests[1].max_tokens, 64000, '重试应使用上游给出的最大值')
     })
 
 }

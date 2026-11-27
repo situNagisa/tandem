@@ -18,7 +18,7 @@ import { chromium } from 'playwright'
 import { AxeBuilder } from '@axe-core/playwright'
 import WebSocket from 'ws'
 import { DESKTOP, HOST_ENTRY, MOBILE, ROOT, SMALL, listen, sleep } from './lib/common.mjs'
-import { createMockProvider } from './lib/mock-provider.mjs'
+import { createMockProvider, isTitleRequest, lastAnthropicUserText } from './lib/mock-provider.mjs'
 import {
   api,
   auditA11y,
@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -97,6 +97,17 @@ async function usageRows(card) {
       }
     }),
   )
+}
+
+/** 打开分组编辑（分组行铅笔），返回编辑界面与「{模型} 的输出上限」输入框。 */
+async function openGroupLimitEditor(page, dialog, groupId, groupName) {
+  const card = dialog.locator(`[data-group-card="${groupId}"]`)
+  await card.waitFor({ timeout: 10_000 })
+  await card.getByRole('button', { name: `编辑分组 ${groupName}`, exact: true }).click()
+  const editor = dialog.locator('[data-group-editor]').first()
+  await editor.waitFor({ state: 'visible', timeout: 5_000 })
+  const input = (model) => editor.locator(`input[aria-label="${model} 的输出上限"]`).first()
+  return { editor, input, card }
 }
 
 export function register(checks, ctx) {
@@ -1789,5 +1800,135 @@ desktop('分组编辑：更换 Key 只改分组行显示的那个，没有 Key �
       await emptyEditor.getByRole('button', { name: '取消', exact: true }).click()
       await emptyEditor.waitFor({ state: 'hidden', timeout: 5_000 })
       await closeSettings(page)
+    })
+
+desktop('[MODEL-18] 分组编辑里设置模型的输出上限，保存后读回一致，新会话请求使用该值', async (page) => {
+      // 约定（供实现者对照）：设置 → 账号与模型 → 展开「输出上限账号」→ 点分组行铅笔
+      // 「编辑分组 上限编辑」；在「自定义单价」同一区域为每个已选模型提供输出上限输入框
+      // （token、正整数），aria-label 为「{模型} 的输出上限」；点「保存分组」写进该分组的
+      // ProfileGroupInput.modelCapabilities[model].maxOutputTokens。夹具 p-limit / g-limit-a。
+      // 假上游（Anthropic /v1/messages）记录请求体，断言新会话的这一轮 max_tokens=20000。
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
+      await accountRow.waitFor({ timeout: 10_000 })
+      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+
+      const opened = await openGroupLimitEditor(page, dialog, 'g-limit-a', '上限编辑')
+      const limitInput = opened.input('claude-sonnet-5-5')
+      await limitInput.waitFor({ state: 'visible', timeout: 5_000 })
+      await limitInput.fill('20000')
+      await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
+      await opened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
+
+      const saved = (await api(wsBase, token, '/api/workstation/profiles')).profiles
+        .find((item) => item.id === 'p-limit')
+        ?.groups?.find((item) => item.id === 'g-limit-a')
+      assert.equal(
+        saved?.modelCapabilities?.['claude-sonnet-5-5']?.maxOutputTokens,
+        20000,
+        '保存分组没有写入输出上限',
+      )
+
+      const reopened = await openGroupLimitEditor(page, dialog, 'g-limit-a', '上限编辑')
+      const reopenedInput = reopened.input('claude-sonnet-5-5')
+      await reopenedInput.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.equal(await reopenedInput.inputValue(), '20000', '重开分组编辑没有回显输出上限')
+      await reopened.editor.getByRole('button', { name: '取消', exact: true }).click()
+      await reopened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
+      await closeSettings(page)
+      await page.waitForTimeout(1500)
+
+      const created = await api(base, token, '/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          cwd: repo,
+          profileId: 'p-limit',
+          groupId: 'g-limit-a',
+          model: 'claude-sonnet-5-5',
+          title: '输出上限编辑',
+        }),
+      })
+      const before = provider.anthropicRequests.length
+      await gotoSession(page, created.id)
+      await waitModelReady(page)
+      const box = page.locator('[aria-label="消息输入框"]').first()
+      await box.fill('检查输出上限是否生效')
+      await box.press('Enter')
+      await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+      const requests = provider.anthropicRequests
+        .slice(before)
+        .filter((body) => !isTitleRequest(body) && lastAnthropicUserText(body).includes('检查输出上限是否生效'))
+      assert.ok(requests.length >= 1, '假上游没有收到这一轮请求')
+      assert.equal(requests[0].max_tokens, 20000, '新请求没有使用分组设置的输出上限')
+    })
+
+desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限，分组覆盖后两处同步', async (page) => {
+      // 约定（供实现者对照）：模型芯片打开的菜单里，当前模型那一行
+      // （[role="menuitem"][data-selected]）的可见文字或 tooltip（行内 hidden Tip 的文本，
+      // 用 textContent 读）出现「128K / 128,000 / 128000」；右栏上下文卡 [data-context-card]
+      // 里出现 [data-output-limit] 元素，文本同样带上限。分组覆盖为 20000 后两处都显示
+      // 20K/20,000/20000（夹具 p-limit，先看默认 g-limit-b=128K，再改成分组覆盖 20000）。
+      const created = await api(base, token, '/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          cwd: repo,
+          profileId: 'p-limit',
+          groupId: 'g-limit-b',
+          model: 'claude-sonnet-5-5',
+          title: '输出上限展示',
+        }),
+      })
+      await gotoSession(page, created.id)
+      await waitModelReady(page)
+      const box = page.locator('[aria-label="消息输入框"]').first()
+      await box.fill('展示输出上限')
+      await box.press('Enter')
+      await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+
+      const readMenuLimit = async () => {
+        await page.locator('button[aria-label^="选择模型"]').first().click()
+        const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+        await menu.waitFor()
+        const row = menu.locator('[role="menuitem"][data-selected]').first()
+        await row.waitFor({ timeout: 10_000 })
+        const text = await row.evaluate((el) => el.textContent ?? '')
+        await page.keyboard.press('Escape')
+        await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+        return text
+      }
+
+      const menuText = await readMenuLimit()
+      assert.match(menuText, /128\s*,?\s*000|128\s*K/i, `模型菜单当前行没有输出上限：${menuText}`)
+
+      if (!(await page.locator('[data-group]').count())) {
+        await page.getByRole('button', { name: '切换信息面板' }).first().click()
+      }
+      const contextCard = page.locator('[data-group="context"] [data-context-card]').first()
+      await contextCard.waitFor({ state: 'visible', timeout: 15_000 })
+      const limitLine = contextCard.locator('[data-output-limit]').first()
+      await limitLine.waitFor({ state: 'visible', timeout: 10_000 })
+      assert.match(await limitLine.innerText(), /128\s*,?\s*000|128\s*K/i, '会话信息里没有输出上限')
+
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
+      await accountRow.waitFor({ timeout: 10_000 })
+      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+      const opened = await openGroupLimitEditor(page, dialog, 'g-limit-b', '上限展示')
+      const input = opened.input('claude-sonnet-5-5')
+      await input.waitFor({ state: 'visible', timeout: 5_000 })
+      await input.fill('20000')
+      await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
+      await opened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
+      await closeSettings(page)
+      await page.waitForTimeout(1500)
+
+      await waitUntil('模型菜单显示 20K', async () => /20\s*,?\s*000|20\s*K/i.test(await readMenuLimit()), 20_000)
+      const updatedMenu = await readMenuLimit()
+      assert.doesNotMatch(updatedMenu, /128\s*,?\s*000|128\s*K/i, '覆盖后模型菜单仍显示 128K')
+      await waitUntil(
+        '会话信息显示 20K',
+        async () => /20\s*,?\s*000|20\s*K/i.test(await limitLine.innerText().catch(() => '')),
+        20_000,
+      )
     })
 }

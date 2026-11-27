@@ -934,6 +934,48 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       ],
       createdAt: Date.now() - 26_500,
     },
+    {
+      // MODEL-17…20 / CONV-20/21：输出上限。四个分组各自独立，避免用例之间互相改坏：
+      // g-limit-a 编辑上限、g-limit-b 展示上限、g-limit-c 截断流程、g-limit-reject 上游拒绝。
+      id: 'p-limit',
+      name: '输出上限账号',
+      kind: 'anthropic',
+      baseUrl: `http://127.0.0.1:${mockPort}`,
+      apiKey: 'reg-key-limit',
+      models: ['claude-sonnet-5-5', 'claude-sonnet-4-5'],
+      defaultModel: 'claude-sonnet-5-5',
+      groups: [
+        {
+          id: 'g-limit-a',
+          name: '上限编辑',
+          apiKey: 'reg-key-limit-a',
+          models: ['claude-sonnet-5-5'],
+          defaultModel: 'claude-sonnet-5-5',
+        },
+        {
+          id: 'g-limit-b',
+          name: '上限展示',
+          apiKey: 'reg-key-limit-b',
+          models: ['claude-sonnet-5-5'],
+          defaultModel: 'claude-sonnet-5-5',
+        },
+        {
+          id: 'g-limit-c',
+          name: '上限截断',
+          apiKey: 'reg-key-limit-c',
+          models: ['claude-sonnet-5-5', 'claude-sonnet-4-5'],
+          defaultModel: 'claude-sonnet-5-5',
+        },
+        {
+          id: 'g-limit-reject',
+          name: '上限拒绝',
+          apiKey: 'reg-key-limit-reject',
+          models: ['claude-sonnet-5-5'],
+          defaultModel: 'claude-sonnet-5-5',
+        },
+      ],
+      createdAt: Date.now() - 26_800,
+    },
   ]
 
   const common = {
