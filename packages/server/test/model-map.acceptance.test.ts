@@ -1,4 +1,4 @@
-// MODEL 模型映射表验收测试（product/models.md「模型映射表」一节，MODEL-9…MODEL-13）。
+// MODEL 模型映射表验收测试（product/features/model-map.md，MODEL-9…MODEL-13）。
 // 只通过公开入口断言：ProfileStore / effectiveProfile / streamChat（provider 构造上游请求体）/
 // resolvePriceForModel / builtinCapabilities / applyModelCapabilities / UsageStore / sessionUsageBreakdown。
 //

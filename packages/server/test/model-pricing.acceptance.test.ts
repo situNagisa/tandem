@@ -1,4 +1,4 @@
-// MODEL 价格验收测试（product/models.md「价格」一节，MODEL-1…MODEL-7）。
+// MODEL 价格验收测试（product/features/pricing.md，MODEL-1…MODEL-7）。
 // 只通过公开入口断言：resolvePriceForModel / priceForModel / costOfUsage / priceInfoFor /
 // UsageStore / effectiveProfile / sessionUsageBreakdown。
 //
