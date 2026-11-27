@@ -359,8 +359,9 @@ export function ChangeReviewPanel({ onClose }: { onClose: () => void }) {
     setSendingComments(false)
   }
 
+  // 失败时把错误交给确认框：由它显示服务端返回的原因，且不显示「已丢弃改动」。
   const doRevert = async () => {
-    if (!host || !sessionId || !revertTarget || reverting) return
+    if (!host || !sessionId || !revertTarget || reverting) return false
     setReverting(true)
     try {
       const result = await api.revertChanges(host, sessionId, [revertTarget.path])
@@ -370,16 +371,14 @@ export function ChangeReviewPanel({ onClose }: { onClose: () => void }) {
       setDiff(null)
       setRevertTarget(null)
       bumpChanges()
-      toast('已丢弃改动', 'success')
-    } catch (err) {
-      toast(err instanceof Error ? err.message : '丢弃改动失败', 'error')
+      return true
     } finally {
       setReverting(false)
     }
   }
 
   const doRevertAll = async () => {
-    if (!host || !sessionId || discardingAll || files.length === 0) return
+    if (!host || !sessionId || discardingAll || files.length === 0) return false
     setDiscardingAll(true)
     try {
       const result = await api.revertChanges(host, sessionId, files.map((f) => f.path))
@@ -389,9 +388,7 @@ export function ChangeReviewPanel({ onClose }: { onClose: () => void }) {
       setDiff(null)
       setDiscardAllOpen(false)
       bumpChanges()
-      toast('已丢弃全部改动', 'success')
-    } catch (err) {
-      toast(err instanceof Error ? err.message : '丢弃改动失败', 'error')
+      return true
     } finally {
       setDiscardingAll(false)
     }

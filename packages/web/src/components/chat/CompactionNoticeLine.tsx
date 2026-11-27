@@ -182,8 +182,9 @@ export function CompactionNoticeLine({
         confirmLabel="撤销压缩"
         successText="已恢复压缩前的上下文"
         onConfirm={async () => {
-          if (!hostId || !sessionId) return
+          if (!hostId || !sessionId) return false
           await undoCompaction(message.id, { hostId, sessionId })
+          return true
         }}
         onClose={() => setConfirmUndo(false)}
         testId="compaction-undo-confirm"

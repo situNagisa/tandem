@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { AlertTriangle, Undo2 } from 'lucide-react'
 import { Spinner } from './Spinner'
 import { useUiStore } from '../../store/useUiStore'
+import { runConfirmAction } from '../../lib/confirmAction'
 import { cn } from '../../lib/cn'
 import { Button } from './Button'
 import { Modal } from './Modal'
@@ -21,8 +22,8 @@ export interface ConfirmActionProps {
   danger?: boolean
   /** 覆盖默认的危险提示文案。 */
   dangerText?: string
-  /** 确认回调执行期间禁用按钮。 */
-  onConfirm: () => void | Promise<void>
+  /** 确认回调执行期间禁用按钮；返回 false 或抛错都算没做成，不显示成功文案。 */
+  onConfirm: () => void | boolean | Promise<void | boolean>
   onClose: () => void
   /** 文案给定时，确认后弹出提示；配合 undo 在提示里保留「撤销」N 秒。 */
   successText?: string
@@ -63,20 +64,7 @@ export function ConfirmAction({
     if (pending) return
     setPending(true)
     try {
-      await onConfirm()
-      onClose()
-      const text = successText ?? (undo ? '已完成' : undefined)
-      if (text) {
-        toast(text, 'success', {
-          ...(undo
-            ? {
-                actionLabel: undo.label ?? '撤销',
-                durationMs: Math.max(4, undo.seconds ?? 8) * 1000,
-                onClick: () => void undo.onUndo(),
-              }
-            : {}),
-        })
-      }
+      await runConfirmAction({ run: onConfirm, toast, successText, undo, onSuccess: onClose })
     } finally {
       setPending(false)
     }

@@ -34,8 +34,8 @@ export function CompactConfirmDialog() {
       confirmLabel="压缩上下文"
       successText="已开始压缩上下文"
       onConfirm={() => {
-        if (running) return
-        if (target) send([{ type: 'text', text: '/compact' }], target)
+        if (!target || running) return false
+        send([{ type: 'text', text: '/compact' }], target)
       }}
       onClose={() => openCompactConfirm(null)}
       testId="compact-confirm"

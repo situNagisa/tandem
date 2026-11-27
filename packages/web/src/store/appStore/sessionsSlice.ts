@@ -252,20 +252,11 @@ export function createSessionsSlice(
     undoCompaction: async (noticeId, target) => {
       const view = viewOf(target)
       const host = view ? getHost(view.hostId) : undefined
-      if (!view || !host) return false
-      if (view.running) {
-        toast('会话正在运行，结束后才能撤销压缩', 'error')
-        return false
-      }
-      try {
-        const session = await api.undoCompaction(host, view.sessionId, noticeId)
-        applySnapshot(view.hostId, session, [])
-        toast('已恢复压缩前的上下文', 'success')
-        return true
-      } catch (err) {
-        toast(err instanceof Error ? err.message : '撤销压缩失败', 'error')
-        return false
-      }
+      if (!view || !host) throw new Error('会话不存在，无法撤销压缩')
+      if (view.running) throw new Error('会话正在运行，结束后才能撤销压缩')
+      const session = await api.undoCompaction(host, view.sessionId, noticeId)
+      applySnapshot(view.hostId, session, [])
+      return true
     },
 
     setPermissionMode: async (mode, target) => {
