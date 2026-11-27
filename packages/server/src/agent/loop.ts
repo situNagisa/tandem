@@ -5,7 +5,7 @@ import type { SessionRecord } from '../types.js';
 import { errorMessage } from '../util/text.js';
 import { replayUnfinishedTools } from './resume.js';
 import { deliverSteerMessages } from '../host/turns.js';
-import { beginTurn, type TurnContext, type TurnOptions, type TurnResult } from './turn/context.js';
+import { prepareTurn, startTurn, type TurnContext, type TurnOptions, type TurnResult } from './turn/context.js';
 import { resolveRequestTarget } from './turn/route.js';
 import { openRequest, prepareRequest } from './turn/request-build.js';
 import { sendRequest } from './turn/request.js';
@@ -28,20 +28,21 @@ export async function runTurn(
 ): Promise<TurnResult> {
   const rt = host.ensureRuntime(rec.id);
   if (rt.running || rt.deleted) return { reason: 'error', error: '会话正在运行' };
-  const ctx = await beginTurn(host, rec, options);
+  const run = startTurn(host, rec, options);
   try {
+    const ctx = await prepareTurn(run);
     await runLoop(ctx);
   } catch (err) {
-    if (ctx.rt.interrupted || ctx.abort.signal.aborted) {
-      ctx.reason = 'interrupted';
+    if (run.rt.interrupted || run.abort.signal.aborted) {
+      run.reason = 'interrupted';
     } else {
-      ctx.reason = 'error';
-      ctx.errorText = errorMessage(err);
+      run.reason = 'error';
+      run.errorText = errorMessage(err);
     }
   } finally {
-    endTurn(ctx);
+    endTurn(run);
   }
-  return turnResult(ctx);
+  return turnResult(run);
 }
 
 /** 轮的主干：续跑、便宜直做，然后「一次请求 + 它的工具执行」重复，直到不再需要请求。 */
