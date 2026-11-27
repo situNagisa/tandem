@@ -10,6 +10,7 @@ import { withNetworkRetry } from '../retry.js';
 import { isContextLengthError } from '../../providers/http-error.js';
 import { KeysExhaustedError } from '../../key-rotation.js';
 import { noAvailableKeysError } from './keys.js';
+import { EFFORT_DROP_NO_DETAIL } from './notices.js';
 import { compactLine } from '../../host/compaction.js';
 import { broadcastMessageStart } from '../../host/commands.js';
 import { setAssistantMessage } from '../../run-state.js';
@@ -105,7 +106,7 @@ async function attemptAcrossKeys(
     const unavailable = host.keysUnavailableMessage(profileId, groupId, state.keyErrors);
     const status = (attemptError as { status?: unknown } | undefined)?.status;
     if (status === 429 || unavailable) {
-      throw new KeysExhaustedError(unavailable ?? errorMessage(attemptError ?? '额度不足'));
+      throw new KeysExhaustedError(unavailable !== undefined ? unavailable : errorMessage(attemptError));
     }
     throw attemptError;
   }
@@ -133,13 +134,13 @@ async function streamOnce(
     tools: ctx.tools,
     blocks: state.assistant.content,
     signal,
-    idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
+    idleTimeoutSec: host.config.idleTimeoutSec,
     maxOutputTokens: target.outputLimit.maxOutputTokens,
     effort: rec.effort,
     ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
     ...(target.retryCoolingKeys ? { includeCoolingKeys: true } : {}),
     onEffortDropped: (detail) => {
-      ctx.effortDropped = detail || '上游未返回错误详情';
+      ctx.effortDropped = detail !== '' ? detail : EFFORT_DROP_NO_DETAIL;
     },
     onBlockStart: (index, block) => {
       started.value = true;
@@ -173,6 +174,9 @@ function broadcastDelta(
   });
 }
 
+/** 占位消息之前没有可压缩的历史时，压缩失败的原因。 */
+const NO_COMPACTABLE_HISTORY = '占位消息之前没有可压缩的历史';
+
 type CompactRetry = { retried: true } | { retried: false; reason: string };
 
 /** 上下文超长：压掉占位消息之前的历史并重建请求；失败时带回原因。 */
@@ -202,7 +206,10 @@ async function compactBeforeRetry(
       })
     : undefined;
   if (!compacted) {
-    return { retried: false, reason: failure ?? '占位消息之前没有可压缩的历史' };
+    return {
+      retried: false,
+      reason: failure !== undefined ? failure : NO_COMPACTABLE_HISTORY,
+    };
   }
   ctx.autoCompacts += 1;
   assistant.content.length = 0;

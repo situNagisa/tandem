@@ -100,7 +100,7 @@ export interface StoredProfile {
 export interface HostConfig {
   hostId: string;
   token: string;
-  idleTimeoutSec?: number;
+  idleTimeoutSec: number;
   /** Host 重启后对未完成会话：自动继续（默认）/ 恢复为暂停等我确认。 */
   resumeOnRestart?: 'auto' | 'pause';
   /** 新会话默认分工（缺省 less）。 */

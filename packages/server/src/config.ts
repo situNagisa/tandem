@@ -25,6 +25,9 @@ import type {
 import { normalizeContextSettings } from './context-settings.js';
 import { normalizeDelegation, normalizeRoutingSettings } from './routing-settings.js';
 
+/** 上游请求的空闲超时（秒）：Host 配置缺省用它，工作站代理与内部单次请求也引用它。 */
+export const DEFAULT_IDLE_TIMEOUT_SEC = 180;
+
 export function tandemHome(): string {
   const fromEnv = process.env.TANDEM_HOME?.trim();
   return fromEnv ? path.resolve(fromEnv) : path.join(os.homedir(), '.tandem');
@@ -75,7 +78,7 @@ export function loadHostConfig(home = tandemHome()): HostConfig {
     idleTimeoutSec:
       typeof existing?.idleTimeoutSec === 'number' && Number.isFinite(existing.idleTimeoutSec) && existing.idleTimeoutSec > 0
         ? existing.idleTimeoutSec
-        : 180,
+        : DEFAULT_IDLE_TIMEOUT_SEC,
     resumeOnRestart: existing?.resumeOnRestart === 'pause' ? 'pause' : 'auto',
     defaultDelegation: normalizeDelegation(existing?.defaultDelegation) ?? 'less',
     ...(existing?.voice && typeof existing.voice === 'object' ? { voice: existing.voice } : {}),
