@@ -84,8 +84,8 @@ export function useContextBreakdown() {
   )
 
   useEffect(() => {
+    setOutputLimit(undefined)
     if (!hostId || !profileId || !model || model === 'auto') {
-      setOutputLimit(undefined)
       return
     }
     const host = useAppStore.getState().hosts.find((h) => h.id === hostId)

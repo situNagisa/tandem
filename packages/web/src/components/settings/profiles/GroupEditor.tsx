@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ModelCapabilities, ProviderKind } from '@tandem/protocol'
 import {
   ArrowDown,
@@ -55,6 +55,10 @@ function rowsFromDraft(draft: GroupDraft | undefined): ModelRow[] {
 
 function mapRowsFromDraft(draft: GroupDraft | undefined): ModelMapRow[] {
   return Object.entries(draft?.modelMap ?? {}).map(([name, upstream]) => ({ name, upstream }))
+}
+
+function longContextOf(draft: GroupDraft | undefined): 'auto' | '1m' | '200k' {
+  return draft?.longContext === undefined ? 'auto' : draft.longContext ? '1m' : '200k'
 }
 
 export function GroupEditor({
@@ -117,8 +121,49 @@ export function GroupEditor({
   /** 每个已选模型在官方模型表里的输出上限，用作输入框占位符；表里没有的模型不在其中。 */
   const [officialLimits, setOfficialLimits] = useState<Record<string, number>>({})
   const [longContext, setLongContext] = useState<'auto' | '1m' | '200k'>(
-    existing?.longContext === undefined ? 'auto' : existing.longContext ? '1m' : '200k',
+    longContextOf(existing),
   )
+
+  // 账号数据在编辑期间变化时，只把用户没改过的字段换成新值；改过的字段保留草稿。
+  const draftSignature = JSON.stringify(existing ?? null)
+  const lastDraft = useRef(existing)
+  useEffect(() => {
+    const prev = lastDraft.current
+    lastDraft.current = existing
+    if (!existing) return
+    if (JSON.stringify(prev ?? null) === draftSignature) return
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+    if (same(name, prev?.name ?? '')) setName(existing.name)
+    if (same(kind, prev?.kind ?? profileKind)) setKind(existing.kind)
+    if (same(baseUrl, prev?.baseUrl ?? '')) setBaseUrl(existing.baseUrl)
+    if (same(rows, rowsFromDraft(prev))) setRows(rowsFromDraft(existing))
+    if (same(mapRows, mapRowsFromDraft(prev))) setMapRows(mapRowsFromDraft(existing))
+    if (same(defaultModel, prev?.defaultModel ?? '')) setDefaultModel(existing.defaultModel)
+    if (same(fallbackIds, prev?.fallbackGroupIds ?? [])) {
+      setFallbackIds(existing.fallbackGroupIds ?? [])
+    }
+    if (same(multiplier, String(prev?.multiplier ?? 1))) {
+      setMultiplier(String(existing.multiplier ?? 1))
+    }
+    if (same(price, prev?.price ?? {})) setPrice(structuredClone(existing.price ?? {}))
+    if (same(longContext, longContextOf(prev))) setLongContext(longContextOf(existing))
+    setCaps((current) => {
+      const next = structuredClone(existing.modelCapabilities ?? {})
+      const models = new Set([
+        ...Object.keys(current),
+        ...Object.keys(prev?.modelCapabilities ?? {}),
+      ])
+      for (const model of models) {
+        if (same(current[model], prev?.modelCapabilities?.[model])) continue
+        const item = current[model]
+        if (item) next[model] = item
+        else delete next[model]
+      }
+      return next
+    })
+    // 只在服务端草稿内容变化时合并，避免用户正在输入时被其它重渲染覆盖。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftSignature])
 
   const enterKeyEdit = () => {
     setEditingKey(true)
