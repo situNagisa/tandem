@@ -556,6 +556,22 @@ const DECISIONS = [
     need: [/TOUR_PILL_AUTO_HIDE_MS = 30_000/, /autoMode !== 'tour'/, /markChangelogSeen\(\)/],
   },
   {
+    id: 'no-silent-default',
+    source: '2026-11-27 产品所有者原话：「不允许这种默认的操作，有问题应该及时爆出来，而不是应该静默……除非设计上有写明，否则都不应该静默」',
+    decision:
+      '查不到/解析不出/对不上时显式失败，不用默认值兜过去：静默兜底点走 assertNoSilentDefault，回归与检查以 TANDEM_STRICT_DEFAULTS=1 运行，问题在检查里炸出来；规格写明的例外要带来源标记',
+    files: [
+      'packages/server/src/strict.ts',
+      'packages/server/src/providers/capabilities.ts',
+      'scripts/check.mjs',
+    ],
+    need: [
+      /export function assertNoSilentDefault/,
+      /assertNoSilentDefault\('映射后的模型查不到输出上限'/,
+      /TANDEM_STRICT_DEFAULTS: '1'/,
+    ],
+  },
+  {
     id: 'profile-group-single-key',
     source: '反馈1323#02（2026-11-11 原话「每个分组只会有一个key，不需要拖动」）',
     decision:
