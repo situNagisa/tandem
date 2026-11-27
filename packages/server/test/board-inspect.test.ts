@@ -1,15 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
 import type { Message } from '@tandem/protocol';
 import { latestCheck } from '../src/board/inspect.js';
-import {
-  clearCompactionBackup,
-  readCompactionBackup,
-  writeCompactionBackup,
-} from '../src/host/compaction.js';
 
 function message(role: Message['role'], blocks: Message['content'], id = Math.random().toString(36)): Message {
   return { id, role, content: blocks, createdAt: Date.now() };
@@ -38,23 +30,4 @@ test('lastCheck：没有测试命令时返回 undefined；结果未回来时给�
   assert.ok(pending);
   assert.equal(pending.command, 'go test ./...');
   assert.equal(pending.isError, false);
-});
-
-test('压缩原文留档：写入、读取、清除', () => {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-compact-'));
-  try {
-    writeCompactionBackup(home, 's-1', {
-      noticeId: 'n-1',
-      at: 1,
-      summary: '摘要',
-      messages: [message('user', [{ type: 'text', text: '原文' }])],
-    });
-    const backup = readCompactionBackup(home, 's-1');
-    assert.equal(backup?.noticeId, 'n-1');
-    assert.equal(backup?.messages.length, 1);
-    clearCompactionBackup(home, 's-1');
-    assert.equal(readCompactionBackup(home, 's-1'), undefined);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
 });

@@ -5,11 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { SessionStore } from '../src/store.js';
 import type { SessionRecord } from '../src/types.js';
-import {
-  sessionTurns,
-  tailMessages,
-  truncateLargeToolOutputs,
-} from '../src/host/message-paging.js';
+import { tailMessages, truncateLargeToolOutputs } from '../src/host/message-paging.js';
+import { turnMarks } from '../src/conversation/index.js';
 import type { Message } from '@tandem/protocol';
 
 function message(id: string, text: string): Message {
@@ -110,7 +107,7 @@ test('超大工具输出只保留首尾并记录省略字节', () => {
 
 test('轮次大纲只取用户消息前 80 字', () => {
   const long = '第一行 ' + '很长的内容'.repeat(30);
-  const turns = sessionTurns([
+  const turns = turnMarks([
     message('u1', long),
     { id: 'a1', role: 'assistant', createdAt: 2, content: [{ type: 'text', text: '回答' }] },
     { id: 'u2', role: 'user', createdAt: 3, content: [{ type: 'tool_result', toolUseId: 'x', content: 'out' }] },
