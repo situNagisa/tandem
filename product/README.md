@@ -29,8 +29,10 @@ Tandem 是一个**工作站服务**：跑在一台服务器上；用户用客户
 | 价格 | [features/pricing.md](features/pricing.md) | MODEL | 已确认 |
 | 模型映射表 | [features/model-map.md](features/model-map.md) | MODEL | 已确认 |
 | 分组编辑 | [features/group-edit.md](features/group-edit.md) | MODEL | 已确认 |
+| 输出上限 | [features/output-limit.md](features/output-limit.md) | MODEL、CONV | 已确认 |
 | 引用回复 | [features/quote-reply.md](features/quote-reply.md) | CONV | 已确认 |
 | 运行中发送 | [features/send-while-running.md](features/send-while-running.md) | CONV | 已确认 |
+| 回复原样回传 | [features/history-replay.md](features/history-replay.md) | CONV、MODEL | 已确认 |
 | 会话图（右栏） | [features/session-graph.md](features/session-graph.md) | TREE | 草稿 |
 | 侧栏：一棵树一行 | [features/session-sidebar.md](features/session-sidebar.md) | TREE | 草稿 |
 | 子代理与分叉 | [features/subagent-fork.md](features/subagent-fork.md) | TREE | 草稿 |
