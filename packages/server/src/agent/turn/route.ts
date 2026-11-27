@@ -7,7 +7,7 @@ import type { TurnContext } from './context.js';
 import { chooseAutoRoute, judgeDifficulty, routeSignalsOf } from '../../model-routing.js';
 import { missingOutputLimitMessage, outputLimitFor } from '../../model/index.js';
 import { handoffSettings } from '../../handoff.js';
-import { KeysExhaustedError } from '../../key-rotation.js';
+import { noAvailableKeysError } from './keys.js';
 import { appendNotice } from '../../host/commands.js';
 
 /** 一次模型请求用的账号、分组、模型与上限。 */
@@ -57,9 +57,7 @@ export async function resolveRequestTarget(ctx: TurnContext): Promise<ResolveOut
       ctx.reason = 'interrupted';
       return { kind: 'break' };
     }
-    throw new KeysExhaustedError(
-      host.keysUnavailableMessage(requestProfileId, requestGroupId) ?? '当前账号没有配置 API Key',
-    );
+    throw noAvailableKeysError(host, rec, requestProfileId, requestGroupId);
   }
   // 预算到达阻止阈值：先尝试交接（allow-once / 用户已选继续当前分组时跳过，仍按原逻辑放行）
   const budgetBypassed = rt.budgetAllowOnce || rec.handoffBypass?.includes('budget') === true;

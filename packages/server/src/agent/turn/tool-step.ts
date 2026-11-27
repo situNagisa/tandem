@@ -11,6 +11,7 @@ import { broadcastMessageEnd, broadcastMessageStart } from '../../host/commands.
 import { deliverSteerMessages } from '../../host/turns.js';
 import { noteMessageCompleted } from '../../run-state.js';
 import { toolTiming } from '../timing.js';
+import { hasPendingSteer, pendingSteerIndex } from './steer.js';
 
 export async function runToolStep(
   ctx: TurnContext,
@@ -97,17 +98,12 @@ function appendToolMessage(
     ...(durationMs !== undefined ? { toolDurationMs: durationMs } : {}),
   };
   // 工具结果排在待送达的插队消息之前：下一次请求里 tool_result 在前、插队文本紧随其后
-  const pendingSteerIndex = rec.messages.findIndex((message) => message.delivery === 'pending-steer');
-  if (pendingSteerIndex >= 0) rec.messages.splice(pendingSteerIndex, 0, toolMessage);
+  const pendingIndex = pendingSteerIndex(rec);
+  if (pendingIndex >= 0) rec.messages.splice(pendingIndex, 0, toolMessage);
   else rec.messages.push(toolMessage);
   broadcastMessageStart(host, rec, toolMessage);
   broadcastMessageEnd(host, rec, toolMessage);
   host.store.markDirty(rec.id, true);
   host.broadcastSummary(rec);
   noteMessageCompleted(host, rec, toolMessage.id, 'model');
-}
-
-/** 待送达的插队消息：它们还不参与模型请求，本步结束后才送达。 */
-export function hasPendingSteer(rec: TurnContext['rec']): boolean {
-  return rec.messages.some((message) => message.delivery === 'pending-steer');
 }

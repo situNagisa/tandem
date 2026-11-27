@@ -12,6 +12,7 @@ import { routingSettingsOf, recordRouteSavings } from '../../model-routing.js';
 import { broadcastMessageEnd, broadcastMessageStart } from '../../host/commands.js';
 import { deliverSteerMessages } from '../../host/turns.js';
 import { noteMessageCompleted } from '../../run-state.js';
+import { pendingSteerIndex } from './steer.js';
 import { requestTiming } from '../timing.js';
 
 /** 请求结束后的落账与下发；`continue` 表示本轮继续下一步，`break` 表示结束本轮。 */
@@ -209,7 +210,7 @@ function closeOrphanedSteer(ctx: TurnContext, assistant: Message): void {
       isError: true,
     })),
   );
-  const pendingIndex = ctx.rec.messages.findIndex((message) => message.delivery === 'pending-steer');
+  const pendingIndex = pendingSteerIndex(ctx.rec);
   if (pendingIndex >= 0) ctx.rec.messages.splice(pendingIndex, 0, orphanMessage);
   else ctx.rec.messages.push(orphanMessage);
   broadcastMessageStart(ctx.host, ctx.rec, orphanMessage);

@@ -9,6 +9,7 @@ import { type RequestState, type StreamResult, applyMessages, applySystem } from
 import { withNetworkRetry } from '../retry.js';
 import { isContextLengthError } from '../../providers/http-error.js';
 import { KeysExhaustedError } from '../../key-rotation.js';
+import { noAvailableKeysError } from './keys.js';
 import { compactLine } from '../../host/compaction.js';
 import { broadcastMessageStart } from '../../host/commands.js';
 import { setAssistantMessage } from '../../run-state.js';
@@ -54,7 +55,12 @@ export async function sendRequest(
           throw err;
         }
         state.contextRetryUsed = true;
-        if (!(await compactBeforeRetry(ctx, target, state))) throw err;
+        const retried = await compactBeforeRetry(ctx, target, state);
+        if (!retried.retried) {
+          throw new Error(
+            `上下文超长，自动压缩失败：${retried.reason}。原始错误：${errorMessage(err)}（会话 ${ctx.rec.id}）`,
+          );
+        }
       }
     }
   } catch (err) {
@@ -73,9 +79,7 @@ async function attemptAcrossKeys(
   state.keyErrors.clear();
   const attemptKeys = host.keyCandidates(profileId, groupId, keyOptions);
   if (attemptKeys.candidates.length === 0) {
-    throw new KeysExhaustedError(
-      host.keysUnavailableMessage(profileId, groupId) ?? '当前账号没有可用的 API Key',
-    );
+    throw noAvailableKeysError(host, ctx.rec, profileId, groupId);
   }
   let attemptError: unknown;
   // 同组多 Key：按策略逐个尝试；仅在尚未输出任何 token 时透明重试
@@ -105,9 +109,7 @@ async function attemptAcrossKeys(
     }
     throw attemptError;
   }
-  throw new KeysExhaustedError(
-    host.keysUnavailableMessage(profileId, groupId) ?? '当前账号没有可用的 API Key',
-  );
+  throw noAvailableKeysError(host, ctx.rec, profileId, groupId);
 }
 
 async function streamOnce(
@@ -171,17 +173,20 @@ function broadcastDelta(
   });
 }
 
-/** 上下文超长：压掉占位消息之前的历史，重建请求；返回是否压缩成功。 */
+type CompactRetry = { retried: true } | { retried: false; reason: string };
+
+/** 上下文超长：压掉占位消息之前的历史并重建请求；失败时带回原因。 */
 async function compactBeforeRetry(
   ctx: TurnContext,
   target: RequestTarget,
   state: RequestState,
-): Promise<boolean> {
+): Promise<CompactRetry> {
   const { host, rec, abort } = ctx;
   const { assistant, built } = state;
   // 进行中的 assistant 占位留在压缩结果之后，只压缩它之前的历史。
   const index = rec.messages.findIndex((m) => m.id === assistant.id);
   const previous = index > 0 ? rec.messages[index - 1] : undefined;
+  let failure: string | undefined;
   const compacted = previous
     ? await compactLine(host, rec, {
         model: target.model,
@@ -191,9 +196,14 @@ async function compactBeforeRetry(
         upToMessageId: previous.id,
         ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
         signal: abort.signal,
-      }).catch(() => undefined)
+      }).catch((err) => {
+        failure = errorMessage(err);
+        return undefined;
+      })
     : undefined;
-  if (!compacted) return false;
+  if (!compacted) {
+    return { retried: false, reason: failure ?? '占位消息之前没有可压缩的历史' };
+  }
   ctx.autoCompacts += 1;
   assistant.content.length = 0;
   applySystem(ctx, built);
@@ -202,7 +212,7 @@ async function compactBeforeRetry(
   host.setContext(rec, built.estimate, false);
   broadcastMessageStart(host, rec, assistant);
   setAssistantMessage(host, rec, assistant.id);
-  return true;
+  return { retried: true };
 }
 
 async function handleRequestError(
