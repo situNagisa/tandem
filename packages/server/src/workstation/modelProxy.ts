@@ -237,6 +237,7 @@ export async function streamAccountModel(
         signal,
         idleTimeoutSec: input.idleTimeoutSec ?? 180,
         maxTokens: input.maxTokens || 8192,
+        ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.longContext ? { longContext: true } : {}),
         onRateLimit: (info) => {
@@ -269,6 +270,7 @@ export async function streamAccountModel(
         usage: response.usage satisfies Usage,
         ...(response.stopReason ? { stopReason: response.stopReason } : {}),
         ...(response.maxTokens ? { maxTokens: response.maxTokens } : {}),
+        ...(response.limitCorrected ? { limitCorrected: response.limitCorrected } : {}),
         ...(key ? { keyId: key.id } : {}),
         costUsd,
       });

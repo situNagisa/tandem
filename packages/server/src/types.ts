@@ -65,6 +65,8 @@ export interface StoredProfileGroup {
   fallbackGroupIds?: string[];
   /** 模型映射表：模型名 → 发给上游的模型 id；表外的模型原样发送。 */
   modelMap?: Record<string, string>;
+  /** 拉取模型列表时上游上报的单次输出上限（模型名 → max_tokens）。 */
+  reportedLimits?: Record<string, number>;
 }
 
 /** 持久化的账号：apiKey 只存在本机 profiles.json 中，永不下发。 */
@@ -82,6 +84,8 @@ export interface StoredProfile {
   price?: Record<string, UnitPrice>;
   /** 分组模型映射表经 effectiveProfile 填入的运行时值（不落盘）；只用于发请求时替换 model。 */
   modelMap?: Record<string, string>;
+  /** 分组上报的单次输出上限经 effectiveProfile 填入的运行时值（模型名 → max_tokens）。 */
+  reportedLimits?: Record<string, number>;
   modelCapabilities?: Record<string, ModelCapabilities>;
   groups?: StoredProfileGroup[];
   createdAt: number;

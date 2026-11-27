@@ -11,6 +11,7 @@ import type {
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
 import { streamChat } from '../providers/index.js';
+import { maxOutputTokensFor } from '../providers/capabilities.js';
 import { truncatedByLimit } from '../providers/output-limit.js';
 import { executeTool } from '../tools/index.js';
 import { isReadOnlySubagentInput } from '../tools/task.js';
@@ -116,6 +117,8 @@ export async function runTurn(
   let loopCompleted = false;
   let effortDropped: string | undefined;
   let effortNoticeShown = false;
+  // 上游按最大值纠正过输出上限：本轮出一条提示，写明实际使用的值（同进程后续请求直接用该值）。
+  let limitCorrected: number | undefined;
   // 单轮内最多自动压缩两次，避免在极端历史下反复请求压缩模型
   let autoCompacts = 0;
   // 单轮内最多交接三次，避免备用分组也不可用时无限切换
@@ -458,6 +461,12 @@ export async function runTurn(
                       signal: abort.signal,
                       idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
                       maxTokens: MAX_TOKENS,
+                      maxOutputTokens: maxOutputTokensFor(
+                        candidate.profile.kind,
+                        model,
+                        candidate.profile.modelCapabilities,
+                        candidate.profile.reportedLimits?.[model],
+                      ).maxOutputTokens,
                       effort: rec.effort,
                       ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
                       ...(retryCoolingKeys ? { includeCoolingKeys: true } : {}),
@@ -499,6 +508,7 @@ export async function runTurn(
                     });
                     host.markKeySuccess(requestProfileId, requestGroupId, candidate.keyId);
                     usedKeyId = candidate.keyId;
+                    if (attempt.limitCorrected) limitCorrected = attempt.limitCorrected;
                     return attempt;
                   } catch (err) {
                     attemptError = err;
@@ -706,6 +716,21 @@ export async function runTurn(
         host.refreshQuota(rec);
       }
 
+      // 回复被输出上限截断（CONV-20）：本轮按出错结束。全是思考、没有回答时补一段说明，
+      // 让这一轮 assistant 消息非空——思考块不回传给模型，空消息会被丢掉，
+      // 前后两条用户消息会被合并成一条。
+      const truncated = !!result && truncatedByLimit(result.stopReason);
+      const truncatedMaxTokens = truncated ? (result!.maxTokens ?? MAX_TOKENS) : 0;
+      const truncatedPartial = truncated
+        ? assistant.content.some((b) => (b.type === 'text' && b.text.trim()) || b.type === 'tool_use')
+        : false;
+      if (truncated && !truncatedPartial) {
+        assistant.content.push({
+          type: 'text',
+          text: `回复到达输出上限（${truncatedMaxTokens} tokens）被截断：本次输出全部是思考，没有产生回答`,
+        });
+      }
+
       // 无论成功失败都下发最终消息（失败时可能是部分内容）；成功时带上本次用量
       host.hub.broadcastSession(rec.id, {
         type: 'message_end',
@@ -726,6 +751,13 @@ export async function runTurn(
         effortNoticeShown = true;
         host.appendNotice(rec, `上游拒绝了思考参数：${effortDropped}（本轮已去掉思考参数后重试）`);
       }
+      if (result && limitCorrected !== undefined) {
+        host.appendNotice(
+          rec,
+          `上游限制单次输出为 ${limitCorrected} tokens，本次已按此值重试。`,
+        );
+        limitCorrected = undefined;
+      }
       // 用量落账后检查预算；notice 放在本轮回复之后，避免打断输出顺序
       if (result) {
         host.observeBudgets(rec);
@@ -734,8 +766,7 @@ export async function runTurn(
 
       // 回复被输出上限截断：工具参数可能残缺，不执行；补错误 tool_result 保持历史有效，
       // 然后按请求失败结束本轮（界面显示错误行），而不是当成正常完成。
-      if (result && truncatedByLimit(result.stopReason)) {
-        const maxTokens = result.maxTokens ?? MAX_TOKENS;
+      if (truncated) {
         const truncatedToolUses = assistant.content.filter((b) => b.type === 'tool_use');
         if (truncatedToolUses.length > 0) {
           const orphanMessage: Message = {
@@ -762,13 +793,13 @@ export async function runTurn(
           });
           host.store.markDirty(rec.id, true);
           host.broadcastSummary(rec);
+          // 工具卡默认折叠：把「未执行」如实告诉用户（CONV-21）。
+          host.appendNotice(rec, '输出在上限处被截断，工具调用未执行。');
         }
-        const partial = assistant.content.some(
-          (b) => (b.type === 'text' && b.text.trim()) || b.type === 'tool_use',
-        );
+        const partial = truncatedPartial;
         reason = 'error';
         errorText =
-          `回复到达输出上限（${maxTokens} tokens）被截断：` +
+          `回复到达输出上限（${truncatedMaxTokens} tokens）被截断：` +
           (partial ? '回答只输出了一部分' : '本次输出全部是思考，没有产生回答');
         break;
       }

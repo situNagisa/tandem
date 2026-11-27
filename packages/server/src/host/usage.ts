@@ -306,7 +306,9 @@ export async function modelCapabilities(host: Host, profileId: string,
     model: string): Promise<ModelInfo | undefined> {
   const profile = host.profileFor(profileId, groupId);
   if (!profile || !model) return undefined;
-  const key = `${profileId}:${groupId ?? ''}:${model}`;
+  // 覆盖/上报值变化时换 key：保存分组后模型菜单与会话信息立刻读到新的输出上限（MODEL-19）。
+  const overrideSig = JSON.stringify([profile.modelCapabilities ?? null, profile.reportedLimits ?? null]);
+  const key = `${profileId}:${groupId ?? ''}:${model}:${overrideSig}`;
   const cached = host.capabilityCache.get(key);
   if (cached && Date.now() - cached.at < 5 * 60_000) return { ...cached.info };
 
@@ -320,11 +322,12 @@ export async function modelCapabilities(host: Host, profileId: string,
       groupId,
     });
     const found = result.ok ? result.models.find((m) => m.id === model) : undefined;
-    if (found) info = { ...found };
+    // 列表里的能力（含输出上限与来源）已经按当前分组覆盖解析过；列表不可用时才用内置表兜底。
+    info = found ? { ...found } : applyModelCapabilities({ id: model }, profile.kind, profile.modelCapabilities);
   } catch {
     // provider 列表不可用：仍返回内置能力
+    info = applyModelCapabilities({ id: model }, profile.kind, profile.modelCapabilities);
   }
-  info = applyModelCapabilities(info, profile.kind, profile.modelCapabilities);
   host.capabilityCache.set(key, { at: Date.now(), info: { ...info } });
   return info;
 }

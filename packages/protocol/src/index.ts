@@ -34,6 +34,8 @@ export interface ModelCapabilities {
   longContext?: LongContextCapability;
   /** 上下文相关提示（如 Haiku 5.5 超过 100K token 的提示按更高价格计费）。 */
   contextNote?: string;
+  /** 单次输出上限（思考与回答合计）；账号/分组里手动覆盖该型号的默认值。 */
+  maxOutputTokens?: number;
 }
 
 /** 每百万 token 的单价（美元）。输入/输出必填；缓存读写缺省时按协议倍率折算。 */
@@ -120,8 +122,10 @@ export interface ProfileGroup {
   fallbackGroupIds?: string[];
   /** 模型映射表：模型名（界面显示的名字）→ 发给上游的模型 id；没收录的模型原样发送。 */
   modelMap?: Record<string, string>;
+  /** 拉取模型列表时上游上报的单次输出上限（模型名 → max_tokens），保存后请求时直接用。 */
+  reportedLimits?: Record<string, number>;
 }
-export interface ProfileGroupInput { id?: string; name: string; kind?: ProviderKind; apiKey?: string; /** 旧的单 Key 字段，等价于 apiKeys=[{apiKey}] */ apiKeys?: ProfileKeyInput[]; keyStrategy?: KeyStrategy; baseUrl?: string; models: string[]; defaultModel: string; multiplier?: number; price?: Record<string, UnitPrice>; modelCapabilities?: Record<string, ModelCapabilities>; longContext?: boolean; fallbackGroupIds?: string[]; modelMap?: Record<string, string> }
+export interface ProfileGroupInput { id?: string; name: string; kind?: ProviderKind; apiKey?: string; /** 旧的单 Key 字段，等价于 apiKeys=[{apiKey}] */ apiKeys?: ProfileKeyInput[]; keyStrategy?: KeyStrategy; baseUrl?: string; models: string[]; defaultModel: string; multiplier?: number; price?: Record<string, UnitPrice>; modelCapabilities?: Record<string, ModelCapabilities>; longContext?: boolean; fallbackGroupIds?: string[]; modelMap?: Record<string, string>; reportedLimits?: Record<string, number> }
 /** 余额查询平台：auto 按 baseUrl 识别已知平台；none 关闭；custom 用 url/path。 */
 export type BalancePlatform =
   | 'auto'
@@ -657,6 +661,10 @@ export interface ModelInfo {
   effortNote?: string; // 该协议下的生效说明（如中转是否透传）
   longContext?: LongContextCapability; // 支持 1M 上下文时菜单显示 200K / 1M 开关
   contextNote?: string; // 上下文提示（如 Haiku 5.5 超 100K 价更高）
+  /** 单次输出上限（思考与回答合计）。 */
+  maxOutputTokens?: number;
+  /** 输出上限的来源：分组/账号覆盖、上游模型列表上报、官方表、保守默认值。 */
+  maxOutputTokensSource?: 'override' | 'provider' | 'official' | 'default';
 }
 /** 官方单价（每百万 token 美元）；缓存价逐型号收录，缺省时按协议倍率折算。 */
 export interface ModelPriceInfo {
@@ -1497,6 +1505,8 @@ export interface WorkspaceModelProxyInput {
   messages: Message[];
   tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
   maxTokens: number;
+  /** 主机按模型能力解析的单次输出上限；缺省回落到 maxTokens（MODEL-20）。 */
+  maxOutputTokens?: number;
   effort?: ReasoningEffort;
   /** 会话选了 1M 上下文：provider 按型号能力决定是否加 beta 头（原生 1M 不需要）。 */
   longContext?: boolean;
@@ -1511,7 +1521,7 @@ export type WorkspaceModelProxyEvent =
   | { type: 'tool_input'; index: number; partialJson: string }
   | { type: 'rate_limit'; info: Record<string, unknown>; keyId?: string }
   | { type: 'effort_dropped'; detail?: string }
-  | { type: 'done'; usage: Usage; stopReason?: string; maxTokens?: number; keyId?: string; costUsd?: number }
+  | { type: 'done'; usage: Usage; stopReason?: string; maxTokens?: number; limitCorrected?: number; keyId?: string; costUsd?: number }
   | { type: 'error'; message: string };
 
 // GET    /api/workstation/status                    -> WorkstationPublicStatus（公开）

@@ -10,6 +10,7 @@ import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
 import type { StreamRequest, StreamResult } from './types.js';
 import { openaiReasoningEffort } from './capabilities.js';
+import { allowedMaxTokens, correctedLimitFor, correctedLimitKey, rememberCorrectedLimit } from './output-limit.js';
 
 type AnyRecord = Record<string, any>;
 
@@ -107,12 +108,18 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     stream: true,
     stream_options: { include_usage: true },
   };
+  // 输出上限与思考档位无关（MODEL-20）：用模型能力解析出的单次输出上限，缺省才回落到 maxTokens。
+  const requestedMaxTokens = req.maxOutputTokens ?? req.maxTokens;
+  // 同一进程内被上游纠正过的值直接用，避免每次先挨一次 400。
+  const limitKey = correctedLimitKey(req.profile, req.groupId, req.model);
+  const remembered = correctedLimitFor(limitKey);
+  const maxTokens = remembered && remembered < requestedMaxTokens ? remembered : requestedMaxTokens;
   // 新版 OpenAI 推理模型使用 max_completion_tokens；兼容接口仍用 max_tokens
-  if (req.profile.kind === 'openai' && /^(o[1-9]|gpt-5|gpt-6)/i.test(req.model)) {
-    body.max_completion_tokens = req.maxTokens;
-  } else {
-    body.max_tokens = req.maxTokens;
-  }
+  const limitField =
+    req.profile.kind === 'openai' && /^(o[1-9]|gpt-5|gpt-6)/i.test(req.model)
+      ? 'max_completion_tokens'
+      : 'max_tokens';
+  body[limitField] = maxTokens;
   const reasoningEffort = openaiReasoningEffort(
     req.profile.kind,
     req.model,
@@ -168,6 +175,22 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
             return next;
           },
         },
+        // 输出上限超过中转/上游的型号上限：按错误里给出的允许值（解析不到就减半）重试一次。
+        {
+          applies: (res, body) =>
+            res.status === 400 &&
+            (typeof body.max_tokens === 'number' || typeof body.max_completion_tokens === 'number') &&
+            /max_tokens|max_completion_tokens|output tokens|maximum.*output/i.test(res.text),
+          drop: (body, rejected) => {
+            const next = { ...body };
+            if (typeof next.max_tokens === 'number') {
+              next.max_tokens = allowedMaxTokens(rejected.text, next.max_tokens);
+            } else {
+              next.max_completion_tokens = allowedMaxTokens(rejected.text, next.max_completion_tokens);
+            }
+            return next;
+          },
+        },
       ],
     });
     if (!sent.res.ok) {
@@ -182,7 +205,7 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     }
     const limit = parseRateLimitHeaders('openai', sent.res.headers);
     if (limit) req.onRateLimit?.(limit);
-    return sent.res;
+    return sent;
   };
 
   const usage: Usage = { inputTokens: 0, outputTokens: 0 };
@@ -191,6 +214,8 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
   let thinkingIndex = -1;
   const toolStates = new Map<number, { blockIndex: number; args: string }>();
   let stopReason: string | undefined;
+  let effectiveMaxTokens = maxTokens;
+  let limitCorrected: number | undefined;
 
   const ensureText = (): number => {
     if (textIndex < 0) {
@@ -226,7 +251,14 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
   };
 
   try {
-    const res = await send(body);
+    const sent = await send(body);
+    const res = sent.res;
+    const sentLimit = sent.body[limitField];
+    effectiveMaxTokens = typeof sentLimit === 'number' ? sentLimit : maxTokens;
+    if (effectiveMaxTokens !== maxTokens) {
+      rememberCorrectedLimit(limitKey, effectiveMaxTokens);
+      limitCorrected = effectiveMaxTokens;
+    }
     for await (const ev of readSse(res, idle.reset)) {
       if (ev.data === '[DONE]') break;
       let json: AnyRecord;
@@ -302,7 +334,12 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     finishToolInputs();
   }
 
-  return { usage, stopReason, maxTokens: req.maxTokens };
+  return {
+    usage,
+    stopReason,
+    maxTokens: effectiveMaxTokens,
+    ...(limitCorrected ? { limitCorrected } : {}),
+  };
 }
 
 /** 验证 key：发一条极小请求。 */

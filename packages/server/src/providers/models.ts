@@ -169,6 +169,8 @@ async function listAnthropic(baseUrl: string, apiKey: string, signal: AbortSigna
       if (typeof item?.id !== 'string' || !item.id) continue;
       const info: ModelInfo = { id: item.id };
       if (typeof item.display_name === 'string' && item.display_name) info.displayName = item.display_name;
+      // 上游上报的单次输出上限（max_tokens）；applyModelCapabilities 据此标来源（MODEL-17）。
+      if (Number.isInteger(item.max_tokens) && item.max_tokens > 0) info.maxOutputTokens = item.max_tokens;
       const caps = providerCapabilities(item, 'anthropic');
       if (caps) Object.assign(info, caps);
       models.push(info);

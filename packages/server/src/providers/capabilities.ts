@@ -370,6 +370,10 @@ export function applyModelCapabilities(
   }
   const contextNote = override?.contextNote ?? provider?.contextNote ?? builtin.contextNote;
   if (contextNote !== undefined) info.contextNote = contextNote;
+  // 单次输出上限：覆盖 > provider 上报 > 官方表 > 默认值；与思考档位无关（MODEL-17/20）。
+  const limit = maxOutputTokensFor(kind, info.id, overrides, info.maxOutputTokens);
+  info.maxOutputTokens = limit.maxOutputTokens;
+  info.maxOutputTokensSource = limit.source;
   return info;
 }
 
@@ -408,14 +412,58 @@ export const ANTHROPIC_THINKING_BUDGETS: Partial<Record<ReasoningEffort, number>
   max: 32000,
 };
 
+/** 官方没有给出输出上限的型号使用的保守默认值（MODEL-17）。 */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
+
 /**
- * adaptive thinking 型号的输出上限：思考计入 max_tokens（官方文档「Thinking」与「Effort」）：
- * max_tokens 必须同时容纳思考与回答，xhigh/max 建议从 64k 起。
+ * Claude 型号的官方单次输出上限（2026-11-27 platform.claude.com 的 Max output）。
+ * 所有思考档位使用同一个值（MODEL-20）；表里没有的型号回落到保守默认值。
  */
-export const ANTHROPIC_ADAPTIVE_MAX_TOKENS: Partial<Record<ReasoningEffort, number>> = {
-  low: 16384,
-  medium: 32768,
-  high: 65536,
-  xhigh: 65536,
-  max: 65536,
-};
+function officialMaxOutputTokens(model: string): number | undefined {
+  const claude = parseClaudeModel(model);
+  if (!claude) return undefined;
+  const { family, major, minor } = claude;
+  if (family === 'fable' || family === 'mythos') return major >= 5 ? 128_000 : undefined;
+  if (major < 4) return undefined;
+  if (family === 'opus') {
+    if (major >= 5) return 128_000;
+    if (minor >= 6) return 128_000;
+    if (minor === 5) return 64_000;
+    if (minor <= 1) return 32_000;
+    return undefined;
+  }
+  if (family === 'sonnet') {
+    if (major >= 5 || minor >= 6) return 128_000;
+    return 64_000;
+  }
+  if (family === 'haiku') {
+    if (major >= 5) return 128_000;
+    if (minor >= 5) return 64_000;
+    return undefined;
+  }
+  return undefined;
+}
+
+export type MaxOutputTokensSource = 'override' | 'provider' | 'official' | 'default';
+
+/**
+ * 单次输出上限与来源（MODEL-17/18）：账号/分组覆盖 > 上游模型列表上报 > 官方表 > 保守默认值。
+ * 与思考档位无关（MODEL-20）。
+ */
+export function maxOutputTokensFor(
+  kind: ProviderKind,
+  model: string,
+  overrides?: Record<string, ModelCapabilities>,
+  providerMax?: number,
+): { maxOutputTokens: number; source: MaxOutputTokensSource } {
+  const override = overrideFor(overrides, model)?.maxOutputTokens;
+  if (typeof override === 'number' && Number.isInteger(override) && override > 0) {
+    return { maxOutputTokens: override, source: 'override' };
+  }
+  if (typeof providerMax === 'number' && Number.isInteger(providerMax) && providerMax > 0) {
+    return { maxOutputTokens: providerMax, source: 'provider' };
+  }
+  const official = officialMaxOutputTokens(model);
+  if (official !== undefined) return { maxOutputTokens: official, source: 'official' };
+  return { maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS, source: 'default' };
+}
