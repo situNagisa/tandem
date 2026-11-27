@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
  * 文档治理检查（快速步骤，接入 scripts/check.mjs）：
- * 1. Markdown 里的相对链接/图片必须存在；
- * 2. docs/ 根目录只允许 README 与现行文档，其余必须放进 features/、archive/、test-guides/；
- * 3. 现行文档的「更新：YYYY-MM-DD」不得早于 30 天（缺日期或过期只警告）；
- * 4. 行数上限：design ≤150、ledger ≤80、每份 features ≤80、PROGRESS ≤60、HANDOFF ≤60、AGENTS ≤50。
+ * 1. docs/ 根目录只允许本页与现行文档，其余放进 features/、test-guides/；
+ * 2. Markdown 里的相对链接/图片必须存在；
+ * 3. 行内代码里以 packages/、scripts/、e2e/、docs/、product/ 开头的仓库路径必须存在
+ *    （带 *、<、…、{ 的模式串跳过；a.ts:123 去掉行号再查）；
+ * 4. 行数上限：design ≤150、每份 features ≤80、HANDOFF ≤60、AGENTS ≤50。
+ *
+ * HANDOFF.md 由协调者维护，其中的失效路径只记警告。
  *
  * 用法：node scripts/docs-check.mjs
  */
@@ -13,20 +16,21 @@ import path from 'node:path'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const DOCS = path.join(ROOT, 'docs')
-const DAY = 24 * 60 * 60 * 1000
-const MAX_AGE_DAYS = 30
 
-// docs/ 根目录允许的现行文件；新增文件必须归入三个子目录之一。
+// docs/ 根目录允许的现行文件；新文件必须归入 features/、test-guides/。
 const ROOT_ALLOW = new Set([
   'README.md',
   'HANDOFF.md',
   'design.md',
   'architecture.md',
-  'feedback-ledger.md',
-  'PROGRESS.md',
   'workstation.md',
 ])
-const ROOT_ALLOW_DIRS = new Set(['features', 'archive', 'test-guides'])
+const ROOT_ALLOW_DIRS = new Set(['features', 'test-guides'])
+
+// 行内代码里的仓库路径：按前缀识别，模式串与带行号的写法各有处理。
+const PATH_PREFIX = /^(packages|scripts|e2e|docs|product)\//
+const PATH_PATTERN = /[*<…{}]/
+const LINK_ONLY_WARN = new Set(['docs/HANDOFF.md'])
 
 const errors = []
 const warnings = []
@@ -45,9 +49,9 @@ function walk(dir) {
 for (const name of readdirSync(DOCS)) {
   const full = path.join(DOCS, name)
   if (statSync(full).isDirectory()) {
-    if (!ROOT_ALLOW_DIRS.has(name)) errors.push(`docs/${name}/：根目录只允许 features/、archive/、test-guides/ 三个子目录`)
+    if (!ROOT_ALLOW_DIRS.has(name)) errors.push(`docs/${name}/：根目录只允许 features/、test-guides/ 两个子目录`)
   } else if (!ROOT_ALLOW.has(name)) {
-    errors.push(`docs/${name}：现行文档请放进 features/，一次性记录放进 archive/，代测步骤放进 test-guides/`)
+    errors.push(`docs/${name}：现行文档请放进 features/，代测步骤放进 test-guides/`)
   }
 }
 
@@ -78,32 +82,26 @@ for (const file of files) {
   }
 }
 
-// 3. 现行文档更新日期
-const now = Date.now()
-const living = [
-  ...[...ROOT_ALLOW].map((name) => path.join(DOCS, name)),
-  ...walk(path.join(DOCS, 'features')),
-  ...walk(path.join(DOCS, 'test-guides')),
-]
-for (const file of [...new Set(living)]) {
-  if (!existsSync(file)) continue
+// 3. 行内代码里的仓库路径必须存在
+for (const file of walk(DOCS)) {
   const rel = path.relative(ROOT, file)
-  const content = readFileSync(file, 'utf8')
-  const match = content.match(/更新[：:]\s*(\d{4})-(\d{2})-(\d{2})/)
-  if (!match) {
-    warnings.push(`${rel}：缺少「更新：YYYY-MM-DD」`)
-    continue
-  }
-  const date = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00`)
-  const age = Math.floor((now - date.getTime()) / DAY)
-  if (age > MAX_AGE_DAYS) warnings.push(`${rel}：更新于 ${match[1]}-${match[2]}-${match[3]}，已 ${age} 天未更新`)
+  const body = readFileSync(file, 'utf8').replace(/```[\s\S]*?```/g, '')
+  body.split('\n').forEach((line, index) => {
+    for (const match of line.matchAll(/`([^`\n]+)`/g)) {
+      let target = match[1].trim()
+      if (!PATH_PREFIX.test(target) || PATH_PATTERN.test(target)) continue
+      target = target.replace(/:\d+(?:-\d+)?$/, '').replace(/\/$/, '')
+      if (existsSync(path.join(ROOT, target))) continue
+      const message = `${rel}:${index + 1}：路径不存在 → ${match[1]}`
+      if (LINK_ONLY_WARN.has(rel)) warnings.push(message)
+      else errors.push(message)
+    }
+  })
 }
 
 // 4. 现行文档行数上限：防止按反馈批次无限堆积；新事实写原则/检查，不写流水。
 const MAX_LINES = {
   'docs/design.md': 150,
-  'docs/feedback-ledger.md': 80,
-  'docs/PROGRESS.md': 60,
   'docs/HANDOFF.md': 60,
   'AGENTS.md': 50,
 }
