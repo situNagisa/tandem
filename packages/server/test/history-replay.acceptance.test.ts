@@ -349,6 +349,8 @@ function profileAt(baseUrl: string, kind: ProviderKind, model: string): StoredPr
     apiKey: 'sk-test-history-replay',
     models: [model],
     defaultModel: model,
+    // 表外模型名：显式给出上下文长度（MODEL-23）。
+    modelCapabilities: { [model]: { contextWindow: 200_000 } },
     createdAt: 1,
   };
 }
@@ -404,6 +406,7 @@ function makeChain(kind: ProviderKind, model: string, baseUrl: string): Chain {
     apiKey: 'sk-test-history-replay',
     models: [model],
     defaultModel: model,
+    modelCapabilities: { [model]: { contextWindow: 200_000 } },
   });
   return {
     home,
@@ -429,6 +432,7 @@ async function chainStep(
     apiKey: '',
     models: [chain.model],
     defaultModel: chain.model,
+    modelCapabilities: { [chain.model]: { contextWindow: 200_000 } },
     createdAt: 1,
     proxied: true,
   };

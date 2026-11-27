@@ -45,7 +45,7 @@ writeFileSync(
             },
           ],
           models: [
-            { model: 'claude-sonnet-4-5', input: 3, output: 15, cacheRead: 0.3, cacheWrite5m: 3.75 },
+            { model: 'claude-sonnet-4-5', input: 3, output: 15, cacheRead: 0.3, cacheWrite5m: 3.75, contextWindow: 200_000 },
             {
               model: 'claude-opus-5-5',
               input: 4,
@@ -54,12 +54,14 @@ writeFileSync(
               cacheWrite5m: 5,
               cacheWrite1h: 8,
               maxOutputTokens: 128_000,
+              contextWindow: 200_000,
             },
             {
               model: 'claude-haiku-5-5',
               input: 0.1,
               output: 0.5,
               cacheRead: 0.05,
+              contextWindow: 200_000,
               longPrompt: { threshold: 100_000, rates: { input: 0.5, output: 2.5, cacheRead: 0.05 } },
             },
           ],

@@ -38,6 +38,7 @@ type FixtureModel = {
   input: number;
   output: number;
   maxOutputTokens?: number;
+  contextWindow?: number;
 };
 
 /** 写一份 version 2 的官方模型表（单厂商），Host 构造时载入。 */
@@ -183,7 +184,7 @@ type GroupInput = {
   keys?: ProfileKeyInput[];
   models: string[];
   defaultModel: string;
-  modelCapabilities?: Record<string, { maxOutputTokens?: number }>;
+  modelCapabilities?: Record<string, { maxOutputTokens?: number; contextWindow?: number }>;
   modelMap?: Record<string, string>;
 };
 
@@ -346,7 +347,7 @@ test('[MODEL-17] 官方模型表里有这个模型名：发出的 max_tokens 与
   await withFixture(
     {
       label: 'official',
-      models: [{ model: 'limit-official-model', input: 1, output: 2, maxOutputTokens: 50_000 }],
+      models: [{ model: 'limit-official-model', input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
       model: 'limit-official-model',
       group: {},
     },
@@ -371,8 +372,8 @@ test('[MODEL-17] 分组里设置了值就用分组的（来源 group）；只设
     {
       label: 'group',
       models: [
-        { model: 'limit-group-model', input: 1, output: 2, maxOutputTokens: 40_000 },
-        { model: 'limit-prefix-model', input: 1, output: 2, maxOutputTokens: 40_000 },
+        { model: 'limit-group-model', input: 1, output: 2, maxOutputTokens: 40_000, contextWindow: 200_000 },
+        { model: 'limit-prefix-model', input: 1, output: 2, maxOutputTokens: 40_000, contextWindow: 200_000 },
       ],
       model: 'limit-group-model',
       group: {
@@ -407,9 +408,10 @@ test('[MODEL-17] 两处都没有：发出上游请求之前这一轮以出错结
   await withFixture(
     {
       label: 'unknown',
-      models: [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000 }],
+      models: [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000, contextWindow: 200_000 }],
       model: 'limit-unknown-model',
-      group: { modelCapabilities: {} },
+      // 上下文长度显式给出，本轮只因输出上限未知而失败（MODEL-23）。
+      group: { modelCapabilities: { 'limit-unknown-model': { contextWindow: 200_000 } } },
     },
     async (fixture) => {
       const { result } = await turn(fixture, { text: '[#unknown] 请回答' });
@@ -442,9 +444,9 @@ test('[MODEL-17] 上游模型列表的 max_tokens 与存量数据的 reportedLim
   await withFixture(
     {
       label: 'reported',
-      models: [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000 }],
+      models: [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000, contextWindow: 200_000 }],
       model: 'limit-report-model',
-      group: { modelCapabilities: {} },
+      group: { modelCapabilities: { 'limit-report-model': { contextWindow: 200_000 } } },
       modelsList: JSON.stringify({
         data: [{ id: 'limit-report-model', object: 'model', max_tokens: 7_777 }],
       }),
@@ -470,7 +472,7 @@ test('[MODEL-17] 上游模型列表的 max_tokens 与存量数据的 reportedLim
   // 来源二：存量分组数据里带 reportedLimits（协议里已删除）。
   const home = tempDir('reported-limits');
   const cwd = tempDir('reported-limits-cwd');
-  writeModelTable(home, [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000 }]);
+  writeModelTable(home, [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000, contextWindow: 200_000 }]);
   writeFileSync(
     path.join(home, 'profiles.json'),
     JSON.stringify({
@@ -492,6 +494,7 @@ test('[MODEL-17] 上游模型列表的 max_tokens 与存量数据的 reportedLim
               keys: [{ id: 'k-reported', apiKey: 'sk-group' }],
               models: ['limit-report-model'],
               defaultModel: 'limit-report-model',
+              modelCapabilities: { 'limit-report-model': { contextWindow: 200_000 } },
               reportedLimits: { 'limit-report-model': 9_999 },
             },
           ],
@@ -554,8 +557,8 @@ test('[MODEL-17] 上游模型列表的 max_tokens 与存量数据的 reportedLim
 
 test('[MODEL-12] 映射过的模型按模型名取输出上限：请求体换成上游 id，max_tokens 用模型名的值（两种协议）', async () => {
   const models: FixtureModel[] = [
-    { model: 'deepseek-v4-pro', input: 1, output: 2, maxOutputTokens: 384_000 },
-    { model: 'claude-opus-4-8', input: 1, output: 2, maxOutputTokens: 128_000 },
+    { model: 'deepseek-v4-pro', input: 1, output: 2, maxOutputTokens: 384_000, contextWindow: 1_000_000 },
+    { model: 'claude-opus-4-8', input: 1, output: 2, maxOutputTokens: 128_000, contextWindow: 200_000 },
   ];
   const mapping = { 'deepseek-v4-pro': 'claude-opus-4-8' };
 
@@ -604,7 +607,7 @@ test('[MODEL-19] 能力接口的值与同一分组、同一模型实际发出的
   await withFixture(
     {
       label: 'same-official',
-      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000 }],
+      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000, contextWindow: 200_000 }],
       model: 'limit-same-model',
       group: {},
     },
@@ -620,7 +623,7 @@ test('[MODEL-19] 能力接口的值与同一分组、同一模型实际发出的
   await withFixture(
     {
       label: 'same-group',
-      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000 }],
+      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000, contextWindow: 200_000 }],
       model: 'limit-same-model',
       group: { modelCapabilities: { 'limit-same-model': { maxOutputTokens: 22_000 } } },
     },
@@ -636,7 +639,7 @@ test('[MODEL-19] 能力接口的值与同一分组、同一模型实际发出的
   await withFixture(
     {
       label: 'same-corrected',
-      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000 }],
+      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000, contextWindow: 200_000 }],
       model: 'limit-same-model',
       group: {},
       respond: (captured, attempt) => {
@@ -683,8 +686,8 @@ test('[MODEL-20] 发给上游的输出上限与思考档位无关', async () => 
     {
       label: 'effort',
       models: [
-        { model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 100_000 },
-        { model: 'claude-sonnet-4-5', input: 1, output: 2, maxOutputTokens: 64_000 },
+        { model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 100_000, contextWindow: 1_000_000 },
+        { model: 'claude-sonnet-4-5', input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 },
       ],
       model: 'claude-sonnet-5-5',
       group: {},
@@ -712,7 +715,7 @@ test('[MODEL-20] 发给上游的输出上限与思考档位无关', async () => 
   await withFixture(
     {
       label: 'effort-openai',
-      models: [{ model: 'compat-model', input: 1, output: 2, maxOutputTokens: 12_345 }],
+      models: [{ model: 'compat-model', input: 1, output: 2, maxOutputTokens: 12_345, contextWindow: 128_000 }],
       kind: 'openai-compatible',
       model: 'compat-model',
       group: {},
@@ -728,7 +731,7 @@ test('[MODEL-20] 发给上游的输出上限与思考档位无关', async () => 
   await withFixture(
     {
       label: 'effort-openai-reasoning',
-      models: [{ model: 'gpt-5.2', input: 1, output: 2, maxOutputTokens: 12_345 }],
+      models: [{ model: 'gpt-5.2', input: 1, output: 2, maxOutputTokens: 12_345, contextWindow: 400_000 }],
       kind: 'openai',
       model: 'gpt-5.2',
       group: {},
@@ -791,7 +794,7 @@ test('[MODEL-20] 上游按三种明确写法拒绝：只重试一次、用上游
     await withFixture(
       {
         label: item.label,
-        models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000 }],
+        models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
         kind: item.kind,
         model: 'limit-retry-model',
         group: {},
@@ -854,7 +857,7 @@ test('[MODEL-20] 上游 400 里没有给出最大值：不重试，错误原样�
   await withFixture(
     {
       label: 'no-max',
-      models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000 }],
+      models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
       model: 'limit-retry-model',
       group: {},
       respond: (captured) => {
@@ -885,7 +888,7 @@ test('[MODEL-20] 重试仍失败：报错，总共 2 个请求，分组设置不
   await withFixture(
     {
       label: 'retry-fails',
-      models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000 }],
+      models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
       model: 'limit-retry-model',
       group: {},
       respond: (captured) => {
@@ -909,7 +912,7 @@ test('[MODEL-20] 重试仍失败：报错，总共 2 个请求，分组设置不
 test('[MODEL-18] 分组设置的输出上限保存后读回一致，覆盖官方值并用于新请求', async () => {
   const home = tempDir('group-save');
   const cwd = tempDir('group-save-cwd');
-  writeModelTable(home, [{ model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 128_000 }]);
+  writeModelTable(home, [{ model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 128_000, contextWindow: 1_000_000 }]);
   const store = new ProfileStore(home);
   {
     const profile = store.create({
@@ -1018,7 +1021,7 @@ test('[CONV-21] 被截断回复里的工具调用不执行，补配对的 isErro
   let requests = 0;
   let pairingChecked = 0;
   let pairingError: string | undefined;
-  writeModelTable(home, [{ model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 128_000 }]);
+  writeModelTable(home, [{ model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 128_000, contextWindow: 1_000_000 }]);
 
   // 假上游：第一次返回「工具输入在 JSON 中途截断 + stop_reason=max_tokens」；
   // 之后校验每个 assistant.tool_use 后面紧跟配对的 tool_result，不满足直接 400。

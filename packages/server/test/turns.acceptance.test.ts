@@ -262,8 +262,8 @@ async function makeEnv(baseUrl: string): Promise<Env> {
     apiKey: 'sk-turns',
     models: [MODEL],
     defaultModel: MODEL,
-    // 表外模型名：显式给出单次输出上限（MODEL-17）。
-    modelCapabilities: { [MODEL]: { maxOutputTokens: 64_000 } },
+    // 表外模型名：显式给出单次输出上限与上下文长度（MODEL-17、MODEL-23）。
+    modelCapabilities: { [MODEL]: { maxOutputTokens: 64_000, contextWindow: 200_000 } },
   } as ProfileInput);
   const session = await host.createSession({
     cwd,

@@ -277,11 +277,12 @@ async function makeEnv(
     apiKey: 'sk-lines',
     models: [MODEL],
     defaultModel: MODEL,
-    // 表外模型名：显式给出单次输出上限（MODEL-17）。
+    // 表外模型名：显式给出单次输出上限与上下文长度（MODEL-17、MODEL-23）。
+    // 没有单独指定窗口的用例沿用 200000：五轮里第一轮很长，足以越过它的自动压缩阈值。
     modelCapabilities: {
       [MODEL]: {
         maxOutputTokens: 64_000,
-        ...(options.contextWindow ? { contextWindow: options.contextWindow } : {}),
+        contextWindow: options.contextWindow ?? 200_000,
       },
     },
   } as ProfileInput);
