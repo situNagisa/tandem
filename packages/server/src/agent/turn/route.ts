@@ -2,7 +2,7 @@
 // 检查 Key、预算与预测配额，需要时交接后重来或结束本轮。
 import type { ContentBlock, ModelRouteDecision } from '@tandem/protocol';
 import type { SessionRecord, StoredProfile } from '../../types.js';
-import type { OutputLimit } from '../../model/output-limit.js';
+import type { OutputLimit } from '../../model/index.js';
 import type { TurnContext } from './context.js';
 import { chooseAutoRoute, judgeDifficulty, routeSignalsOf } from '../../model-routing.js';
 import { missingOutputLimitMessage, outputLimitFor } from '../../model/index.js';
