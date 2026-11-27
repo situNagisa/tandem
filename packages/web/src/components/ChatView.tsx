@@ -14,6 +14,7 @@ import { isLocalHostUrl, isSameOrigin } from '../lib/hostUrl'
 import { useElementWidth, useIsMobile } from '../lib/hooks'
 import {
   ChatScrollScope,
+  backToBottom,
   clearViewedLineUnless,
   leaveViewedLine,
   prefetchLineSession,
@@ -357,7 +358,16 @@ export function ChatView() {
           )}
 
           <IconButton
-            onClick={() => scroll.follow({ smooth: true })}
+            onClick={() =>
+              backToBottom({
+                scroll,
+                hasLater: windowHasLater,
+                tail: () =>
+                  hostId && sessionId
+                    ? useAppStore.getState().jumpWindowTail({ hostId, sessionId })
+                    : Promise.resolve(false),
+              })
+            }
             label="回到底部"
             tooltipSide="top"
             className={cn(

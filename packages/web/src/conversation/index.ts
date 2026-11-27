@@ -40,6 +40,7 @@ export {
 } from './scrollScope'
 export { JUMP_MS, FOLLOW_MS, type ScrollSnapshot } from './scrollState'
 export { countAfter, lineSource, sessionSource, type ConversationSource } from './fetch'
+export { backToBottom, type BackToBottomOptions } from './backToBottom'
 export {
   clearViewedLineUnless,
   leaveViewedLine,
