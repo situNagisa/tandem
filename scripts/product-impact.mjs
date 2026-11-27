@@ -3,10 +3,10 @@
  * 编号影响清单：改一条产品行为前，先看清谁在引用它。
  *
  * 列出：
- * - product/ 里引用该编号的规格段落（含所属章节）；
+ * - product/ 里引用该编号的规格段落（含所属功能）；
  * - 测试名引用该编号的位置（文件:行，覆盖单测与 e2e，兼容 e2e/regression.mjs 与拆分后的目录）；
  * - scripts/decisions-check.mjs 里引用该编号的用户决定；
- * - product/approved/ 下的参照截图（文件名含编号，或所在目录就是该编号的领域）；
+ * - product/approved/ 下的参照截图（文件名含编号，或所在目录就是编号前缀）；
  * - 代码注释里引用该编号的位置。
  * 输出 Markdown，直接贴进变更单。
  *
@@ -48,7 +48,7 @@ if (existsSync(packagesDir)) {
   }
 }
 
-/** 行所在的章节标题链（`# TREE 会话树 › 一棵树在侧栏只占一行`）。 */
+/** 行所在的章节标题链（`# 会话图（右栏） › …`）：一级标题就是功能名。 */
 function headingChain(lines, upto) {
   const stack = []
   for (let index = 0; index <= upto && index < lines.length; index += 1) {
@@ -176,7 +176,7 @@ for (const id of wanted) {
   const specHits = product.occurrences.filter((item) => item.id === id)
   if (specHits.length === 0) lines.push('（无）')
   for (const hit of specHits) {
-    const file = product.domainFiles.find((item) => item.rel === hit.file)
+    const file = product.featureFiles.find((item) => item.rel === hit.file)
     const chain = file ? headingChain(file.lines, hit.line - 1) : ''
     const text = hit.text.replace(/\*\*/g, '').replace(/^[-*]\s+/, '')
     lines.push(`- \`${hit.file}:${hit.line}\`${chain ? ` ${chain}` : ''}`)
@@ -202,12 +202,12 @@ for (const id of wanted) {
 
   // 参照截图
   lines.push('### 参照截图（product/approved/）')
-  const domainDir = `product/approved/${(record?.domain ?? prefix).toLowerCase()}/`
+  const domainDir = `product/approved/${prefix.toLowerCase()}/`
   const inDir = approved.filter((file) => file.startsWith(domainDir))
   const byName = approved.filter((file) => path.basename(file).includes(id))
   const shots = [
     ...byName.map((file) => ({ file, why: '文件名含编号' })),
-    ...inDir.filter((file) => !byName.includes(file)).map((file) => ({ file, why: '该领域目录' })),
+    ...inDir.filter((file) => !byName.includes(file)).map((file) => ({ file, why: '该编号前缀的目录' })),
   ]
   if (shots.length === 0) lines.push('（无）')
   for (const shot of shots) lines.push(`- \`${shot.file}\`（${shot.why}）`)

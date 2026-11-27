@@ -2,9 +2,13 @@
 /**
  * 产品定义落地检查（快速步骤，接在 scripts/check.mjs 的 docs 之后）。
  *
- * A. 结构：解析 product/README.md 的领域表（领域编号、拥有的概念、依赖）。
- *    概念在两个领域出现、依赖成环、依赖指向未登记领域都报错；README ≤80 行、每个领域文件 ≤150 行。
- * B. 编号：领域文件里的行为编号（TREE-12）在全仓唯一；编号必须被测试名引用；
+ * A. 结构：解析 product/README.md 的领域表（领域编号、拥有的概念、依赖）与功能索引
+ *    （功能名、文件、领域、状态）。概念在两个领域出现、依赖成环、依赖指向未登记领域都报错；
+ *    功能索引与 product/features/ 下的功能文件一一对应（索引里的文件必须存在、每个功能文件必须登记、
+ *    领域列与文件头「领域」一致且顺序相同、状态列首词与文件头「状态」首词一致），
+ *    功能文件头部必须有「领域」与「状态」；README ≤100 行、每个功能文件 ≤100 行。
+ * B. 编号：功能文件里的行为编号（TREE-12）在全仓唯一；编号前缀必须是该文件「领域」里列出的领域
+ *    （跨领域功能可含多个前缀），否则警告；编号必须被测试名引用；
  *    测试名与 decisions-check 条目引用的编号必须在 product/ 中存在。
  *    测试名引用规则：名字以编号开头（`TREE-12 …`）、包含方括号编号（`… [TREE-12]`）
  *    或包含裸编号（`… TREE-12`）都算；按整词匹配，TREE-1 不会被 TREE-12 误认。
@@ -51,8 +55,8 @@ const root = path.resolve(argValue('--root') ?? ROOT)
 const base = argValue('--base') ?? 'main'
 const strict = argv.includes('--strict')
 
-const README_MAX_LINES = 80
-const DOMAIN_MAX_LINES = 150
+const README_MAX_LINES = 100
+const FEATURE_MAX_LINES = 100
 /** 迁移期：缺测试只警告。ROLLOUT 第 5 步完成后，把这里改成 true。 */
 const STRICT_BY_DEFAULT = false
 
@@ -132,17 +136,51 @@ const visit = (id) => {
 }
 for (const domain of product.domains) visit(domain.id)
 
-for (const file of product.domainFiles) {
-  if (file.lines.length > DOMAIN_MAX_LINES) {
-    errors.push(`${file.rel}：${file.lines.length} 行，超过上限 ${DOMAIN_MAX_LINES} 行`)
+for (const file of product.featureFiles) {
+  if (file.lines.length > FEATURE_MAX_LINES) {
+    errors.push(`${file.rel}：${file.lines.length} 行，超过上限 ${FEATURE_MAX_LINES} 行`)
   }
-  if (file.domainId && !product.domainById.has(file.domainId)) {
-    warnings.push(`${file.rel}：领域 ${file.domainId} 没有在 product/README.md 的领域表登记`)
+  if (!file.name) errors.push(`${file.rel}：缺少一级标题（功能名）`)
+  if (file.domains.length === 0) errors.push(`${file.rel}：缺少「> 领域：」头部`)
+  if (!file.status) errors.push(`${file.rel}：缺少「> 状态：」头部`)
+  for (const domainId of file.domains) {
+    if (!product.domainById.has(domainId)) {
+      warnings.push(`${file.rel}：领域 ${domainId} 没有在 product/README.md 的领域表登记`)
+    }
   }
 }
+
+// 功能索引与功能文件一一对应：文件存在、都登记、领域与状态与文件头一致。
+const featureByRel = new Map(
+  product.featureFiles.map((file) => [relPath(product.dir, file.file), file]),
+)
+const indexed = new Set()
+for (const entry of product.featureIndex) {
+  if (!existsSync(path.join(product.dir, entry.file))) {
+    errors.push(`功能索引里的文件 ${entry.file}（${entry.name}）不存在`)
+    continue
+  }
+  indexed.add(entry.file)
+  const file = featureByRel.get(entry.file)
+  if (!file) continue
+  if (file.domains.length > 0 && entry.domains.join('、') !== file.domains.join('、')) {
+    errors.push(
+      `功能索引里 ${entry.file} 的领域（${entry.domains.join('、') || '空'}）与文件头（${file.domains.join('、')}）不一致`,
+    )
+  }
+  if (entry.status && file.status && entry.status !== file.status) {
+    errors.push(`功能索引里 ${entry.file} 的状态（${entry.status}）与文件头（${file.status}）不一致`)
+  }
+}
+for (const file of product.featureFiles) {
+  const rel = relPath(product.dir, file.file)
+  if (!indexed.has(rel)) errors.push(`功能文件 ${rel} 没有登记在 product/README.md 的功能索引里`)
+}
+
+// 领域迁移进度：还没有任何功能文件涉及这个领域。
 for (const domain of product.domains) {
-  if (!product.domainFiles.some((file) => file.domainId === domain.id)) {
-    notes.push(`领域 ${domain.id} 尚未迁移（没有领域文件）`)
+  if (!product.featureFiles.some((file) => file.domains.includes(domain.id))) {
+    notes.push(`领域 ${domain.id} 没有任何功能文件把它列在「领域」里`)
   }
 }
 
@@ -159,8 +197,10 @@ for (const [id, list] of definitionsById) {
     errors.push(`行为编号 ${id} 定义了 ${list.length} 次（${places}）：编号在全仓唯一`)
   }
   for (const item of list) {
-    if (item.domain && item.domain !== item.prefix) {
-      warnings.push(`${item.file}:${item.line}：编号 ${id} 的前缀与所在领域 ${item.domain} 不一致`)
+    if (item.domains.length > 0 && !item.domains.includes(item.prefix)) {
+      warnings.push(
+        `${item.file}:${item.line}：编号 ${id} 的前缀不在该文件的领域（${item.domains.join('、')}）里`,
+      )
     }
   }
 }
@@ -508,7 +548,7 @@ if (!coreModelsText.trim()) {
 for (const note of notes) console.log(`提示 ${note}`)
 for (const warning of warnings) console.log(`警告 ${warning}`)
 for (const error of errors) console.log(`错误 ${error}`)
-const summary = `领域 ${product.domains.length} 个，领域文件 ${product.domainFiles.length} 个，行为编号 ${product.ids.size} 条`
+const summary = `领域 ${product.domains.length} 个，功能文件 ${product.featureFiles.length} 个，行为编号 ${product.ids.size} 条`
 if (errors.length > 0 || (strict && warnings.length > 0)) {
   console.log(`\nproduct-check: ${summary}；${errors.length} 个错误，${warnings.length} 个警告`)
   process.exitCode = 1
