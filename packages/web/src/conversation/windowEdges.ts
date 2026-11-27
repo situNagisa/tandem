@@ -62,14 +62,14 @@ export function useWindowEdges(options: {
     const check = () => {
       frame = 0
       if (busy || stopped || paused) return
-      const dir = nearEnd()
+      const wantFill =
+        conversation.fill &&
+        conversation.hasEarlier &&
+        !conversation.hasLater &&
+        conversation.messages.length < WINDOW_INITIAL_ROWS
+      const dir = nearEnd() !== null ? nearEnd() : wantFill ? 'earlier' : null
       if (dir === null) {
-        if (!(conversation.fill && !conversation.hasLater && conversation.messages.length < WINDOW_INITIAL_ROWS)) {
-          return
-        }
-      }
-      if (dir === null) {
-        trimIfDeep()
+        if (!wantFill) trimIfDeep()
         return
       }
       busy = true
