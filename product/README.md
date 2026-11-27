@@ -29,10 +29,8 @@ Tandem 是一个**工作站服务**：跑在一台服务器上；用户用客户
 | 价格 | [features/pricing.md](features/pricing.md) | MODEL | 已确认 |
 | 模型映射表 | [features/model-map.md](features/model-map.md) | MODEL | 已确认 |
 | 分组编辑 | [features/group-edit.md](features/group-edit.md) | MODEL | 已确认 |
-| 输出上限 | [features/output-limit.md](features/output-limit.md) | MODEL、CONV | 草稿 |
 | 引用回复 | [features/quote-reply.md](features/quote-reply.md) | CONV | 已确认 |
 | 运行中发送 | [features/send-while-running.md](features/send-while-running.md) | CONV | 已确认 |
-| 回复原样回传 | [features/history-replay.md](features/history-replay.md) | CONV、MODEL | 草稿 |
 | 会话图（右栏） | [features/session-graph.md](features/session-graph.md) | TREE | 草稿 |
 | 侧栏：一棵树一行 | [features/session-sidebar.md](features/session-sidebar.md) | TREE | 草稿 |
 | 子代理与分叉 | [features/subagent-fork.md](features/subagent-fork.md) | TREE | 草稿 |
@@ -51,8 +49,8 @@ Tandem 是一个**工作站服务**：跑在一台服务器上；用户用客户
 ## 维护规则
 1. **加功能**：在 `features/` 新建一个文件，头部写主领域与涉及的领域，并在上面的功能索引登记；主领域是拥有该功能核心概念的领域。只有出现一个现有领域都不拥有的新概念，才允许新增领域，并在领域表登记它的概念与依赖。
 2. **一个概念只有一份实现**：会话树、轮、运行状态、模型能力、滚动位置这类被多处使用的东西，由所属领域提供，其他地方只读。
-3. **反馈先归位**：没达到某条效果或行为 → bug；要改效果、行为或定过的取法 → 规格变更，先改这里、产品所有者确认后再实现。
-4. **规格变更单独提交**，以 `spec:` 开头。
+3. **反馈先归位**：没达到某条效果或行为 → bug；要改效果、行为或定过的取法 → 规格变更：先在会话里与产品所有者讨论、问清楚，确认后才写进这里，再实现。
+4. **规格变更单独提交**，以 `spec:` 开头。这里只放已确认的内容：草稿、待选方案、待确认的问题留在会话里，不写进这里。
 5. **测试名以行为编号开头**；检查脚本保证每条行为有测试、每条测试对应现存行为、领域表无重复概念且依赖无环、功能索引与功能文件一一对应且状态一致。
 6. **总量预算**：本文件 ≤100 行，每个功能文件 ≤100 行。写不下说明该拆功能或重新划分领域，而不是继续加。
 7. **派任务**：只引用编号与参照图（"满足 TREE-1/2；对照 approved/tree/…；其余自由"），协调者的理解不进任务；验收测试先由协调者写好，实现者不改；合并前由另一个子代理对照规格逐条审。
