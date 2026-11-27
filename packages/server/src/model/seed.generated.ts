@@ -504,7 +504,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
           "output": "OUTPUT TOKENS",
           "maxOutputTokens": "MAX OUTPUT"
         },
-        "variant": "PEAK"
+        "variant": "PEAK",
+        "nth": 1
       }
     ],
     "updatedAt": "2026-11-27",
@@ -539,7 +540,44 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
           "input": 1,
           "cacheRead": 2,
           "output": 4
-        }
+        },
+        "nth": 1
+      },
+      {
+        "url": "https://docs.z.ai/guides/overview/pricing",
+        "type": "html-table",
+        "table": "table",
+        "columns": {
+          "model": 0,
+          "input": 1,
+          "cacheRead": 2,
+          "output": 4
+        },
+        "nth": 2
+      },
+      {
+        "url": "https://docs.z.ai/guides/overview/pricing",
+        "type": "html-table",
+        "table": "table",
+        "columns": {
+          "model": 0,
+          "input": 1,
+          "cacheRead": 2,
+          "output": 4
+        },
+        "nth": 6
+      },
+      {
+        "url": "https://docs.z.ai/guides/overview/pricing",
+        "type": "html-table",
+        "table": "table",
+        "columns": {
+          "model": 0,
+          "input": 1,
+          "cacheRead": 2,
+          "output": 4
+        },
+        "nth": 7
       }
     ],
     "updatedAt": "2026-11-27",
@@ -561,6 +599,90 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "input": 0.37,
         "output": 1.25,
         "cacheRead": 0.075
+      },
+      {
+        "model": "glm-5.3-flashx-legal",
+        "input": 0.37,
+        "output": 1.25,
+        "cacheRead": 0.075
+      },
+      {
+        "model": "glm-5.2",
+        "input": 1.4,
+        "output": 4.4,
+        "cacheRead": 0.26
+      },
+      {
+        "model": "glm-5.1",
+        "input": 1.4,
+        "output": 4.4,
+        "cacheRead": 0.26
+      },
+      {
+        "model": "glm-5",
+        "input": 1,
+        "output": 3.2,
+        "cacheRead": 0.2
+      },
+      {
+        "model": "glm-4.7",
+        "input": 0.6,
+        "output": 2.2,
+        "cacheRead": 0.11
+      },
+      {
+        "model": "glm-4.6",
+        "input": 0.6,
+        "output": 2.2,
+        "cacheRead": 0.11
+      },
+      {
+        "model": "glm-4.7-flashx",
+        "input": 0.07,
+        "output": 0.4,
+        "cacheRead": 0.01
+      },
+      {
+        "model": "glm-4.5",
+        "input": 0.6,
+        "output": 2.2,
+        "cacheRead": 0.11
+      },
+      {
+        "model": "glm-4.5-x",
+        "input": 2.2,
+        "output": 8.9,
+        "cacheRead": 0.45
+      },
+      {
+        "model": "glm-4.5-air",
+        "input": 0.2,
+        "output": 1.1,
+        "cacheRead": 0.03
+      },
+      {
+        "model": "glm-4.5-airx",
+        "input": 1.1,
+        "output": 4.5,
+        "cacheRead": 0.22
+      },
+      {
+        "model": "glm-4.6v",
+        "input": 0.3,
+        "output": 0.9,
+        "cacheRead": 0.05
+      },
+      {
+        "model": "glm-4.6v-flashx",
+        "input": 0.04,
+        "output": 0.4,
+        "cacheRead": 0.004
+      },
+      {
+        "model": "glm-4.5v",
+        "input": 0.6,
+        "output": 1.8,
+        "cacheRead": 0.11
       }
     ]
   },

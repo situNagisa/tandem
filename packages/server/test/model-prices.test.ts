@@ -310,3 +310,75 @@ test('重建说明随数据文件保存：同一目录连续加载两次 notice 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('表格规则：匹配到多张表而未写 nth 即失败，nth 取指定的一张，超出范围也失败（HTML）', () =>
+  withHome(async () => {
+    const html = `<!doctype html><html><body>
+      <table><tr><td>multi-one</td><td>$1 / MTok</td><td>$2 / MTok</td></tr></table>
+      <table><tr><td>multi-two</td><td>$3 / MTok</td><td>$4 / MTok</td></tr></table>
+    </body></html>`;
+    await withFixtureText(html, async (url) => {
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'html-table', url, table: 'table', columns: { model: 0, input: 1, output: 2 } }],
+      });
+      await assert.rejects(refreshVendorPrices('anthropic'), /匹配到 2 张表.*nth/, '多张未指定 nth 没有失败');
+
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'html-table', url, table: 'table', nth: 2, columns: { model: 0, input: 1, output: 2 } }],
+      });
+      const second = await refreshVendorPrices('anthropic');
+      assert.equal(second.models.find((entry) => entry.model === 'multi-two')?.input, 3, 'nth=2 没有取第二张表');
+
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'html-table', url, table: 'table', nth: 3, columns: { model: 0, input: 1, output: 2 } }],
+      });
+      await assert.rejects(refreshVendorPrices('anthropic'), /没有第 3 张/, 'nth 超出数量没有失败');
+    });
+  }));
+
+test('表格规则：Markdown 表同样支持 nth；匹配多张未指定即失败', () =>
+  withHome(async () => {
+    const markdown = `| Model | Input | Output | Max output |
+| --- | --- | --- | --- |
+| md-first | $1 / MTok | $2 / MTok | 10K |
+
+| Model | Input | Output | Max output |
+| --- | --- | --- | --- |
+| md-second | $3 / MTok | $4 / MTok | 20K |
+`;
+    await withFixtureText(markdown, async (url) => {
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'markdown-table', url, header: 'Model', columns: { model: 0, input: 1, output: 2, maxOutputTokens: 3 } }],
+      });
+      await assert.rejects(refreshVendorPrices('anthropic'), /匹配到 2 张表.*nth/);
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'markdown-table', url, header: 'Model', nth: 1, columns: { model: 0, input: 1, output: 2, maxOutputTokens: 3 } }],
+      });
+      const preview = await refreshVendorPrices('anthropic');
+      assert.equal(preview.models.find((entry) => entry.model === 'md-first')?.maxOutputTokens, 10_000);
+      assert.equal(preview.models.some((entry) => entry.model === 'md-second'), false);
+    });
+  }));
+
+test('保存规则时校验 nth：不是从 1 起的整数即报错', () =>
+  withHome(() => {
+    assert.throws(
+      () =>
+        updateVendorConfig('anthropic', {
+          rules: [{ type: 'html-table', url: 'https://example.test/p', table: 'table', nth: 0, columns: { model: 0, input: 1 } }],
+        }),
+      /nth 需要是从 1 起的整数/,
+    );
+    assert.throws(
+      () =>
+        updateVendorConfig('anthropic', {
+          rules: [{ type: 'markdown-table', url: 'https://example.test/p', header: 'Model', nth: '2', columns: { model: 0, input: 1 } }],
+        }),
+      /nth 需要是从 1 起的整数/,
+    );
+  }));

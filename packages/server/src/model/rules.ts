@@ -51,7 +51,11 @@ function withShape(
 ): ModelPriceRule {
   const table = type === 'html-table' ? text(raw.table) : text(raw.header);
   if (!table) fail(index, type === 'html-table' ? '缺少 table 选择器' : '缺少 header（表头文字）');
-  const head = type === 'html-table' ? { type, table } : { type, header: table };
+  if (raw.nth !== undefined && (!Number.isInteger(raw.nth) || (raw.nth as number) < 1)) {
+    fail(index, 'nth 需要是从 1 起的整数');
+  }
+  const nth = raw.nth !== undefined ? { nth: raw.nth as number } : {};
+  const head = type === 'html-table' ? { type, table, ...nth } : { type, header: table, ...nth };
   if (raw.transpose === true) {
     const modelRow = text(raw.modelRow);
     if (!modelRow) fail(index, '转置表缺少 modelRow（型号行首列文字）');
