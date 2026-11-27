@@ -498,7 +498,6 @@ desktop('看板合并确认、完成态后续操作与手动压缩确认（R11/R
       await compactDialog.waitFor()
       const compactText = await compactDialog.innerText()
       assert.match(compactText, /摘要/, '压缩确认没有说明会压成摘要')
-      assert.match(compactText, /原文/, '压缩确认没有说明原文可查看')
       assert.match(compactText, /撤销/, '压缩确认没有说明可撤销')
       await compactDialog.getByRole('button', { name: '取消' }).click()
       await compactDialog.waitFor({ state: 'hidden' })
@@ -508,7 +507,7 @@ desktop('看板合并确认、完成态后续操作与手动压缩确认（R11/R
         '取消后不应真的压缩',
       )
 
-      // 真正压缩后：提示默认显示摘要前两行，可查看原文并撤销
+      // 真正压缩后：摘要行默认显示摘要前两行，可展开并撤销
       await meter.click()
       await page.getByRole('button', { name: '压缩上下文（/compact）' }).click()
       const compactDialog2 = page.getByRole('dialog', { name: '压缩上下文' })
@@ -517,13 +516,14 @@ desktop('看板合并确认、完成态后续操作与手动压缩确认（R11/R
       const notice = page.locator('[data-compaction-notice]').first()
       await notice.waitFor({ timeout: 60_000 })
       const noticeText = (await notice.textContent()) ?? ''
-      assert.ok(noticeText.includes('已压缩上下文'), `压缩后没有出现提示行：${JSON.stringify(noticeText)}`)
-      await notice.getByTestId('compaction-original').click()
-      const originalDialog = page.getByRole('dialog', { name: /压缩前的原文/ })
-      await originalDialog.waitFor({ timeout: 15_000 })
-      await originalDialog.getByTestId('compaction-original-list').waitFor()
-      await page.keyboard.press('Escape')
-      await originalDialog.waitFor({ state: 'hidden' })
+      assert.ok(noticeText.includes('已压缩上下文'), `压缩后没有出现摘要行：${JSON.stringify(noticeText)}`)
+      assert.equal(
+        await notice.getByTestId('compaction-original').count(),
+        0,
+        '摘要行仍有「查看原文」入口',
+      )
+      await notice.getByRole('button', { name: '展开摘要' }).click()
+      await notice.getByRole('button', { name: '收起摘要' }).waitFor({ timeout: 5_000 })
 
       // 撤销：确认后恢复压缩前上下文，提示行消失
       await notice.getByTestId('compaction-undo').click()

@@ -1062,68 +1062,58 @@ desktop('反馈16#05：Codex 注入内容不作为用户轮（大纲/会话图�
       )
     })
 
-desktop('轮次大纲固定按上下文占用着色，压缩轮最浅并标已压缩（#01 追加 / 反馈8#07）', async (page) => {
+desktop('压缩的会话只列这条线的轮，摘要行可展开并撤销压缩（TREE-30 / TREE-31）', async (page) => {
       await openSession(page, 'compact')
-      await page.locator('.turn-hit').hover()
-      await page.waitForFunction(
-        () => document.querySelector('.turn-rail')?.getAttribute('data-open') === 'true',
-        null,
-        { timeout: 5_000 },
+      // 当前线 = 摘要 + 保留的 2 轮：轮次大纲只列这条线的轮，不拼已压缩行或摘要行。
+      const readout = page.getByTestId('turn-readout')
+      await readout.waitFor({ state: 'visible', timeout: 15_000 })
+      assert.equal(await readout.locator('li').count(), 2, '轮次大纲没有只列这条线的轮')
+      assert.match(await readout.innerText(), /第 1 轮：旧轮二：补测试/, '轮次大纲第一轮不是保留的那一轮')
+      const summaryRow = page.locator('[data-compaction-notice]').first()
+      await summaryRow.waitFor({ state: 'visible', timeout: 10_000 })
+      const summaryText = await summaryRow.innerText()
+      assert.match(summaryText, /已压缩上下文/, '压缩摘要行没有标题')
+      assert.match(summaryText, /节省 1\.2k tokens/, '压缩摘要行没有显示节省的 token')
+      assert.equal(
+        await summaryRow.getByTestId('compaction-original').count(),
+        0,
+        '摘要行仍有「查看原文」入口',
       )
-      await page.waitForTimeout(800)
-      const readRows = () =>
-        page.evaluate(() => {
-          const rows = [...document.querySelectorAll('.turn-item')].filter(
-            (el) => (el.querySelector('.turn-item-t')?.textContent ?? '').trim().length > 0,
-          )
-          return rows.map((el) => ({
-            heat: el.dataset.heat ?? '',
-            summary: el.dataset.summary === 'true',
-            compressed: el.dataset.compressed === 'true',
-            label: el.getAttribute('aria-label') ?? '',
-            title: el.getAttribute('title') ?? '',
-            badge: el.querySelector('.turn-item-c')?.textContent ?? '',
-            number: el.querySelector('.turn-item-n')?.textContent ?? '',
-            text: el.querySelector('.turn-item-t')?.textContent ?? '',
-          }))
-        })
-      const rows = await readRows()
-      const compressed = rows.filter((row) => row.compressed)
-      const summary = rows.find((row) => row.summary)
-      assert.equal(compressed.length, 2, `没有显示被压缩的轮次：${JSON.stringify(rows)}`)
-      assert.ok(summary, '没有显示摘要行')
-      assert.ok(
-        new Set(rows.map((row) => row.heat)).size >= 2,
-        `用量着色没有分档：${JSON.stringify(rows.map((row) => row.heat))}`,
-      )
-      // 反馈8#07：被压缩的轮占用为 0，固定显示为最浅档。
-      assert.ok(
-        compressed.every((row) => row.heat === '1'),
-        `压缩轮不是最浅档：${JSON.stringify(compressed.map((row) => row.heat))}`,
-      )
-      assert.ok(compressed.every((row) => row.badge === '已压缩'), '压缩轮没有标记')
-      assert.ok(compressed.every((row) => /已压缩到摘要/.test(row.title)), '压缩轮 tooltip 没有说明已压缩')
-      assert.ok(rows.every((row) => /用量(低|较低|中|较高|高)/.test(row.label)), 'aria-label 缺少用量档位')
-      assert.equal(summary?.number, '摘', '摘要行没有标记')
-      assert.equal(summary?.text, '摘要', '摘要行文案不对')
+      await summaryRow.getByRole('button', { name: '展开摘要' }).click()
+      await summaryRow
+        .getByText('旧轮一已完成，旧轮二开始补测试。', { exact: false })
+        .waitFor({ timeout: 5_000 })
 
-      // 撤销压缩后：摘要与压缩行消失，恢复为真实轮次（走 WS 快照，不刷新页面）。
-      await api(base, token, '/api/sessions/compact/compaction/cmp-notice/undo', {
-        method: 'POST',
-        body: '{}',
-      })
+      // 撤销最近一次压缩：摘要行消失，原线的两轮回到当前线（走 WS 快照，不刷新页面）。
+      await summaryRow.getByTestId('compaction-undo').click()
+      const undoDialog = page.getByRole('dialog', { name: '撤销压缩' })
+      await undoDialog.waitFor()
+      await undoDialog.getByRole('button', { name: '撤销压缩', exact: true }).click()
+      await page
+        .locator('[data-compaction-notice]')
+        .first()
+        .waitFor({ state: 'detached', timeout: 20_000 })
       await page.waitForFunction(
-        () => document.querySelectorAll('.turn-item[data-summary="true"]').length === 0,
+        () => document.querySelectorAll('[data-testid="turn-readout"] li').length === 3,
         null,
         { timeout: 8_000 },
       )
-      await page.waitForTimeout(400)
-      const restored = await page.evaluate(() => ({
-        summary: document.querySelectorAll('.turn-item[data-summary="true"]').length,
-        compressed: document.querySelectorAll('.turn-item[data-compressed="true"]').length,
-      }))
-      assert.equal(restored.summary, 0, '撤销压缩后仍显示摘要行')
-      assert.equal(restored.compressed, 0, '撤销压缩后仍显示已压缩轮次')
+      assert.equal(await page.locator('[data-compaction-notice]').count(), 0, '撤销后摘要行应消失')
+
+      // 连续压缩两次：当前线同样只有摘要之后的保留轮；手动压缩不保留轮时会话里没有轮。
+      await openSession(page, 'compact2')
+      const twice = page.getByTestId('turn-readout')
+      await twice.waitFor({ state: 'visible', timeout: 15_000 })
+      assert.equal(await twice.locator('li').count(), 1, '连续压缩两次后大纲没有只列当前线的轮')
+      assert.equal(await page.locator('[data-compaction-notice]').count(), 1, '连续压缩两次后应有一条摘要行')
+      // 手动压缩不保留轮的会话里没有轮：不能按轮等首屏，按摘要行等。
+      await gotoSession(page, 'compact-manual')
+      await page.locator('[data-compaction-notice]').first().waitFor({ state: 'visible', timeout: 15_000 })
+      assert.equal(
+        await page.locator('[data-testid="turn-readout"]').count(),
+        0,
+        '不保留轮的手动压缩会话里不该有轮',
+      )
     })
 
 desktop('压缩确认与上下文面板按真实用户轮次统计（R16）', async (page) => {

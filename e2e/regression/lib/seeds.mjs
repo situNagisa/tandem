@@ -15,6 +15,11 @@ import { AxeBuilder } from '@axe-core/playwright'
 import WebSocket from 'ws'
 import { HOST_ENTRY, ROOT, sleep } from './common.mjs'
 
+// 原线文件用服务端自己的写入函数生成（构建产物），不手拼文件格式。
+const { writeLineFile } = await import(
+  pathToFileURL(path.join(ROOT, 'packages/server/dist/conversation/index.js')).href
+)
+
 export function writeJson(file, data) {
   mkdirSync(path.dirname(file), { recursive: true })
   writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`)
@@ -1834,45 +1839,44 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       ),
     )
   }
-  // 压缩着色：当前消息只含摘要 + 压缩提示 + 保留轮；原文备份里有被压掉的两轮。
+  // 压缩一次并保留 2 轮：当前线 = 摘要消息 + 保留轮，原线里是压掉的那一轮。
   const compactOlder = [
     message('cu1', 'user', '旧轮一：改造登录', { createdAt: createdAt + 100_000 }),
     message('ca1', 'assistant', '旧轮一结果：登录已改造。', {
       model: 'mock-1',
       usage: { inputTokens: 500, outputTokens: 100, costUsd: 0.001 },
     }),
-    message('cu2', 'user', '旧轮二：补测试', { createdAt: createdAt + 110_000 }),
-    message('ca2', 'assistant', '旧轮二结果：测试已补齐。', {
-      model: 'mock-1',
-      usage: { inputTokens: 300, outputTokens: 80, costUsd: 0.0008 },
-    }),
   ]
+  const summaryMessage = (id, summary, compactedAt, keptTurns, savedTokens) => ({
+    id,
+    role: 'user',
+    summary: true,
+    createdAt: compactedAt,
+    content: [{ type: 'text', text: `[此前对话摘要]\n\n${summary}` }],
+    compaction: { summary, savedTokens, keptTurns, auto: false },
+  })
+  writeLineFile(
+    configDir,
+    'compact',
+    {
+      id: 'cmp-line-1',
+      frozenAt: createdAt + 120_000,
+      summaryId: 'cmp-summary',
+      upToMessageId: 'ca1',
+    },
+    compactOlder,
+  )
   sessions.push(
     mk(
       'compact',
       '压缩着色会话',
       [
-        {
-          id: 'cmp-summary',
-          role: 'user',
-          summary: true,
-          createdAt: createdAt + 120_000,
-          content: [{ type: 'text', text: '[此前对话摘要]\n\n旧轮一、旧轮二已完成。' }],
-        },
-        {
-          id: 'cmp-notice',
-          role: 'assistant',
-          notice: true,
-          createdAt: createdAt + 120_001,
-          content: [{ type: 'text', text: '已压缩上下文 · 节省 1.2k tokens' }],
-          compaction: {
-            summary: '旧轮一、旧轮二已完成。',
-            savedTokens: 1200,
-            keptTurns: 1,
-            auto: false,
-            canUndo: true,
-          },
-        },
+        summaryMessage('cmp-summary', '旧轮一已完成，旧轮二开始补测试。', createdAt + 120_000, 2, 1200),
+        message('cu2', 'user', '旧轮二：补测试', { createdAt: createdAt + 110_000 }),
+        message('ca2', 'assistant', '旧轮二结果：测试已补齐。', {
+          model: 'mock-1',
+          usage: { inputTokens: 300, outputTokens: 80, costUsd: 0.0008 },
+        }),
         message('ck1', 'user', '保留轮：继续收尾', { createdAt: createdAt + 130_000 }),
         message('ck2', 'assistant', '保留轮结果：收尾完成。', {
           model: 'mock-1',
@@ -1880,6 +1884,97 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
         }),
       ],
       { updatedAt: Date.now() - 940 },
+    ),
+  )
+  // 连续压缩两次：两条原线，前一个原线段汇入的摘要节点在后一个原线段里。
+  // 加载会话时只保留「摘要消息在当前线里」的原线文件，所以第一条原线登记最近一次压缩的摘要。
+  const compactTwiceFirst = [
+    message('c2u1', 'user', '两压：第一轮调研', { createdAt: createdAt + 200_000 }),
+    message('c2a1', 'assistant', '两压：调研完成。', {
+      model: 'mock-1',
+      usage: { inputTokens: 400, outputTokens: 90, costUsd: 0.0008 },
+    }),
+    message('c2u2', 'user', '两压：第二轮实现', { createdAt: createdAt + 210_000 }),
+    message('c2a2', 'assistant', '两压：实现完成。', {
+      model: 'mock-1',
+      usage: { inputTokens: 300, outputTokens: 70, costUsd: 0.0006 },
+    }),
+  ]
+  const compactTwiceSecond = [
+    summaryMessage('c2-summary-1', '两压：调研与实现已完成。', createdAt + 220_000, 1, 900),
+    message('c2k1', 'user', '两压：保留轮，继续收尾', { createdAt: createdAt + 230_000 }),
+    message('c2k2', 'assistant', '两压：收尾一半。', {
+      model: 'mock-1',
+      usage: { inputTokens: 200, outputTokens: 40, costUsd: 0.0004 },
+    }),
+  ]
+  writeLineFile(
+    configDir,
+    'compact2',
+    {
+      id: 'c2-line-1',
+      frozenAt: createdAt + 220_000,
+      summaryId: 'c2-summary-2',
+      upToMessageId: 'c2a2',
+    },
+    compactTwiceFirst,
+  )
+  writeLineFile(
+    configDir,
+    'compact2',
+    {
+      id: 'c2-line-2',
+      frozenAt: createdAt + 240_000,
+      summaryId: 'c2-summary-2',
+      upToMessageId: 'c2k2',
+    },
+    compactTwiceSecond,
+  )
+  sessions.push(
+    mk(
+      'compact2',
+      '连续压缩两次的会话',
+      [
+        summaryMessage('c2-summary-2', '两压：前半段都已完成。', createdAt + 240_000, 1, 700),
+        message('c2k3', 'user', '两压：最后一轮', { createdAt: createdAt + 250_000 }),
+        message('c2k4', 'assistant', '两压：全部完成。', {
+          model: 'mock-1',
+          usage: { inputTokens: 100, outputTokens: 30, costUsd: 0.0002 },
+        }),
+      ],
+      { updatedAt: Date.now() - 930 },
+    ),
+  )
+  // 手动压缩不保留轮：当前线只有摘要。
+  const manualOlder = [
+    message('mu1', 'user', '手动压缩：整理需求', { createdAt: createdAt + 300_000 }),
+    message('ma1', 'assistant', '手动压缩：需求整理完毕。', {
+      model: 'mock-1',
+      usage: { inputTokens: 600, outputTokens: 120, costUsd: 0.0012 },
+    }),
+    message('mu2', 'user', '手动压缩：开始实现', { createdAt: createdAt + 310_000 }),
+    message('ma2', 'assistant', '手动压缩：实现完毕。', {
+      model: 'mock-1',
+      usage: { inputTokens: 400, outputTokens: 90, costUsd: 0.0008 },
+    }),
+  ]
+  writeLineFile(
+    configDir,
+    'compact-manual',
+    {
+      id: 'cm-line-1',
+      frozenAt: createdAt + 320_000,
+      summaryId: 'cm-summary',
+      upToMessageId: 'ma2',
+    },
+    manualOlder,
+  )
+  sessions.push(
+    mk(
+      'compact-manual',
+      '手动压缩（不保留轮）会话',
+      [summaryMessage('cm-summary', '手动压缩：需求与实现都已完成。', createdAt + 320_000, 0, 1500)],
+      { updatedAt: Date.now() - 920 },
     ),
   )
   // 反馈1724#04/#05：公式渲染（行内/块级/代码里不渲染）与用户消息单个换行。
@@ -1932,12 +2027,6 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     ]),
   )
   for (const session of sessions) writeJson(path.join(configDir, 'sessions', `${session.id}.json`), session)
-  writeJson(path.join(configDir, 'sessions', 'compact.compact.json'), {
-    noticeId: 'cmp-notice',
-    at: createdAt + 120_001,
-    summary: '旧轮一、旧轮二已完成。',
-    messages: compactOlder,
-  })
 
   writeJson(path.join(configDir, 'usage.json'), {
     rows: [

@@ -15,6 +15,17 @@
         "@tandem/protocol",
         "packages/server/src/util"
       ]
+    },
+    {
+      "path": "packages/web/src/conversation",
+      "entry": "index.ts",
+      "imports": [
+        "@tandem/protocol",
+        "react",
+        "zustand",
+        "packages/web/src/components/session/",
+        "packages/web/src/lib/"
+      ]
     }
   ],
   "docs": [
@@ -125,7 +136,8 @@
       "id": "turns",
       "name": "轮（一条线上从用户轮消息开始、到下一条用户轮消息之前的一段）",
       "home": [
-        "packages/server/src/conversation/"
+        "packages/server/src/conversation/",
+        "packages/web/src/conversation/"
       ],
       "features": [
         {
@@ -155,9 +167,44 @@
         {
           "what": "轮次大纲",
           "pattern": "function\\s+sessionTurns\\s*\\("
+        },
+        {
+          "what": "单条消息是否开一轮（前端不得自己判定）",
+          "pattern": "\\bisUserTurnMessage\\s*\\("
+        },
+        {
+          "what": "自己数轮（前端不得自己数）",
+          "pattern": "\\bcountTurns\\s*\\("
+        },
+        {
+          "what": "自己筛出用户轮消息（前端不得自己筛）",
+          "pattern": "\\buserTurnMessages\\s*\\("
         }
       ],
-      "note": "大纲、快照、会话图、上下文统计、压缩保留几轮的边界、配额预估与评测都调用 conversation 的轮函数；前端 MessageList 与轮次图的轮次判定在下一步收敛到这里。",
+      "note": "服务端 conversation 的函数给出一条线的轮；前端 conversation 只使用服务端下发的轮标记，不判定哪条消息开一轮。大纲、快照、会话图、上下文统计、压缩保留几轮的边界、配额预估与评测都调用服务端的轮函数。",
+      "enforced": true
+    },
+    {
+      "id": "current-turn",
+      "name": "当前轮（视口顶部所在的轮；刚跳转完是跳转目标，直到用户自己滚动；滚到最底是最后一轮）",
+      "home": [
+        "packages/web/src/conversation/"
+      ],
+      "features": [
+        {
+          "what": "当前轮的计算",
+          "pattern": "function\\s+currentTurnNo\\s*\\("
+        },
+        {
+          "what": "从 DOM 读视口顶部所在的轮",
+          "pattern": "function\\s+topTurnNoAt\\s*\\("
+        },
+        {
+          "what": "用户自己滚动后不再锁定跳转目标",
+          "pattern": "markUserScroll\\("
+        }
+      ],
+      "note": "轮次图、顶栏「第 N / M 轮」、手机端大纲、会话图高亮与消息列表都读这个模块，按轮的 id 比对。",
       "enforced": true
     }
   ]

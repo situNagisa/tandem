@@ -92,10 +92,8 @@ const F = {
   sessionListUtils: 'packages/web/src/components/session/sessionListUtils.ts',
   protocolTree: 'packages/protocol/src/session-tree.ts',
   protocolHandoff: 'packages/protocol/src/conversation-handoff.ts',
-  protocolMessages: 'packages/protocol/src/conversation-messages.ts',
   protocolRouting: 'packages/protocol/src/model-routing.ts',
   external: 'packages/server/src/external.ts',
-  contextServer: 'packages/server/src/context.ts',
   modelSelection: 'packages/web/src/lib/modelSelection.ts',
   recentModels: 'packages/web/src/lib/recentModels.ts',
   routeLabels: 'packages/web/src/lib/routeLabels.ts',
@@ -827,13 +825,6 @@ const DECISIONS = [
     deny: [/#00ff00|#ff0000/],
   },
   // 上下文 / 外部会话
-  {
-    id: 'injection-not-user-turn',
-    source: '反馈16#05',
-    decision: '外部会话注入系统提示不算用户轮',
-    files: [F.protocolMessages, F.external, F.contextServer],
-    need: [/isSystemInjectionText/, /isSystemInjectionText\(block\.text\)[\s\S]*?continue/, /type: 'context', kind: '系统提示'/],
-  },
   {
     id: 'external-readonly',
     source: '反馈9#01',

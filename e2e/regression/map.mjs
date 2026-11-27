@@ -80,6 +80,8 @@ const RULES = [
   [/^packages\/web\/src\/components\/(sessionGraph|right-panel)\//, ['session-graph']],
 
   // 会话与消息
+  [/^packages\/server\/src\/conversation\//, ['conversation']],
+  [/^packages\/web\/src\/conversation\//, ['conversation', 'session-graph', 'shell']],
   [/^packages\/server\/src\/(agent\/(loop|prompt|resume|retry|timing|commands)|external|context|context-settings|checkpoints|changes|vcs|worktree|tasks|redact|search)\.ts$/, ['conversation']],
   [/^packages\/server\/src\/(routes|server|events|store|config|types|util)\b/, ALL],
   [/^packages\/web\/src\/components\/(chat|toolcard)\//, ['conversation']],
