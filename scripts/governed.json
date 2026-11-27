@@ -7,6 +7,13 @@
         "wire.ts"
       ],
       "imports": []
+    },
+    {
+      "path": "packages/server/src/conversation",
+      "entry": "index.ts",
+      "imports": [
+        "@tandem/protocol"
+      ]
     }
   ],
   "docs": [
@@ -112,6 +119,45 @@
       ],
       "note": "官方单价只在 packages/server/src/model-prices.ts 维护（内置表 + 工作站数据目录的 model-prices.json）；计价用 usage.ts 的 resolvePriceForModel，设置页按厂商配置解析规则并刷新。",
       "enforced": false
+    },
+    {
+      "id": "turns",
+      "name": "轮（一条线上从用户轮消息开始、到下一条用户轮消息之前的一段）",
+      "home": [
+        "packages/server/src/conversation/"
+      ],
+      "features": [
+        {
+          "what": "一条线的轮列表",
+          "pattern": "function\\s+turnsOf\\s*\\("
+        },
+        {
+          "what": "协议下发的轮次大纲",
+          "pattern": "function\\s+turnMarks\\s*\\("
+        },
+        {
+          "what": "消息所在的轮",
+          "pattern": "function\\s+turnOf\\s*\\("
+        },
+        {
+          "what": "保留最近几轮的起始下标",
+          "pattern": "function\\s+keepFromIndex\\s*\\("
+        },
+        {
+          "what": "单条消息是否开一轮（旧入口）",
+          "pattern": "function\\s+isTurnStart\\s*\\("
+        },
+        {
+          "what": "每条消息的轮号（旧入口）",
+          "pattern": "function\\s+turnNumbers\\s*\\("
+        },
+        {
+          "what": "轮次大纲（旧入口）",
+          "pattern": "function\\s+sessionTurns\\s*\\("
+        }
+      ],
+      "note": "大纲、快照、会话图、上下文统计、压缩保留几轮的边界、配额预估与评测都调用 conversation 的轮函数；前端 MessageList 与轮次图的轮次判定在下一步收敛到这里。",
+      "enforced": true
     }
   ]
 }
