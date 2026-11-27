@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ContentBlock, InjectionChange, PermissionRequest, SessionSummary, SessionTurnMark } from '@tandem/protocol'
 import { GitFork } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'

@@ -12,7 +12,6 @@ import {
   WINDOW_EXTEND_ROWS,
   dropFromEnd,
   dropFromStart,
-  narrowAround,
   turnStartSet,
   withEarlier,
   withLater,
@@ -120,17 +119,6 @@ function lineWindowApi(options: {
       setSegment(windowFromPage(page))
       return true
     },
-    narrow: (messageId) => {
-      const value = current()
-      if (!value.messages.some((message) => message.id === messageId)) return false
-      setSegment(
-        narrowAround(value, messageId, turnStarts, {
-          above: JUMP_ROWS_ABOVE,
-          below: JUMP_ROWS_BELOW,
-        }),
-      )
-      return true
-    },
     trim: (side, count) => {
       if (count <= 0) return
       setSegment((prev) => {
@@ -207,7 +195,6 @@ export function useLineSession(
         extendLater: refuse,
         around: refuse,
         tail: refuse,
-        narrow: () => false,
         trim: () => {},
       }
     }
