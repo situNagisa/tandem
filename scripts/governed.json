@@ -1,10 +1,12 @@
 {
-  "description": "核心模型的唯一实现登记（product/README.md「一个概念只有一份实现」的机器检查依据）。owner 可以是文件或目录；features 里 pattern 命中、且（若给了 also）also 也在同一文件命中，就算登记模块之外出现同类实现。迁移期内只警告，--strict 报错。",
-  "models": [
+  "governed": [],
+  "docs": ["product", "AGENTS.md", "docs/HANDOFF.md"],
+  "docsExclude": ["product/escapes.md"],
+  "concepts": [
     {
       "id": "session-tree",
       "name": "会话树归并（分叉/子代理沿 parent 找根）",
-      "owner": [
+      "home": [
         "packages/web/src/lib/sessionTree.ts"
       ],
       "features": [
@@ -13,12 +15,13 @@
           "pattern": "parentId\\s*\\?\\?\\s*(?:[A-Za-z_$][\\w$]*\\.)*forkedFrom\\?\\.sessionId"
         }
       ],
-      "note": "服务端 host/graph.ts 有自己的一套找根（树根、时间线都基于它），迁移时应收敛到同一口径。"
+      "note": "服务端 host/graph.ts 有自己的一套找根（树根、时间线都基于它），迁移时应收敛到同一口径。",
+      "enforced": false
     },
     {
       "id": "run-status",
       "name": "运行状态（忙/等：running、waiting_permission、retrying）",
-      "owner": [
+      "home": [
         "packages/web/src/store/appStore/helpers.ts"
       ],
       "features": [
@@ -27,12 +30,13 @@
           "pattern": "status\\s*===\\s*'running'\\s*\\|\\|\\s*status\\s*===\\s*'waiting_permission'\\s*\\|\\|\\s*status\\s*===\\s*'retrying'"
         }
       ],
-      "note": "侧栏、顶部、代理列表各自复制这份判定；收敛到 helpers.isRunningStatus 后由该模块导出。"
+      "note": "侧栏、顶部、代理列表各自复制这份判定；收敛到 helpers.isRunningStatus 后由该模块导出。",
+      "enforced": false
     },
     {
       "id": "model-capabilities",
       "name": "模型能力（上下文窗口内置表、思考强度档位）",
-      "owner": [
+      "home": [
         "packages/server/src/providers/capabilities.ts"
       ],
       "features": [
@@ -56,12 +60,13 @@
           "reason": "服务端 GET /api/models/capabilities 是正常路径；请求尚未返回时若不给档位，模型菜单会短暂没有思考强度选项。这里只保留最小兜底（通用三档、Anthropic 全档、demo 仅「关」），档位全集另用于排序与校验；真实档位、厂商叫法与上下文窗口一律以服务端 ModelInfo 为准。"
         }
       ],
-      "note": "能力口径由服务端能力表下发；前端 effort.ts 只保留已登记的离线兜底例外。"
+      "note": "能力口径由服务端能力表下发；前端 effort.ts 只保留已登记的离线兜底例外。",
+      "enforced": false
     },
     {
       "id": "scroll-position",
       "name": "消息区滚动位置（对 .chat-scroll 写 scrollTop）",
-      "owner": [
+      "home": [
         "packages/web/src/lib/scroll/"
       ],
       "features": [
@@ -71,12 +76,13 @@
           "also": "chat-scroll"
         }
       ],
-      "note": "滚动控制器的纯函数在 lib/scroll/chatScroll.ts，控制器落地后写 scrollTop 只允许留在该目录；lib/jump.ts 的 root.scrollTop 属于跳转动画，未被这条精确特征命中（宁可漏报）。"
+      "note": "滚动控制器的纯函数在 lib/scroll/chatScroll.ts，控制器落地后写 scrollTop 只允许留在该目录；lib/jump.ts 的 root.scrollTop 属于跳转动画，未被这条精确特征命中（宁可漏报）。",
+      "enforced": false
     },
     {
       "id": "model-prices",
       "name": "价格表（官方单价数据文件 + 按厂商刷新规则）",
-      "owner": [
+      "home": [
         "packages/server/src/model-prices.ts"
       ],
       "features": [
@@ -89,7 +95,8 @@
           "pattern": "model-prices\\.json"
         }
       ],
-      "note": "官方单价只在 packages/server/src/model-prices.ts 维护（内置表 + 工作站数据目录的 model-prices.json）；计价用 usage.ts 的 resolvePriceForModel，设置页按厂商配置解析规则并刷新。"
+      "note": "官方单价只在 packages/server/src/model-prices.ts 维护（内置表 + 工作站数据目录的 model-prices.json）；计价用 usage.ts 的 resolvePriceForModel，设置页按厂商配置解析规则并刷新。",
+      "enforced": false
     }
   ]
 }

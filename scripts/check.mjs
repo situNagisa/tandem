@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 提交前检查：文档治理 → 产品定义 → 构建（含远端执行器）→ 调试产物 → UI 原语审计 → 用户决定 → 单元测试
+ * 提交前检查：文档治理 → 产品定义 → 结构 → 构建（含远端执行器）→ 调试产物 → UI 原语审计 → 用户决定 → 单元测试
  * → 端到端冒烟 → 回归走查 → 发布风味构建与扫描。
  *
  * 用法：
@@ -45,6 +45,11 @@ const steps = [
     command: process.execPath,
     args: ['scripts/product-check.mjs'],
     skip: skipProduct,
+  },
+  {
+    name: 'structure',
+    command: process.execPath,
+    args: ['scripts/structure-check.mjs'],
   },
   {
     name: 'build',

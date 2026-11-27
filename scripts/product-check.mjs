@@ -20,11 +20,8 @@
  *    用例名登记（如 [MODEL-2]）按用例比对：在提交前后两版里各取「从含该用例名的测试调用行开始，到下一个
  *    列首 test( / desktop( / describe( 或文件结束」的源码块，逐字节相同才放行，改一个字符、删除、
  *    改名都报错；提交前不存在的用例（新增）不算改动。在 main 上运行时检查最近一次合并之后的提交。
- * D. 核心模型唯一实现：读 scripts/product-core-models.json（不放进 product/，避免污染产品定义），
- *    每个核心模型登记唯一实现模块与识别特征；packages 各包的 src 里登记模块之外出现同类特征时警告
- *    （迁移期），--strict 报错。识别特征用精确正则，宁可漏报不要误报。
- *    模型可登记 exceptions（path + reason）放行「请求未返回时的离线兜底」这类不可避免的重复；
- *    命中后打提示说明理由，登记的路径不存在时仍警告。
+ *
+ * 唯一实现的检查在 scripts/structure-check.mjs（R5），这里不再扫源码。
  *
  * 用法：
  *   node scripts/product-check.mjs
@@ -33,7 +30,7 @@
  *   node scripts/product-check.mjs --base <ref>    提交规则的基线分支（默认 main）
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   idsIn,
@@ -42,7 +39,6 @@ import {
   readTestNames,
   readText,
   relPath,
-  walk,
 } from './lib/product.mjs'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
@@ -439,110 +435,6 @@ if (!isRepo) {
 }
 
 if (decisions.length > 0) notes.push(`decisions-check 共 ${decisions.length} 条用户决定，其中 ${decisions.filter((entry) => idsIn(entry.text).length > 0).length} 条已挂编号`)
-
-// ---------- D. 核心模型唯一实现 ----------
-const coreModelsFile = path.join(root, 'scripts/product-core-models.json')
-const coreModelsText = readText(coreModelsFile)
-if (!coreModelsText.trim()) {
-  errors.push('scripts/product-core-models.json 不存在：核心模型（会话树、运行状态、模型能力、滚动位置）要登记唯一实现')
-} else {
-  let config
-  try {
-    config = JSON.parse(coreModelsText)
-  } catch (error) {
-    config = null
-    errors.push(`scripts/product-core-models.json 不是合法 JSON：${error.message}`)
-  }
-  const models = Array.isArray(config?.models) ? config.models : []
-  if (config && models.length === 0) errors.push('scripts/product-core-models.json 没有登记任何核心模型')
-
-  const sourceFiles = []
-  const packagesDir = path.join(root, 'packages')
-  if (existsSync(packagesDir)) {
-    for (const pkg of readdirSync(packagesDir)) {
-      sourceFiles.push(
-        ...walk(
-          path.join(packagesDir, pkg, 'src'),
-          (name) => /\.(?:ts|tsx)$/.test(name) && !/\.test\./.test(name),
-        ),
-      )
-    }
-  }
-
-  for (const model of models) {
-    const owners = Array.isArray(model.owner) ? model.owner : []
-    if (!model.id || owners.length === 0 || !Array.isArray(model.features)) {
-      errors.push(`核心模型登记不完整：${JSON.stringify(model).slice(0, 120)}（需要 id、owner、features）`)
-      continue
-    }
-    // 允许的例外：明确的路径 + 理由。只用于「请求未返回时的离线兜底」这类不可避免的重复；
-    // 命中后不再报同类实现，但会把理由打出来，避免悄悄保留第二套表。
-    const exceptions = Array.isArray(model.exceptions) ? model.exceptions : []
-    for (const exception of exceptions) {
-      if (
-        typeof exception?.path !== 'string' ||
-        !exception.path.trim() ||
-        typeof exception?.reason !== 'string' ||
-        !exception.reason.trim()
-      ) {
-        errors.push(
-          `核心模型 ${model.id} 的例外登记不完整：${JSON.stringify(exception).slice(0, 120)}（需要 path、reason）`,
-        )
-      }
-    }
-    const exceptionFor = (rel) => {
-      for (const exception of exceptions) {
-        if (typeof exception?.path !== 'string' || !exception.path) continue
-        const prefix = exception.path.replace(/\/$/, '')
-        if (rel === prefix || rel.startsWith(`${prefix}/`)) return exception
-      }
-      return null
-    }
-    const exceptionsHit = new Set()
-    const features = []
-    for (const feature of model.features) {
-      try {
-        features.push({
-          re: new RegExp(feature.pattern),
-          also: feature.also ? new RegExp(feature.also) : null,
-        })
-      } catch {
-        errors.push(`核心模型 ${model.id} 的识别特征不是合法正则：${feature.pattern}`)
-      }
-    }
-    const owned = (rel) => owners.some((owner) => rel === owner || rel.startsWith(`${owner.replace(/\/$/, '')}/`))
-    for (const file of sourceFiles) {
-      const rel = relPath(root, file)
-      if (owned(rel)) continue
-      const exception = exceptionFor(rel)
-      if (exception) {
-        exceptionsHit.add(exception)
-        continue
-      }
-      const text = readText(file)
-      for (const feature of features) {
-        if (feature.also && !feature.also.test(text)) continue
-        text.split('\n').forEach((line, index) => {
-          if (!feature.re.test(line)) return
-          report(
-            `核心模型「${model.name ?? model.id}」在登记模块之外出现同类实现：${rel}:${index + 1}\n` +
-              `      ${line.trim()}\n` +
-              `      唯一实现应为 ${owners.join('、')}`,
-          )
-        })
-      }
-    }
-    for (const exception of exceptions) {
-      if (!exceptionsHit.has(exception)) {
-        warnings.push(`核心模型 ${model.id} 登记的例外没有命中任何文件：${exception.path}`)
-      } else {
-        notes.push(
-          `核心模型「${model.name ?? model.id}」允许的例外：${exception.path}（${exception.reason}）`,
-        )
-      }
-    }
-  }
-}
 
 // ---------- 输出 ----------
 for (const note of notes) console.log(`提示 ${note}`)
