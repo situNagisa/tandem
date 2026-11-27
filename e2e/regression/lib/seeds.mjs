@@ -2426,6 +2426,46 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
   )
   // 窗口与跳转（CONV-28…33）：行高差异大的会话，全部内容确定。
   sessions.push(...jumpSessions({ message, mk }))
+  // 当前线被替换（TREE-30）专用：会话图卡片用例会压缩、撤销这条会话，不碰共享种子。
+  // context 是上一次请求按这三轮估算出的占用（对话 233），用例据此对比压缩前后的「对话」那一项。
+  const tree30Body = (n, topic) =>
+    [
+      `第 ${n} 轮：${topic}`,
+      '',
+      '这一段用来把对话撑到几百个 token，便于在上下文面板里读出压缩前后「对话」那一项的差距。',
+      '检查了目录结构、测试脚本与构建配置，没有发现阻塞问题。',
+      '接下来会按顺序处理剩余的两项，并把结论写进这一轮的回复里。',
+    ].join('\n')
+  sessions.push(
+    mk(
+      'tree30-graph',
+      '压缩后会话图的会话',
+      [
+        message('tg1u', 'user', tree30Body(1, '先读 README'), { createdAt: createdAt + 900_000 }),
+        message('tg1a', 'assistant', tree30Body(1, '的回复：README 正常'), { model: 'mock-1', createdAt: createdAt + 901_000 }),
+        message('tg2u', 'user', tree30Body(2, '再看构建脚本'), { createdAt: createdAt + 902_000 }),
+        message('tg2a', 'assistant', tree30Body(2, '的回复：构建脚本正常'), { model: 'mock-1', createdAt: createdAt + 903_000 }),
+        message('tg3u', 'user', tree30Body(3, '最后跑一遍测试'), { createdAt: createdAt + 904_000 }),
+        message('tg3a', 'assistant', tree30Body(3, '的回复：测试通过'), { model: 'mock-1', createdAt: createdAt + 905_000 }),
+      ],
+      {
+        updatedAt: Date.now() - 880,
+        context: {
+          model: 'mock-1',
+          contextWindow: 200_000,
+          usedTokens: 273,
+          parts: [
+            { kind: 'system', tokens: 30 },
+            { kind: 'tools', tokens: 10 },
+            { kind: 'messages', tokens: 233 },
+            { kind: 'tool_results', tokens: 0 },
+            { kind: 'free', tokens: 199_727 },
+          ],
+          updatedAt: Date.now() - 60_000,
+        },
+      },
+    ),
+  )
   for (const session of sessions) writeJson(path.join(configDir, 'sessions', `${session.id}.json`), session)
 
   writeJson(path.join(configDir, 'usage.json'), {
