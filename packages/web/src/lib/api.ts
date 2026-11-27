@@ -643,11 +643,6 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  compactionOriginal: (h: HostConfig, id: string, noticeId: string) =>
-    request<{ summary: string; messages: Message[] }>(
-      h,
-      `/api/sessions/${encodeURIComponent(id)}/compaction/${encodeURIComponent(noticeId)}`,
-    ),
   undoCompaction: (h: HostConfig, id: string, noticeId: string) =>
     request<Session>(
       h,

@@ -1,11 +1,9 @@
 import { useState } from 'react'
-import { isUserTurnMessage } from '@tandem/protocol'
 import type { ContentBlock, InjectionChange, InjectionSegment, InjectionSource } from '@tandem/protocol'
 import { ChevronRight, ScrollText } from 'lucide-react'
 import { useSessionView } from '../session/SessionScope'
 import { cn } from '../../lib/cn'
 import { formatTokens } from '../../lib/format'
-import type { UiMessage } from '../../lib/types'
 import { openFileRef } from '../Markdown'
 
 export function TypingIndicator() {
@@ -20,11 +18,6 @@ export function TypingIndicator() {
 
 export function dataUrl(block: Extract<ContentBlock, { type: 'image' }>): string {
   return `data:${block.mediaType};base64,${block.dataBase64}`
-}
-
-/** 注入上下文不算一轮对话，只有用户真正写的文字或图片才计轮次。 */
-export function hasUserContent(message: UiMessage): boolean {
-  return isUserTurnMessage(message)
 }
 
 

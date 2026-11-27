@@ -24,7 +24,6 @@ import {
 } from 'lucide-react'
 import { Spinner } from './ui/Spinner'
 import type { MemoryFile, Todo } from '@tandem/protocol'
-import { countTurns } from '@tandem/protocol'
 import type { SubagentSession, UiMessage } from '../lib/types'
 import { useAppStore } from '../store/useAppStore'
 import { useUiStore } from '../store/useUiStore'

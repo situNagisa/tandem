@@ -14,7 +14,6 @@ import type { AppState } from './types'
 export type PagingSlice = Pick<
   AppState,
   | 'loadEarlierMessages'
-  | 'loadSessionTurns'
   | 'ensureMessageLoaded'
   | 'fillMessageGap'
   | 'loadTurnRange'
@@ -52,6 +51,10 @@ export function createPagingSlice(
         return {
           ...active,
           ...merged,
+          firstMessageTurnId:
+            merged.messages[0]?.id === page.firstMessageId
+              ? page.firstMessageTurnId
+              : active.firstMessageTurnId,
           loadingEarlier: false,
           toolResults: collectToolResults(page.messages, active.toolResults),
         }
@@ -61,24 +64,6 @@ export function createPagingSlice(
       patchView(view.hostId, view.sessionId, (active) => ({ ...active, loadingEarlier: false }))
       toast(err instanceof Error ? err.message : '加载更早消息失败', 'error')
       return false
-    }
-  }
-
-  const loadSessionTurns = async (hostId: string, sessionId: string): Promise<void> => {
-    const view = get().sessionViews[viewKeyOf(hostId, sessionId)]
-    if (!view || view.turns || view.loadingTurns) return
-    const host = getHost(hostId)
-    if (!host) return
-    patchView(hostId, sessionId, (active) => ({ ...active, loadingTurns: true }))
-    try {
-      const data = await api.sessionTurns(host, sessionId)
-      patchView(hostId, sessionId, (active) =>
-        active.loadingTurns
-          ? { ...active, turns: data.turns, totalMessages: data.totalMessages, loadingTurns: false }
-          : active,
-      )
-    } catch {
-      patchView(hostId, sessionId, (active) => ({ ...active, loadingTurns: false }))
     }
   }
 
@@ -122,6 +107,10 @@ export function createPagingSlice(
         return {
           ...active,
           ...merged,
+          firstMessageTurnId:
+            merged.messages[0]?.id === page.firstMessageId
+              ? page.firstMessageTurnId
+              : active.firstMessageTurnId,
           loadingSegment: false,
           toolResults: collectToolResults(page.messages, active.toolResults),
         }
@@ -160,6 +149,10 @@ export function createPagingSlice(
         return {
           ...active,
           ...merged,
+          firstMessageTurnId:
+            merged.messages[0]?.id === page.firstMessageId
+              ? page.firstMessageTurnId
+              : active.firstMessageTurnId,
           loadingSegment: false,
           toolResults: collectToolResults(page.messages, active.toolResults),
         }
@@ -206,6 +199,10 @@ export function createPagingSlice(
           return {
             ...active,
             ...merged,
+            firstMessageTurnId:
+              merged.messages[0]?.id === page.firstMessageId
+                ? page.firstMessageTurnId
+                : active.firstMessageTurnId,
             toolResults: collectToolResults(page.messages, active.toolResults),
           }
         })
@@ -221,7 +218,6 @@ export function createPagingSlice(
 
   return {
     loadEarlierMessages,
-    loadSessionTurns,
     ensureMessageLoaded,
     fillMessageGap,
     loadTurnRange,

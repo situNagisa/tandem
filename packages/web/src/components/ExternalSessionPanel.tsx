@@ -1,11 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
 import { Check, Copy, X } from 'lucide-react'
 import type { ExternalSource, Session } from '@tandem/protocol'
-import { countTurns } from '@tandem/protocol'
 import { cn } from '../lib/cn'
 import { formatCost, formatRelative, formatTime, formatTokens } from '../lib/format'
 import { useCopy } from '../lib/useCopy'
-import { estimateMessageTokens } from '../lib/turnUsage'
 import { useUiStore } from '../store/useUiStore'
 import { IconButton } from './ui/Button'
 import { focusMessage } from '../lib/jump'
@@ -44,7 +42,7 @@ export function ExternalSessionPanel({
   const toast = useUiStore((s) => s.toast)
   const { copied, copy } = useCopy({ onError: () => toast('复制失败', 'error') })
   const messages = session.messages
-  const turnCount = useMemo(() => countTurns(messages), [messages])
+  const turnCount = session.turns?.length ?? 0
 
   const model = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -89,10 +87,8 @@ export function ExternalSessionPanel({
     }
   }, [messages])
 
-  const contextTokens = useMemo(
-    () => messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0),
-    [messages],
-  )
+  // 原会话的上下文占用以服务端给的最后一轮统计为准。
+  const contextTokens = session.turns?.[session.turns.length - 1]?.stats.contextTokens ?? 0
 
   const editedFiles = useMemo(() => {
     const files = new Map<string, number>()
@@ -215,7 +211,7 @@ export function ExternalSessionPanel({
                 </div>
               ) : id === 'graph' ? (
                 <ReadOnlySessionGraph
-                  messages={messages}
+                  turns={session.turns ?? []}
                   title={session.title}
                   sessionId={`external:${source}:${session.id}`}
                   onOpen={(node) => focusMessage(node.turnId)}

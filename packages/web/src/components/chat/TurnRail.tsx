@@ -9,206 +9,43 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
-import { isUserTurnMessage } from '@tandem/protocol'
+import type { SessionTurnMark, TurnStats } from '@tandem/protocol'
 import { useAppStore } from '../../store/useAppStore'
 import { isTargetFocused, useSessionTarget, useSessionView } from '../session/SessionScope'
 import { useUiStore } from '../../store/useUiStore'
-import { useTurnNavStore } from '../../store/useTurnNavStore'
 import { useFeedbackStore } from '../../store/useFeedbackStore'
 import { useIsMobile } from '../../lib/hooks'
 import { nodeContains } from '../../lib/overlay'
 import type { UiMessage } from '../../lib/types'
-import { api } from '../../lib/api'
 import { isMacPlatform } from '../../lib/format'
-import {
-  heatLabel,
-  heatLevels,
-  summaryUsage,
-  turnUsageLabel,
-  turnWeight,
-  usageByTurn,
-  type TurnUsage,
-} from '../../lib/turnUsage'
+import { heatLabel, heatLevels, turnUsageLabel, turnWeight } from '../../lib/turnUsage'
 import { hideTooltip, scheduleTooltip } from '../ui/Tooltip'
-import { focusMessage } from '../../lib/jump'
+import {
+  useConversation,
+  useCurrentTurn,
+  useCurrentTurnTracking,
+  useTurnNav,
+} from '../../conversation'
 import { POOL, RailScene } from './turnRailScene'
 import { TurnOutlineSheet } from './TurnOutlineSheet'
 
 export interface TurnMark {
   id: string
-  /** 1-based 位置（含摘要行），用于大纲导航。 */
+  /** 面板里的行位置（1-based），「只看已固定」时是全部轮次里的位置。 */
   turn: number
-  /** 真实轮次序号（摘要行没有）。 */
-  no?: number
-  /** 行内显示的前 120 字 */
+  /** 这一轮在所在线上的序号，用于显示。 */
+  no: number
+  /** 行内显示的前 80 字。 */
   preview: string
   /** 首行全文，悬停/读屏用。 */
   full: string
-  /** 该轮用量汇总；悬停时由标准 tooltip 显示。 */
-  usage?: TurnUsage
-  /** 压缩摘要行。 */
-  summary?: boolean
-  /** 已被压缩掉的轮次（占用按 0 计，仍显示花费）。 */
-  compressed?: boolean
-  /** 跳转目标：摘要/压缩行跳到压缩提示行。 */
-  jumpId?: string
+  /** 服务端给的这一轮统计。 */
+  stats?: TurnStats
   /** 用量档位（由当前着色依据计算）。 */
   heat?: number
 }
 
 const EMPTY_MESSAGES: UiMessage[] = []
-const turnCache = new WeakMap<UiMessage[], TurnMark[]>()
-
-function messageTitle(message: UiMessage): { preview: string; full: string } | null {
-  let hasImage = false
-  const texts: string[] = []
-  for (const b of message.content) {
-    if (b.type === 'text') texts.push(b.text)
-    else if (b.type === 'image') hasImage = true
-  }
-  const firstLine =
-    texts
-      .join('\n')
-      .split('\n')
-      .map((line) => line.replace(/\s+/g, ' ').trim())
-      .find(Boolean) ?? ''
-  const full = firstLine || (hasImage ? '图片' : '')
-  return full ? { preview: full.length > 120 ? `${full.slice(0, 120)}…` : full, full } : null
-}
-
-function marksFromMessages(
-  messages: UiMessage[],
-  opts?: { compressed?: boolean; jumpId?: string },
-): TurnMark[] {
-  const cached = !opts ? turnCache.get(messages) : undefined
-  if (cached) return cached
-  const next: TurnMark[] = []
-  for (const message of messages) {
-    if (message.role !== 'user' || message.gap) continue
-    const summary = message.summary === true
-    if (!summary && !isUserTurnMessage(message)) continue
-    const title = messageTitle(message)
-    if (!title) continue
-    next.push({
-      id: message.id,
-      turn: next.length + 1,
-      preview: summary ? '摘要' : title.preview,
-      full: summary ? '摘要' : title.full,
-      ...(summary ? { summary: true } : {}),
-      ...(opts?.compressed ? { compressed: true } : {}),
-      ...(opts?.jumpId ? { jumpId: opts.jumpId } : {}),
-    })
-  }
-  if (!opts) turnCache.set(messages, next)
-  return next
-}
-
-function withUsage(
-  marks: TurnMark[],
-  messages: UiMessage[],
-  usage: Map<string, TurnUsage>,
-  opts?: { compressed?: boolean; jumpId?: string },
-): TurnMark[] {
-  return marks.map((mark) => {
-    const summaryMessage = mark.summary ? messages.find((m) => m.id === mark.id) : undefined
-    const item = mark.summary
-      ? summaryMessage
-        ? summaryUsage(summaryMessage)
-        : undefined
-      : usage.get(mark.id)
-    const normalized = opts?.compressed && item ? { ...item, contextTokens: 0 } : item
-    return {
-      ...mark,
-      ...(normalized ? { usage: normalized } : {}),
-      ...(opts?.jumpId ? { jumpId: opts.jumpId } : {}),
-    }
-  })
-}
-
-/** 当前窗格自己的轮次刻度（不读全局 active，分屏时各窗格互不串台）。 */
-export function useTurnMarks(
-  messagesOverride?: UiMessage[],
-  sessionIdOverride?: string | null,
-): TurnMark[] {
-  const storeMessages = useSessionView((view) => view?.messages ?? EMPTY_MESSAGES)
-  const messages = messagesOverride ?? storeMessages
-  const external = messagesOverride !== undefined
-  const serverTurns = useSessionView((view) => view?.turns)
-  const subagents = useSessionView((view) => view?.subagents)
-  const storeSessionId = useSessionView((view) => view?.sessionId)
-  const sessionId = sessionIdOverride !== undefined ? sessionIdOverride : storeSessionId
-  const hostId = useSessionView((view) => view?.hostId ?? null)
-  const notice = external ? undefined : messages.find((message) => message.compaction?.canUndo)
-  const noticeId = notice?.id ?? null
-  const [backup, setBackup] = useState<{ noticeId: string; turns: TurnMark[] } | null>(null)
-
-  // 压缩原文里保留着被压掉的轮次：取回来作为最浅的「已压缩」刻度，摘要另起一行。
-  useEffect(() => {
-    if (external || !hostId || !sessionId || !noticeId) {
-      setBackup(null)
-      return
-    }
-    let cancelled = false
-    const host = useAppStore.getState().hosts.find((item) => item.id === hostId)
-    if (!host) return
-    api
-      .compactionOriginal(host, sessionId, noticeId)
-      .then((res) => {
-        if (cancelled) return
-        const raw = marksFromMessages(res.messages, { compressed: true, jumpId: noticeId })
-        const usage = usageByTurn(res.messages, undefined, sessionId)
-        setBackup({
-          noticeId,
-          turns: withUsage(raw, res.messages, usage, { compressed: true, jumpId: noticeId }),
-        })
-      })
-      .catch(() => {
-        if (!cancelled) setBackup(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [external, hostId, sessionId, noticeId])
-
-  return useMemo(() => {
-    const usage = usageByTurn(messages, external ? undefined : subagents, sessionId ?? undefined)
-    const local = withUsage(marksFromMessages(messages), messages, usage, {
-      ...(noticeId ? { jumpId: noticeId } : {}),
-    })
-    const compressed = backup?.noticeId === noticeId ? backup.turns : []
-    let base: TurnMark[]
-    if (external || !serverTurns?.length) {
-      base = [...compressed, ...local]
-    } else {
-      // 会话被截断时以服务端大纲为准，再补上本地新增（尚未进大纲）的轮次。
-      const known = new Set(serverTurns.map((turn) => turn.messageId))
-      const extra = local.filter((turn) => !known.has(turn.id))
-      base = [
-        ...compressed,
-        ...serverTurns.map((turn) => {
-          const summary = turn.preview.startsWith('[此前对话摘要]')
-          const usageItem = summary ? undefined : usage.get(turn.messageId)
-          return {
-            id: turn.messageId,
-            turn: 0,
-            preview: summary ? '摘要' : turn.preview,
-            full: summary ? '摘要' : turn.preview,
-            ...(summary ? { summary: true } : {}),
-            ...(summary && noticeId ? { jumpId: noticeId } : {}),
-            ...(usageItem ? { usage: usageItem } : {}),
-          }
-        }),
-        ...extra,
-      ]
-    }
-    let no = 0
-    return base.map((mark, index) => ({
-      ...mark,
-      turn: index + 1,
-      ...(mark.summary ? { no: undefined } : { no: ++no }),
-    }))
-  }, [messages, external, serverTurns, subagents, sessionId, backup, noticeId])
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -219,40 +56,62 @@ const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'Ar
 /**
  * 轮次导航：静止时是一列刻度；靠近后刻度"长"成半透明的轮次大纲面板（同一批元素做 FLIP 形变）。
  * 悬停高亮、按下拖动 = 对话区跟手预览，松手确定；滚轮逐轮；Alt+↑/↓；手机端走底部抽屉。
+ * 轮次图只列正在看的这条线的轮；当前轮来自 conversation 模块。
  */
 export function TurnRail({
   scrollRef,
   sessionId,
   onBeforeJump,
   messages,
+  turns: turnsProp,
+  conversationKey,
   readOnly = false,
   alwaysActive = false,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>
   sessionId: string | null
   onBeforeJump?: () => void
-  /** 传入时用这份消息（外部会话只读预览），不读当前活动会话。 */
+  /** 传入时用这份消息（外部会话、子代理会话的只读预览），不读当前活动会话。 */
   messages?: UiMessage[]
+  /** 只读预览的轮（外部会话、子代理会话由服务端给出）。 */
+  turns?: SessionTurnMark[]
+  /** 轮次导航状态的键；缺省按当前会话视图。 */
+  conversationKey?: string
   /** 只读：不提供固定/取消固定（外部会话原文件不能改）。 */
   readOnly?: boolean
   /** 当前页面不是活动会话（如外部会话页）时也让 Alt+↑/↓ 生效。 */
   alwaysActive?: boolean
 }) {
   const external = messages !== undefined
-  const turns = useTurnMarks(external ? messages : undefined, external ? sessionId : undefined)
+  const conversation = useConversation(
+    external
+      ? { messages, turns: turnsProp, ...(conversationKey ? { key: conversationKey } : {}) }
+      : conversationKey
+        ? { key: conversationKey }
+        : {},
+  )
+  const turns = useMemo<TurnMark[]>(
+    () =>
+      conversation.turns.map((turn, index) => ({
+        id: turn.id,
+        turn: index + 1,
+        no: turn.no,
+        preview: turn.preview,
+        full: turn.preview,
+        stats: turn.stats,
+      })),
+    [conversation.turns],
+  )
+  const current = useCurrentTurn(conversation)
+  useCurrentTurnTracking({ scopeKey: conversation.key, turns: conversation.turns, scrollRef })
   // 反馈8#07：着色固定表示上下文占用，不再提供「花费 / 上下文」切换。
-  const weights = useMemo(() => turns.map((turn) => turnWeight(turn.usage)), [turns])
+  const weights = useMemo(() => turns.map((turn) => turnWeight(turn.stats)), [turns])
   const totalWeight = useMemo(() => weights.reduce((sum, value) => sum + value, 0), [weights])
   const shareOf = (mark: TurnMark | undefined): number => {
     if (!mark || totalWeight <= 0) return 0
-    return Math.round((turnWeight(mark.usage) / totalWeight) * 100)
+    return Math.round((turnWeight(mark.stats) / totalWeight) * 100)
   }
   const scopeTarget = useSessionTarget()
-  const storeHostId = useSessionView((s) => s?.hostId ?? null)
-  const hostId = external ? null : storeHostId
-  const hasEarlier = useSessionView((s) => s?.hasEarlier ?? false)
-  const serverTurns = useSessionView((s) => s?.turns)
-  const loadingTurns = useSessionView((s) => s?.loadingTurns ?? false)
   const pinnedTurns = useSessionView((s) => (readOnly ? undefined : s?.summary?.pinnedTurns))
   const storeMessages = useSessionView((s) => (external ? undefined : s?.messages))
   const [loadingTurnId, setLoadingTurnId] = useState<string | null>(null)
@@ -261,58 +120,27 @@ export function TurnRail({
       new Set(
         external
           ? (messages ?? []).map((message) => message.id)
-          : (storeMessages ?? []).filter((message) => !message.gap).map((message) => message.id),
+          : (storeMessages ?? EMPTY_MESSAGES).filter((message) => !message.gap).map((message) => message.id),
       ),
     [external, messages, storeMessages],
   )
   const feedbackActive = useFeedbackStore((s) => s.active)
 
-  // 大会话首屏只带尾部消息：轮次大纲单独拉轻量索引，不为了刻度拉全量历史。
-  // 请求失败时最多再试 2 次；成功一次后计数归零（快照会清空大纲，之后仍可重新拉）。
-  const [turnsRetry, setTurnsRetry] = useState(0)
-  const turnsTryRef = useRef<{ key: string; attempts: number }>({ key: '', attempts: 0 })
-  useEffect(() => {
-    if (external || !hostId || !sessionId || !hasEarlier || serverTurns || loadingTurns) return
-    const key = `${hostId}:${sessionId}`
-    if (turnsTryRef.current.key !== key) turnsTryRef.current = { key, attempts: 0 }
-    if (turnsTryRef.current.attempts >= 3) return
-    turnsTryRef.current.attempts += 1
-    let cancelled = false
-    void useAppStore
-      .getState()
-      .loadSessionTurns(hostId, sessionId)
-      .then(() => {
-        if (cancelled || turnsTryRef.current.key !== key) return
-        if (useAppStore.getState().sessionViews[key]?.turns) {
-          turnsTryRef.current.attempts = 0
-          return
-        }
-        if (turnsTryRef.current.attempts >= 3) return
-        window.setTimeout(() => {
-          if (turnsTryRef.current.key === key) setTurnsRetry((n) => n + 1)
-        }, 1000)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [external, hostId, sessionId, hasEarlier, serverTurns, loadingTurns, turnsRetry])
-  // 反馈8#04：不再有独立的「已固定」浮层；固定的轮按轮号排序列出，供 Alt/点击切换的仅固定视图使用。
+  // 反馈8#04：固定的轮按轮号排序列出，供 Alt/点击切换的仅固定视图使用。
   const pinnedMarks = useMemo(() => {
     const pinned = new Set(pinnedTurns ?? [])
-    return turns
-      .filter((turn) => pinned.has(turn.id) && !turn.summary && !turn.compressed)
-      .sort((a, b) => (a.no ?? 0) - (b.no ?? 0))
+    return turns.filter((turn) => pinned.has(turn.id)).sort((a, b) => a.no - b.no)
   }, [turns, pinnedTurns])
   const sceneTurns = useMemo(() => {
     const levels = heatLevels(weights)
     const pinned = new Set(pinnedTurns ?? [])
     return turns.map((turn, index) => {
-      const unloaded = !external && !turn.summary && !turn.compressed && !loadedIds.has(turn.id)
+      const unloaded = !external && !loadedIds.has(turn.id)
       return {
         ...turn,
         heat: levels[index] ?? 1,
-        share: totalWeight > 0 ? Math.round((turnWeight(turn.usage) / totalWeight) * 100) : 0,
-        ...(pinned.has(turn.id) && !turn.summary && !turn.compressed ? { pinned: true } : {}),
+        share: totalWeight > 0 ? Math.round((turnWeight(turn.stats) / totalWeight) * 100) : 0,
+        ...(pinned.has(turn.id) ? { pinned: true } : {}),
         ...(external || readOnly ? { readOnly: true, hideUnknownCost: true } : {}),
         ...(unloaded ? { unloaded: true } : {}),
         ...(turn.id === loadingTurnId ? { loading: true } : {}),
@@ -320,10 +148,8 @@ export function TurnRail({
     })
   }, [turns, weights, pinnedTurns, totalWeight, external, readOnly, loadedIds, loadingTurnId])
   const total = turns.length
-  const realTotal = useMemo(() => turns.filter((turn) => !turn.summary).length, [turns])
   const isMobile = useIsMobile()
   const railOn = total >= 2 && !isMobile
-  const [activeTurn, setActiveTurn] = useState(1)
   const [open, setOpen] = useState(false)
   const [pressed, setPressed] = useState(false)
   const [pinnedOnly, setPinnedOnly] = useState(false)
@@ -349,15 +175,14 @@ export function TurnRail({
   turnsRef.current = turns
   const viewTurnsRef = useRef(viewTurns)
   viewTurnsRef.current = viewTurns
-  const sceneTurnsRef = useRef(viewTurns)
-  sceneTurnsRef.current = viewTurns
+  const conversationRef = useRef(conversation)
+  conversationRef.current = conversation
+  const currentIdRef = useRef(current?.id)
+  currentIdRef.current = current?.id
   const totalRef = useRef(total)
   totalRef.current = total
-  const activeRef = useRef(activeTurn)
   const beforeJumpRef = useRef(onBeforeJump)
   beforeJumpRef.current = onBeforeJump
-  // 跳转后以目标轮为准，直到用户自己再滚动（贴底/顶部取不到真实落点时不要被观察器改写）
-  const sticky = useRef(false)
   const dragRef = useRef(false)
   const snapNext = useRef(true)
   const openTimer = useRef(0)
@@ -379,12 +204,7 @@ export function TurnRail({
 
   useEffect(() => {
     snapNext.current = true
-    sticky.current = false
   }, [sessionId])
-
-  useEffect(() => {
-    setActiveTurn(total || 1)
-  }, [sessionId, total])
 
   // 跳转目标到达后收起「加载中」标记；长时间取不到就放弃（再点一次会重新取）。
   useEffect(() => {
@@ -397,27 +217,10 @@ export function TurnRail({
     return () => window.clearTimeout(timer)
   }, [loadingTurnId, loadedIds])
 
-  // 用户自己滚动（滚轮/触摸/拖动滚动条/按键）后，当前轮重新跟随视口。
-  useEffect(() => {
-    const root = scrollRef.current
-    if (!root) return
-    const clear = () => {
-      sticky.current = false
-    }
-    root.addEventListener('wheel', clear, { passive: true })
-    root.addEventListener('touchstart', clear, { passive: true })
-    root.addEventListener('pointerdown', clear, { passive: true })
-    return () => {
-      root.removeEventListener('wheel', clear)
-      root.removeEventListener('touchstart', clear)
-      root.removeEventListener('pointerdown', clear)
-    }
-  }, [scrollRef])
-
   // 视图位置（仅固定视图时是 1..pinned.length）与真实轮次位置（1..total）互转。
-  const viewPosOf = (original: number): number => {
-    const index = viewTurnsRef.current.findIndex((turn) => turn.turn === original)
-    return index >= 0 ? index + 1 : 0
+  const viewPosOf = (id: string | undefined): number => {
+    if (!id) return 0
+    return viewTurnsRef.current.findIndex((turn) => turn.id === id) + 1
   }
   const originalOf = (pos: number): number => viewTurnsRef.current[pos - 1]?.turn ?? pos
 
@@ -425,23 +228,17 @@ export function TurnRail({
     const count = totalRef.current
     if (count < 1) return
     const target = clamp(Math.round(turn), 1, count)
-    activeRef.current = target
-    setActiveTurn(target)
-    sticky.current = true
-    beforeJumpRef.current?.()
     const mark = turnsRef.current[target - 1]
-    const targetId = mark?.jumpId ?? mark?.id
+    if (!mark) return
+    beforeJumpRef.current?.()
+    conversationRef.current.jumpToTurn(mark.id)
     const scene = sceneRef.current
-    const viewPos = viewPosOf(target)
+    const viewPos = viewPosOf(mark.id)
     if (viewPos > 0) {
       scene?.setActive(viewPos)
       if (opts?.recenter !== false) scene?.setCenter(viewPos)
     }
-    if (!targetId) return
-    // 与会话图/搜索/收件箱同一个跳转实现：未加载时只取该轮所在片段，挂载后弹簧动画滑到贴顶
-    // （反馈0220#03 / 反馈1110）。
-    setLoadingTurnId(loadedIds.has(targetId) ? null : targetId)
-    focusMessage(targetId, 'start')
+    setLoadingTurnId(loadedIds.has(mark.id) ? null : mark.id)
   }, [loadedIds])
 
   const goRef = useRef(go)
@@ -466,7 +263,7 @@ export function TurnRail({
     scene.onDragRow = (turn) => goRef.current(originalOf(turn), { recenter: false })
     scene.onHoverTurn = (turn) => hoverSyncRef.current(turn)
     scene.setData(viewTurnsRef.current, viewTurnsRef.current.length)
-    const viewPos = viewTurnsRef.current.findIndex((turn) => turn.turn === activeRef.current) + 1
+    const viewPos = viewPosOf(currentIdRef.current)
     scene.setActive(viewPos || 1, true)
     scene.setCenter(viewPos || 1, true)
     const parent = root.parentElement
@@ -497,10 +294,9 @@ export function TurnRail({
   }, [pinnedView])
 
   useEffect(() => {
-    activeRef.current = activeTurn
     const scene = sceneRef.current
-    if (scene) {
-      const viewPos = viewTurnsRef.current.findIndex((turn) => turn.turn === activeTurn) + 1
+    if (scene && current) {
+      const viewPos = viewPosOf(current.id)
       // 当前轮不在「仅看已固定」里时不画当前轮指示，避免指到不存在的行。
       if (viewPos > 0) {
         scene.setActive(viewPos, snapNext.current)
@@ -508,58 +304,7 @@ export function TurnRail({
       }
     }
     snapNext.current = false
-    if (external) return
-    if (isTargetFocused(scopeTarget)) {
-      useTurnNavStore.getState().setProgress(activeTurn, total)
-    }
-  }, [activeTurn, total, railOn, sessionId, scopeTarget, pinnedView, external])
-
-  useEffect(
-    () => () => {
-      if (!external && isTargetFocused(scopeTarget)) {
-        useTurnNavStore.setState({ total: 0, active: 1, sheetOpen: false })
-      }
-    },
-    [scopeTarget, external],
-  )
-
-  // 当前轮：取视口顶部最早出现的那一轮；贴底时取最后一轮。
-  useEffect(() => {
-    const root = scrollRef.current
-    if (!root || total === 0) return
-    const visible = new Map<number, boolean>()
-    const nodes = Array.from(root.querySelectorAll<HTMLElement>('[data-turn-index]'))
-    const io =
-      typeof IntersectionObserver !== 'undefined'
-        ? new IntersectionObserver(
-            (entries) => {
-              for (const entry of entries) {
-                const index = Number((entry.target as HTMLElement).dataset.turnIndex)
-                if (Number.isFinite(index)) visible.set(index, entry.isIntersecting)
-              }
-              const shown = [...visible.entries()].filter(([, on]) => on).map(([index]) => index)
-              if (shown.length && !sticky.current && !dragRef.current) {
-                setActiveTurn(Math.min(...shown) + 1)
-              }
-            },
-            { root, rootMargin: '0px 0px -85% 0px', threshold: 0 },
-          )
-        : null
-    if (io) for (const node of nodes) io.observe(node)
-
-    const onScroll = () => {
-      if (sticky.current || dragRef.current) return
-      const distance = root.scrollHeight - root.scrollTop - root.clientHeight
-      if (distance < 40) setActiveTurn(total)
-      else if (root.scrollTop < 40) setActiveTurn(1)
-    }
-    root.addEventListener('scroll', onScroll, { passive: true })
-    onScroll()
-    return () => {
-      io?.disconnect()
-      root.removeEventListener('scroll', onScroll)
-    }
-  }, [scrollRef, turns, sessionId, total])
+  }, [current?.id, railOn, sessionId, pinnedView])
 
   // Alt+↑/↓：逐轮移动；其他滚动类按键视为用户接管滚动。
   useEffect(() => {
@@ -572,7 +317,6 @@ export function TurnRail({
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       if (!event.altKey && !event.ctrlKey && !event.metaKey && SCROLL_KEYS.has(event.key) && !typing) {
-        sticky.current = false
         return
       }
       if (!alwaysActive && !isTargetFocused(scopeTarget)) return
@@ -586,7 +330,7 @@ export function TurnRail({
       if (list.length === 0) return
       event.preventDefault()
       const down = event.key === 'ArrowDown'
-      const currentPos = viewPosOf(activeRef.current) || (down ? 0 : list.length + 1)
+      const currentPos = viewPosOf(currentIdRef.current) || (down ? 0 : list.length + 1)
       const nextPos = clamp(currentPos + (down ? 1 : -1), 1, list.length)
       if (nextPos !== currentPos) go(originalOf(nextPos))
     }
@@ -603,7 +347,7 @@ export function TurnRail({
     hoverTipRef.current = null
     setOpen(false)
     sceneRef.current?.setOpen(false)
-    sceneRef.current?.setCenter(activeRef.current)
+    sceneRef.current?.setCenter(Math.max(1, viewPosOf(currentIdRef.current)))
   }, [])
 
   const openPanel = useCallback(() => {
@@ -674,7 +418,7 @@ export function TurnRail({
     }
     hit.addEventListener('wheel', onWheel, { passive: false })
     return () => hit.removeEventListener('wheel', onWheel)
-  }, [railOn, go, openPanel])
+  }, [railOn, openPanel])
 
   const pointerY = (event: ReactPointerEvent<HTMLElement>): number =>
     event.clientY - (navRef.current?.getBoundingClientRect().top ?? 0)
@@ -688,10 +432,8 @@ export function TurnRail({
       return
     }
     const mark = viewTurnsRef.current[turn - 1]
-    const label = turnUsageLabel(mark?.usage, {
+    const label = turnUsageLabel(mark?.stats, {
       share: shareOf(mark),
-      ...(mark?.compressed ? { compressed: true } : {}),
-      ...(mark?.summary ? { summary: true } : {}),
       ...(external || readOnly ? { hideUnknownCost: true } : {}),
     })
     if (!label) {
@@ -771,7 +513,7 @@ export function TurnRail({
     }
     if (!cancelled) {
       // 松手只把大纲居中到已选行；定位已经在按下/拖动时由跳转服务完成，不再发第二次跳转。
-      const viewPos = viewPosOf(activeRef.current)
+      const viewPos = viewPosOf(currentIdRef.current)
       if (viewPos > 0) sceneRef.current?.setCenter(viewPos)
     }
     const rect = event.currentTarget.getBoundingClientRect()
@@ -789,12 +531,12 @@ export function TurnRail({
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     const count = viewTurnsRef.current.length
-    const current = viewPosOf(activeRef.current) || 1
+    const currentPos = viewPosOf(currentIdRef.current) || 1
     let next: number | null = null
-    if (event.key === 'ArrowUp') next = current - 1
-    else if (event.key === 'ArrowDown') next = current + 1
-    else if (event.key === 'PageUp') next = current - 10
-    else if (event.key === 'PageDown') next = current + 10
+    if (event.key === 'ArrowUp') next = currentPos - 1
+    else if (event.key === 'ArrowDown') next = currentPos + 1
+    else if (event.key === 'PageUp') next = currentPos - 10
+    else if (event.key === 'PageDown') next = currentPos + 10
     else if (event.key === 'Home') next = 1
     else if (event.key === 'End') next = count
     else if (event.key === 'Escape') {
@@ -809,10 +551,10 @@ export function TurnRail({
     go(originalOf(clamp(next, 1, count)))
   }
 
-  const sheetOpen = useTurnNavStore((s) => s.sheetOpen)
-  const setSheetOpen = useTurnNavStore((s) => s.setSheetOpen)
+  const sheetOpen = useTurnNav((s) => s.sheetOpen)
+  const setSheetOpen = useTurnNav((s) => s.setSheetOpen)
   useEffect(() => {
-    if (!isMobile && useTurnNavStore.getState().sheetOpen) setSheetOpen(false)
+    if (!isMobile && useTurnNav.getState().sheetOpen) setSheetOpen(false)
   }, [isMobile, setSheetOpen])
 
   const togglePinnedTurn = (messageId: string) => {
@@ -887,9 +629,9 @@ export function TurnRail({
     setPinnedOnly((value) => !value)
   }
 
-  const currentPos = viewPosOf(activeTurn) || 1
-  const current = viewTurns[currentPos - 1] ?? turns[activeTurn - 1]
-  const currentHeat = current?.heat ?? 1
+  const currentPos = viewPosOf(current?.id) || 1
+  const currentMark = turns.find((turn) => turn.id === current?.id)
+  const currentHeat = currentMark?.heat ?? 1
   const altName = isMacPlatform ? 'Option' : 'Alt'
   const pinnedHint = pinnedView
     ? pinnedVia === 'alt'
@@ -955,11 +697,7 @@ export function TurnRail({
             aria-valuemin={1}
             aria-valuemax={viewTurns.length}
             aria-valuenow={currentPos}
-            aria-valuetext={
-              current?.summary
-                ? `摘要 · ${heatLabel(currentHeat)}`
-                : `第 ${current?.no ?? activeTurn} / ${realTotal} 轮${current ? ` · ${current.full}` : ''} · ${heatLabel(currentHeat)}`
-            }
+            aria-valuetext={`第 ${currentMark?.no ?? currentPos} / ${total} 轮${currentMark ? ` · ${currentMark.full}` : ''} · ${heatLabel(currentHeat)}`}
             onPointerEnter={onPointerEnter}
             onPointerMove={onPointerMove}
             onPointerLeave={onPointerLeave}
@@ -977,9 +715,7 @@ export function TurnRail({
           <span className="turn-count" aria-hidden>
             {pinnedView
               ? `仅看已固定 · ${pinnedMarks.length} 轮`
-              : current?.summary
-                ? `摘要 · ${heatLabel(currentHeat)}`
-                : `第 ${current?.no ?? activeTurn} / ${realTotal} 轮`}
+              : `第 ${currentMark?.no ?? currentPos} / ${total} 轮`}
           </span>
           {open && (
             <button data-raw-button
@@ -1006,10 +742,8 @@ export function TurnRail({
           {turns.map((mark) => {
             const heat = sceneTurns[mark.turn - 1]?.heat ?? 1
             return (
-              <li key={`${mark.turn}:${mark.id}`}>
-                {mark.summary
-                  ? `摘要（${heatLabel(heat)}）`
-                  : `第 ${mark.no ?? mark.turn} 轮：${mark.full}（${heatLabel(heat)}）`}
+              <li key={mark.id}>
+                第 {mark.no} 轮：{mark.full}（{heatLabel(heat)}）
               </li>
             )
           })}
@@ -1019,7 +753,7 @@ export function TurnRail({
         <TurnOutlineSheet
           open={sheetOpen && total >= 2}
           turns={sceneTurns}
-          active={activeTurn}
+          active={current?.id ?? null}
           onClose={() => setSheetOpen(false)}
           onPick={(turn) => {
             setSheetOpen(false)

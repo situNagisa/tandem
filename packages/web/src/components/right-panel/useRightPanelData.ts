@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { countTurns, type MemoryFile, type Todo } from '@tandem/protocol'
+import type { MemoryFile, Todo } from '@tandem/protocol'
 import type { SubagentSession, UiMessage } from '../../lib/types'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
@@ -29,7 +29,7 @@ export function useRightPanelData() {
   const subagents = useAppStore((s) => s.active?.subagents)
   const agentCount = subagents ? Object.keys(subagents).length : 0
   const hostSessions = useAppStore((s) => (hostId ? s.runtimes[hostId]?.sessions : undefined))
-  const turnCount = useMemo(() => countTurns(messages), [messages])
+  const turnCount = useAppStore((s) => s.active?.turns?.length ?? 0)
   const forkCount = useMemo(
     () =>
       sessionId && hostSessions

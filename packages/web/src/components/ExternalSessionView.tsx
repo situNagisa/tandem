@@ -144,6 +144,8 @@ export function ExternalSessionView({
                 ) : session && session.messages.length > 0 ? (
                   <MessageList
                     messages={session.messages}
+                    turns={session.turns}
+                    conversationKey={`external:${source}:${externalId}`}
                     readOnly
                     toolResults={toolResults}
                     cwd={session.cwd}
@@ -159,7 +161,9 @@ export function ExternalSessionView({
             <TurnRail
               scrollRef={scrollRef}
               sessionId={`external:${source}:${externalId}`}
+              conversationKey={`external:${source}:${externalId}`}
               messages={session.messages}
+              turns={session.turns}
               readOnly
               alwaysActive
             />

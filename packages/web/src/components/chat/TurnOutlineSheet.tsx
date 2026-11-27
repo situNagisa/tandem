@@ -17,8 +17,10 @@ export function TurnOutlineSheet({
 }: {
   open: boolean
   turns: TurnMark[]
-  active: number
+  /** 当前轮（开头消息 id）。 */
+  active: string | null
   onClose: () => void
+  /** 点某一行：传这一轮在全部轮次里的行位置（1-based）。 */
   onPick: (turn: number) => void
 }) {
   const [mounted, setMounted] = useState(open)
@@ -26,6 +28,7 @@ export function TurnOutlineSheet({
   const listRef = useRef<HTMLDivElement>(null)
   const [range, setRange] = useState({ start: 0, end: 16 })
   const frame = useRef(0)
+  const activePos = Math.max(1, turns.findIndex((turn) => turn.id === active) + 1)
 
   useEffect(() => {
     if (open) {
@@ -53,7 +56,7 @@ export function TurnOutlineSheet({
     if (!mounted || !open) return
     const el = listRef.current
     if (!el) return
-    el.scrollTop = Math.max(0, (active - 1) * ROW_H - el.clientHeight / 2 + ROW_H / 2)
+    el.scrollTop = Math.max(0, (activePos - 1) * ROW_H - el.clientHeight / 2 + ROW_H / 2)
     measure()
     // 只在打开时居中；之后用户自己滚
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -73,18 +76,13 @@ export function TurnOutlineSheet({
   if (!mounted) return null
 
   const rows = turns.slice(range.start, range.end)
-  const realTotal = turns.filter((turn) => !turn.summary).length
-  const activeMark = turns[active - 1]
+  const activeMark = turns[activePos - 1]
   return createPortal(
     <div className="turn-sheet-root md:hidden" data-leaving={leaving ? 'true' : undefined}>
       <div className="turn-sheet-backdrop" onClick={onClose} />
       <div className="turn-sheet" role="dialog" aria-modal="true" aria-label="轮次大纲">
         <div className="turn-sheet-head">
-          <span className="tabular-nums">
-            {activeMark?.summary
-              ? '轮次大纲 · 摘要'
-              : `轮次大纲 · 第 ${activeMark?.no ?? active} / ${realTotal} 轮`}
-          </span>
+          <span className="tabular-nums">轮次大纲 · 第 {activeMark?.no ?? activePos} / {turns.length} 轮</span>
           <button data-raw-button type="button" className="turn-sheet-close" onClick={onClose} aria-label="关闭">
             <X size={18} />
           </button>
@@ -103,17 +101,14 @@ export function TurnOutlineSheet({
                 key={mark.id}
                 type="button"
                 className="turn-sheet-row"
-                data-active={mark.turn === active ? 'true' : undefined}
+                data-active={mark.id === active ? 'true' : undefined}
                 data-heat={mark.heat ?? 1}
-                data-summary={mark.summary ? 'true' : undefined}
-                data-compressed={mark.compressed ? 'true' : undefined}
                 style={{ transform: `translateY(${(mark.turn - 1) * ROW_H}px)`, height: ROW_H }}
                 onClick={() => onPick(mark.turn)}
               >
-                <span className="turn-sheet-num">{mark.summary ? '摘' : (mark.no ?? mark.turn)}</span>
+                <span className="turn-sheet-num">{mark.no}</span>
                 <span className="turn-sheet-text" data-tip={mark.full}>
-                  {mark.summary ? '摘要' : mark.full}
-                  {mark.compressed ? ' · 已压缩' : ''}
+                  {mark.full}
                 </span>
               </button>
             ))}

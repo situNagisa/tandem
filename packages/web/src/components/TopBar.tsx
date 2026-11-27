@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useUiStore } from '../store/useUiStore'
-import { useTurnNavStore } from '../store/useTurnNavStore'
+import { useConversation, useCurrentTurn, useTurnNav } from '../conversation'
 import { useTaskStore } from '../store/useTaskStore'
 import { useIsMobile, useNow } from '../lib/hooks'
 import { useSessionChanges } from '../lib/useChanges'
@@ -400,9 +400,11 @@ export function TopBar() {
   const togglePanel = useUiStore((s) => s.togglePanel)
   const setMobilePanel = useUiStore((s) => s.setMobilePanel)
   const retryHost = useAppStore((s) => s.retryHost)
-  const turnTotal = useTurnNavStore((s) => s.total)
-  const turnActive = useTurnNavStore((s) => s.active)
-  const setTurnSheetOpen = useTurnNavStore((s) => s.setSheetOpen)
+  const conversation = useConversation()
+  const currentTurn = useCurrentTurn(conversation)
+  const turnTotal = conversation.turns.length
+  const turnActive = currentTurn?.no ?? 0
+  const setTurnSheetOpen = useTurnNav((s) => s.setSheetOpen)
 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')

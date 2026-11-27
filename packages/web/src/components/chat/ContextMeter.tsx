@@ -1,6 +1,5 @@
 // 上下文环与 /context 面板：按请求实际发送的组成展示 token 占用。
 import { useEffect, useMemo, useState } from 'react'
-import { countTurns } from '@tandem/protocol'
 import type { ContextBreakdown } from '@tandem/protocol'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
@@ -67,6 +66,7 @@ export function useContextBreakdown() {
   const live = useSessionView((s) => s?.summary?.context)
   const usage = useSessionView((s) => s?.summary?.usage)
   const messages = useSessionView((s) => s?.messages)
+  const turnMarks = useSessionView((s) => s?.turns)
   // 分组/账号的能力覆盖：保存后重拉输出上限，会话信息立刻显示新值（MODEL-19）。
   const profiles = useAppStore((s) => (hostId ? s.runtimes[hostId]?.profiles : undefined))
   const overrideSignature = useMemo(() => {
@@ -81,7 +81,7 @@ export function useContextBreakdown() {
     { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' } | undefined
   >(undefined)
   const messageCount = messages?.length ?? 0
-  const turns = useMemo(() => countTurns(messages ?? []), [messages])
+  const turns = turnMarks?.length ?? 0
   const cacheKey = hostId && sessionId ? `${hostId}:${sessionId}` : ''
   const [fetched, setFetched] = useState<ContextBreakdown | null>(() =>
     cacheKey ? (contextCache.get(cacheKey) ?? null) : null,

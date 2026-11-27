@@ -138,6 +138,8 @@ export function SubagentSessionView({ hostId, id }: { hostId: string; id: string
               <MessageList
                 showSkeleton={sub.loading && sub.messages.length === 0}
                 messages={sub.messages}
+                turns={sub.turns}
+                conversationKey={`agent:${id}`}
                 readOnly
                 toolResults={sub.toolResults}
                 cwd={view?.summary?.cwd}
@@ -150,7 +152,9 @@ export function SubagentSessionView({ hostId, id }: { hostId: string; id: string
           <TurnRail
             scrollRef={scrollRef}
             sessionId={`agent:${id}`}
+            conversationKey={`agent:${id}`}
             messages={sub.messages}
+            turns={sub.turns}
             readOnly
             alwaysActive
           />

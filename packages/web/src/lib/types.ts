@@ -9,6 +9,7 @@ import type {
   PendingSends,
   PermissionRequest,
   Profile,
+  SessionLine,
   SessionPlan,
   SessionSummary,
   SessionTurnMark,
@@ -208,9 +209,12 @@ export interface ActiveSession {
   loadingEarlier?: boolean
   /** 正在按需加载某段历史（大纲/搜索跳转）。 */
   loadingSegment?: boolean
-  /** 服务端轮次大纲（会话被截断时拉取，避免本地缺前段）。 */
+  /** 服务端轮次大纲（当前线的完整轮次，随快照下发，message_start / message_end 更新）。 */
   turns?: SessionTurnMark[]
-  loadingTurns?: boolean
+  /** 原线，按产生顺序；最后一项是最近一次压缩。 */
+  lines?: SessionLine[]
+  /** 分页视图：已加载内容的第一条消息所在的轮；它之前没有轮时不填。 */
+  firstMessageTurnId?: string
 }
 
 /** 客户端补充锚点：错误提示内联在产生它的消息之后。 */
@@ -239,6 +243,8 @@ export interface SubagentSession {
   liveToolInputs: Record<string, string>
   toolResults: Record<string, ToolResultBlock>
   error?: string
+  /** 这个子代理会话当前线的轮次大纲（随快照下发）。 */
+  turns?: SessionTurnMark[]
 }
 
 export interface Toast {

@@ -1,6 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ContentBlock, InjectionChange, PermissionRequest, SessionSummary } from '@tandem/protocol'
-import { isUserTurnMessage } from '@tandem/protocol'
+import type { ContentBlock, InjectionChange, PermissionRequest, SessionSummary, SessionTurnMark } from '@tandem/protocol'
 import { GitFork } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useSessionView } from './session/SessionScope'
@@ -23,12 +22,8 @@ import { DivisionPlanCard } from './chat/DivisionPlanCard'
 import { delegationLabel, routeBiasLabel } from '../lib/routeLabels'
 import { UserMessage } from './chat/UserMessage'
 import { AssistantMessage } from './chat/AssistantMessage'
-import {
-  hasUserContent,
-  ContextNote,
-  InjectionsNote,
-  InjectionChangeNote,
-} from './chat/MessageNotes'
+import { ContextNote, InjectionsNote, InjectionChangeNote } from './chat/MessageNotes'
+import { useConversation } from '../conversation'
 import '../styles/chat.css'
 
 const EMPTY: UiMessage[] = []
@@ -131,11 +126,13 @@ const NoticeRow = memo(function NoticeRow({
   animate,
   hostId,
   sessionId,
+  canUndo,
 }: {
   message: UiMessage
   animate: boolean
   hostId: string | null
   sessionId: string | null
+  canUndo: boolean
 }) {
   const route = message.route
   const rawText = message.content
@@ -152,6 +149,7 @@ const NoticeRow = memo(function NoticeRow({
         hostId={hostId}
         sessionId={sessionId}
         animate={animate}
+        canUndo={canUndo}
       />
     )
   }
@@ -204,7 +202,7 @@ const UserRow = memo(function UserRow({
   message,
   animate,
   readOnly,
-  turnIndex,
+  turnStart,
   change,
   fork,
   hook,
@@ -212,7 +210,8 @@ const UserRow = memo(function UserRow({
   message: UiMessage
   animate: boolean
   readOnly: boolean
-  turnIndex?: number
+  /** 这条消息开一轮（服务端大纲里是轮开头）。 */
+  turnStart: boolean
   change?: ReactNode
   fork?: ReactNode
   hook?: ReactNode
@@ -224,8 +223,7 @@ const UserRow = memo(function UserRow({
     <div
       className="msg-row"
       data-message-id={message.id}
-      data-turn-id={isUserTurnMessage(message) ? message.id : undefined}
-      data-turn-index={isUserTurnMessage(message) ? turnIndex : undefined}
+      data-turn-id={turnStart ? message.id : undefined}
       data-actions={
         message.content.some((b) => b.type === 'text' && b.text.trim()) ? 'true' : undefined
       }
@@ -349,6 +347,10 @@ const MAX_WINDOW = 400
 export function MessageList(props: {
   showSkeleton?: boolean
   messages?: UiMessage[]
+  /** 只读视图的轮（外部会话、子代理会话由服务端给出）。 */
+  turns?: SessionTurnMark[]
+  /** 只读视图的轮次导航键；缺省按当前会话视图。 */
+  conversationKey?: string
   readOnly?: boolean
   toolResults?: Record<string, ToolResultBlock>
   cwd?: string
@@ -367,6 +369,8 @@ export function MessageList(props: {
 function MessageListInner({
   showSkeleton,
   messages: messagesProp,
+  turns: turnsProp,
+  conversationKey,
   readOnly = false,
   toolResults,
   cwd,
@@ -377,6 +381,10 @@ function MessageListInner({
   showSkeleton?: boolean
   /** 传入时渲染这份消息（如外部会话只读预览），不读当前活动会话。 */
   messages?: UiMessage[]
+  /** 只读视图的轮（外部会话、子代理会话由服务端给出）。 */
+  turns?: SessionTurnMark[]
+  /** 只读视图的轮次导航键；缺省按当前会话视图。 */
+  conversationKey?: string
   readOnly?: boolean
   toolResults?: Record<string, ToolResultBlock>
   cwd?: string
@@ -429,12 +437,23 @@ function MessageListInner({
   const scopedHasEarlier = useSessionView((s) => s?.hasEarlier ?? false)
   const scopedLoadingEarlier = useSessionView((s) => s?.loadingEarlier ?? false)
   const scopedLoadingSegment = useSessionView((s) => s?.loadingSegment ?? false)
-  const scopedTurns = useSessionView((s) => s?.turns)
   const scopedPinnedTurns = useSessionView((s) => (messagesProp ? undefined : s?.summary?.pinnedTurns))
   const hasEarlier = messagesProp ? false : scopedHasEarlier
   const loadingEarlier = messagesProp ? false : scopedLoadingEarlier
   const loadingSegment = messagesProp ? false : scopedLoadingSegment
-  const serverTurns = messagesProp ? undefined : scopedTurns
+  const scopedLines = useSessionView((s) => (messagesProp ? undefined : s?.lines))
+  const conversation = useConversation(
+    messagesProp
+      ? {
+          messages: messagesProp,
+          ...(turnsProp ? { turns: turnsProp } : {}),
+          ...(conversationKey ? { key: conversationKey } : {}),
+        }
+      : conversationKey
+        ? { key: conversationKey }
+        : {},
+  )
+  const lastSummaryId = scopedLines?.[scopedLines.length - 1]?.summaryId
   const pinnedTurns = scopedPinnedTurns ?? EMPTY_IDS
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -839,7 +858,13 @@ function MessageListInner({
       segments.push({ kind: 'gap', message: m })
       continue
     }
-    if (m.summary) continue
+    // 压缩摘要消息是线上的一行：带 compaction 的按摘要行显示（它不是一轮）。
+    if (m.summary) {
+      if (!m.compaction) continue
+      flushRun()
+      segments.push({ kind: 'notice', message: m, animate: animateIds.has(m.id) })
+      continue
+    }
     if (m.notice) {
       flushRun()
       segments.push({ kind: 'notice', message: m, animate: animateIds.has(m.id) })
@@ -918,22 +943,10 @@ function MessageListInner({
     )
   }
 
-  // 轮次序号以服务端大纲为全局基准：分页只加载了尾部时，本地从 0 数会错位。
-  const turnIndex = new Map<string, number>()
-  serverTurns?.forEach((mark, index) => turnIndex.set(mark.messageId, index))
-  let turn = serverTurns?.length ?? 0
-  for (const m of messages) {
-    if (m.role !== 'user') continue
-    if (m.summary || m.gap) continue
-    if (!hasUserContent(m)) continue
-    if (turnIndex.has(m.id)) continue
-    turnIndex.set(m.id, turn++)
-  }
-
-  // 占位条的轮次范围：取占位条两侧最近的已知用户轮次，区间内的轮都算未加载/未显示。
+  // 占位条的轮次范围：取占位条两侧最近的已知轮，区间内的轮都算未加载/未显示。
   const turnNoById = new Map<string, number>()
-  serverTurns?.forEach((mark) => turnNoById.set(mark.messageId, mark.turn))
-  const lastTurnNo = serverTurns?.length ?? 0
+  for (const mark of conversation.turns) turnNoById.set(mark.id, mark.no)
+  const lastTurnNo = conversation.turns.length
   const gapRangeAt = (index: number): { fromTurn?: number; toTurn?: number } => {
     if (!lastTurnNo) return {}
     let prevNo = 0
@@ -969,7 +982,7 @@ function MessageListInner({
     mode: 'first' | 'all',
   ) => {
     if (!sessionId || !activeHostId) return
-    if (!serverTurns?.length || range.fromTurn === undefined || range.toTurn === undefined) {
+    if (!conversation.turns.length || range.fromTurn === undefined || range.toTurn === undefined) {
       const real = messages.find(
         (message) =>
           message.gap?.beforeId === gap.beforeId &&
@@ -981,9 +994,9 @@ function MessageListInner({
     }
     const total = range.toTurn - range.fromTurn + 1
     const count = mode === 'first' ? Math.min(10, total) : total
-    const ids = serverTurns
+    const ids = conversation.turns
       .slice(range.fromTurn - 1, range.fromTurn - 1 + count)
-      .map((mark) => mark.messageId)
+      .map((mark) => mark.id)
     beginAnchoredLoad()
     setBandBusy(gapId)
     void useAppStore
@@ -1008,15 +1021,14 @@ function MessageListInner({
     focusMessage(next.id, 'start')
   }
 
-  // 助理消息的操作条以它前面最近一条可见用户消息作为本轮锚点。
+  // 助理消息的操作条以它所在的轮（服务端给的轮）的开头消息为锚点。
+  const messageById = new Map(messages.map((message) => [message.id, message]))
   const turnUserByAssistant = new Map<string, UiMessage>()
-  let lastUser: UiMessage | undefined
   for (const m of messages) {
-    if (m.role === 'user') {
-      if (!m.summary && hasUserContent(m)) lastUser = m
-    } else if (lastUser) {
-      turnUserByAssistant.set(m.id, lastUser)
-    }
+    if (m.role !== 'assistant' || m.notice || m.gap) continue
+    const turn = conversation.turnOf(m.id)
+    const user = turn ? messageById.get(turn.id) : undefined
+    if (user) turnUserByAssistant.set(m.id, user)
   }
 
   // 一轮内只有最后一条 assistant 消息保留下方的时间/用量/操作行；中间穿插工具调用的
@@ -1025,7 +1037,7 @@ function MessageListInner({
   let assistantAfter = false
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!
-    if (m.role === 'user' && !m.summary && !m.gap && hasUserContent(m)) {
+    if (conversation.isTurnStart(m.id)) {
       assistantAfter = false
       continue
     }
@@ -1105,6 +1117,7 @@ function MessageListInner({
           animate={seg.animate}
           hostId={activeHostId}
           sessionId={storeSessionId}
+          canUndo={!!seg.message.compaction && seg.message.id === lastSummaryId}
         />
       )
     }
@@ -1132,7 +1145,7 @@ function MessageListInner({
           message={m}
           animate={seg.animate}
           readOnly={readOnly}
-          turnIndex={turnIndex.get(m.id)}
+          turnStart={conversation.isTurnStart(m.id)}
           change={
             changesByMessage.has(m.id) ? (
               <InjectionChangeNote change={changesByMessage.get(m.id)!} />

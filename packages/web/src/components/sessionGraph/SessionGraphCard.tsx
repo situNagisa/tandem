@@ -1,14 +1,13 @@
 import { useCallback, useMemo } from 'react'
-import type { SessionGraphTree } from '@tandem/protocol'
+import type { SessionGraphTree, SessionTurnMark } from '@tandem/protocol'
 import { EmptyState } from '../ui/EmptyState'
 import { Button } from '../ui/Button'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
-import { useTurnNavStore } from '../../store/useTurnNavStore'
+import { useConversation, useCurrentTurn } from '../../conversation'
 import { useSessionView } from '../session/SessionScope'
 import { focusMessage } from '../../lib/jump'
-import type { UiMessage } from '../../lib/types'
-import { graphFromMessages, graphFromTree } from './data'
+import { graphFromTree, graphFromTurns } from './data'
 import { graphCardHeight, layoutSessionGraph, type GraphNode } from './layout'
 import { SessionGraphView } from './SessionGraphView'
 import { GraphDirectionButton } from './GraphDirectionButton'
@@ -16,7 +15,8 @@ import { useSessionGraphTree } from './useGraphTree'
 import { isExecutingStatus, isWaitingStatus } from '../../store/appStore/helpers'
 
 function relationOf(tree: SessionGraphTree | null, sessionId: string): 'root' | 'fork' | 'subagent' {
-  return tree?.sessions.find((session) => session.id === sessionId)?.kind ?? 'fork'
+  const kind = tree?.sessions.find((session) => session.id === sessionId)?.kind
+  return kind === 'root' || kind === 'subagent' ? kind : 'fork'
 }
 
 /** 会话信息面板里的「会话图」卡片：整棵树共用一张拓扑，当前会话的祖先链是主线。 */
@@ -34,7 +34,8 @@ export function SessionGraphCard({
   const openAgentSession = useUiStore((s) => s.openAgentSession)
   const closeAgentSession = useUiStore((s) => s.closeAgentSession)
   const agentSession = useUiStore((s) => s.agentSession)
-  const activeTurn = useTurnNavStore((s) => s.active)
+  const conversation = useConversation()
+  const currentTurn = useCurrentTurn(conversation)
   const running = isExecutingStatus(summary?.status)
   const waiting = isWaitingStatus(summary?.status)
   const tree = useSessionGraphTree(hostId, sessionId)
@@ -66,13 +67,17 @@ export function SessionGraphCard({
         openSessionNode(node.sessionId)
         return
       }
-      if (node.turnId) {
-        // 反馈1926#03：在子代理只读视图里点主线节点，先退回主会话再定位该轮。
-        if (agentSession) closeAgentSession()
-        focusMessage(node.turnId)
+      if (!node.turnId) return
+      // 反馈1926#03：在子代理只读视图里点主线节点，先退回主会话再定位该轮。
+      if (agentSession) closeAgentSession()
+      // 这一轮在本会话的大纲里：走统一的跳转入口（当前轮随之变成它）。
+      if (conversation.turns.some((turn) => turn.id === node.turnId)) {
+        conversation.jumpToTurn(node.turnId)
+        return
       }
+      focusMessage(node.turnId)
     },
-    [agentSession, closeAgentSession, hostId, openSessionNode, sessionId],
+    [agentSession, closeAgentSession, conversation, hostId, openSessionNode, sessionId],
   )
 
   if (!layout) {
@@ -96,7 +101,7 @@ export function SessionGraphCard({
       ) : (
         <SessionGraphView
           layout={layout}
-          activeTurn={activeTurn}
+          activeTurnId={currentTurn?.id}
           running={running}
           waiting={waiting}
           onOpen={open}
@@ -111,23 +116,21 @@ export function SessionGraphCard({
 
 /** 只读会话图（外部会话、子代理内嵌视图）：只有一条链，点节点定位该轮。 */
 export function ReadOnlySessionGraph({
-  messages,
+  turns,
   title,
   sessionId = 'external',
-  pinned,
   onOpen: onOpenProp,
   height,
 }: {
-  messages: UiMessage[]
+  turns: readonly SessionTurnMark[]
   title?: string
   sessionId?: string
-  pinned?: string[]
   onOpen?: (node: GraphNode) => void
   height?: number
 }) {
   const input = useMemo(
-    () => graphFromMessages(messages, { sessionId, ...(title ? { title } : {}), ...(pinned ? { pinned } : {}) }),
-    [messages, sessionId, title, pinned],
+    () => graphFromTurns(turns, { sessionId, ...(title ? { title } : {}) }),
+    [turns, sessionId, title],
   )
   const layout = useMemo(() => layoutSessionGraph(input), [input])
   const open = useCallback(

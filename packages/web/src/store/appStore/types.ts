@@ -188,7 +188,6 @@ export interface AppState {
   /** 滚到顶时向前加载一页更早的消息（保持滚动位置由消息列表处理）。 */
   loadEarlierMessages: (target?: SessionTarget) => Promise<boolean>
   /** 会话被截断时拉取服务端轮次大纲（轮号/消息 id/前 80 字）。 */
-  loadSessionTurns: (hostId: string, sessionId: string) => Promise<void>
   /** 大纲/搜索跳转：确保目标消息所在的一段已加载。 */
   ensureMessageLoaded: (hostId: string, sessionId: string, messageId: string) => Promise<boolean>
   /** 补齐分页缺口（继续加载缺口下方的一页）。 */

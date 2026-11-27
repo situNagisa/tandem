@@ -276,6 +276,7 @@ export function createSessionCore(
                 session.status === 'running' && last?.role === 'assistant' ? last.id : undefined,
               liveToolInputs: {},
               toolResults: collectToolResults(session.messages),
+              turns: session.turns,
             },
           },
         }
@@ -396,11 +397,12 @@ export function createSessionCore(
         hookEvents: [],
         totalMessages,
         firstMessageId: session.firstMessageId ?? session.messages[0]?.id,
+        firstMessageTurnId: session.firstMessageTurnId,
         hasEarlier,
         loadingEarlier: false,
         loadingSegment: false,
-        turns: undefined,
-        loadingTurns: false,
+        turns: session.turns,
+        lines: session.lines,
       }
       return {
         runtimes,

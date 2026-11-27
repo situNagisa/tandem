@@ -36,7 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { ContentBlock, ConversationQuote, Message, ProfileInput } from '@tandem/protocol';
-import { isUserTurnMessage } from '@tandem/protocol';
+import { isUserTurnMessage } from '../src/conversation/index.js';
 import { Host as HostClass } from '../src/host.js';
 import { composeQuotedUserText } from '../src/host/quotes.js';
 

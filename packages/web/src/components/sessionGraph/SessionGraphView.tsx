@@ -150,8 +150,8 @@ function EdgeLayer({
 
 export interface SessionGraphViewProps {
   layout: GraphLayout
-  /** 当前所在轮（1-based 主线轮号），节点外圈高亮。 */
-  activeTurn?: number
+  /** 当前轮的 id（轮开头消息或摘要消息），节点外圈高亮。 */
+  activeTurnId?: string
   /** 当前会话正在运行（服务端树里的状态可能晚一拍）：最新主线的轮节点外圈呼吸。 */
   running?: boolean
   /** 当前会话在等待用户输入（服务端树里的状态可能晚一拍）：最新主线轮显示等待标记。 */
@@ -177,7 +177,7 @@ export interface SessionGraphViewProps {
  */
 export function SessionGraphView({
   layout,
-  activeTurn,
+  activeTurnId,
   running = false,
   waiting = false,
   onOpen,
@@ -282,7 +282,7 @@ export function SessionGraphView({
             const color = laneColor(node.lane)
             const isSelected = selected === node.key
             const isCurrentTurn =
-              node.current && node.kind === 'turn' && !!activeTurn && node.turnNo === activeTurn
+              node.current && node.kind === 'turn' && !!activeTurnId && node.id === activeTurnId
             const isHoveredNode = hoveredNode === node.key
             // 任何正在运行/等待输入的会话（主会话/分叉/子代理）都在自己最新一轮上标记；
             // 当前会话的状态以传进来的实时值为准（服务端树晚一拍）。

@@ -1,5 +1,6 @@
-import { isUserTurnMessage, type ContentBlock, type ServerMsg } from '@tandem/protocol'
+import type { ContentBlock, ServerMsg } from '@tandem/protocol'
 import type { StoreApi } from 'zustand'
+import { applyTurnMark } from '../../conversation'
 import { navigate, parseHash } from '../../lib/router'
 import {
   cancelPermissionNotification,
@@ -357,6 +358,7 @@ export function createServerMessageHandler(
             return {
               ...sub,
               messages,
+              ...(msg.turn && sub.turns ? { turns: applyTurnMark(sub.turns, msg.turn) } : {}),
               loading: false,
               running: message.role === 'assistant' ? true : sub.running,
               streamingMessageId:
@@ -381,14 +383,20 @@ export function createServerMessageHandler(
             // 排队中的气泡会在工具返回时凭空消失；排队多条时顺序也会乱。
             let localIndex = -1
             // 插队消息（pending-steer / steered）同样有本地乐观气泡，按内容原位替换
-            if (message.role === 'user' && (isUserTurnMessage(message) || !!message.delivery)) {
+            // 服务端说这条消息开一轮（带 turn），或它是插队消息：替换本端乐观气泡。
+            if (message.role === 'user' && (!!msg.turn || !!message.delivery)) {
               localIndex = messages.findIndex(
                 (m) => m.local && sameLocalContent(m.content, message.content),
               )
               // 服务端可能丢弃空块或规范化内容；只有一条本地用户消息时按顺序替换它，
               // 避免气泡重复或正式消息跑到末尾。
               if (localIndex < 0) {
-                const locals = messages.filter((m) => m.local && isUserTurnMessage(m))
+                const locals = messages.filter(
+                  (m) =>
+                    m.local &&
+                    m.role === 'user' &&
+                    !m.content.some((block) => block.type === 'tool_result'),
+                )
                 if (locals.length === 1) localIndex = messages.indexOf(locals[0]!)
               }
             }
@@ -403,6 +411,7 @@ export function createServerMessageHandler(
           return {
             ...active,
             messages,
+            ...(msg.turn && active.turns ? { turns: applyTurnMark(active.turns, msg.turn) } : {}),
             toolResults,
             running: message.role === 'assistant' ? true : active.running,
             streamingMessageId: message.role === 'assistant' ? message.id : active.streamingMessageId,
@@ -493,6 +502,7 @@ export function createServerMessageHandler(
             return {
               ...sub,
               messages,
+              ...(msg.turn && sub.turns ? { turns: applyTurnMark(sub.turns, msg.turn) } : {}),
               liveToolInputs: Object.fromEntries(
                 Object.entries(sub.liveToolInputs).filter(([k]) => !k.startsWith(prefix)),
               ),
@@ -518,6 +528,7 @@ export function createServerMessageHandler(
           return {
             ...active,
             messages,
+            ...(msg.turn && active.turns ? { turns: applyTurnMark(active.turns, msg.turn) } : {}),
             liveToolInputs,
             toolResults: collectToolResults([message], active.toolResults),
             streamingMessageId:

@@ -1,6 +1,12 @@
 // 会话的线与轮：轮的唯一算法、原线文件的读写与消息日志的行格式。
 // 目录外只经这里引用；store.ts 只调用这里，不自己实现线或轮的规则。
 export {
+  countTurns,
+  isUserTurnMessage,
+  userTurnMessages,
+  type TurnMessageLike,
+} from './messages.js';
+export {
   TURN_PREVIEW_LENGTH,
   keepFromIndex,
   turnMarks,

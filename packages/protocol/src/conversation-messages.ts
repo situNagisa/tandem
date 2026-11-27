@@ -1,4 +1,4 @@
-// 会话消息：内容块、消息、待送达队列与轮次判断函数。
+// 会话消息：内容块、消息与待送达队列。
 
 import type { DivisionPlanRequest, ModelRouteDecision, RoutePlan } from './model-routing.js'
 import type { Usage } from './model-usage.js'
@@ -103,21 +103,6 @@ export interface CompactionNotice {
   auto: boolean;             // 自动触发 / 手动压缩
 }
 
-/** 轮次统计的消息形状（Message / UiMessage 都满足）。 */
-export interface TurnMessageLike {
-  role: 'user' | 'assistant';
-  summary?: boolean;
-  /** 分页缺口占位不参与轮次。 */
-  gap?: unknown;
-  /** 只有引用条目、没有正文的消息同样算一次用户发言。 */
-  quotes?: ConversationQuote[];
-  content: Array<{ type: string; text?: string }>;
-  /** 插队消息的送达状态（待送达 / 已送达）。 */
-  delivery?: 'pending-steer' | 'steered';
-  /** 插队消息并入正在进行的那一轮。 */
-  inTurn?: true;
-}
-
 /**
  * 外部工具（Claude Code / Codex）注入到 user 消息里的系统提示与开发者指令：
  * 以 `<tag>` 开头的注入块、AGENTS.md / skills 指令、Codex 的 "You are Codex…" 基础提示等。
@@ -141,10 +126,6 @@ export function isSystemInjectionText(text: string): boolean {
 }
 
 /**
- * 插队消息的轮次口径：待送达的插队消息与并入进行中那一轮的插队消息都不算新一轮。
- * 轮次条、大纲、会话图与上下文面板共用这一个判断。
- */
-/**
  * 运行中发送时「只能排队、不插队」的内容：以 / 开头的命令与 #记住 记忆指令。
  * 前端（排队输入与乐观显示）与服务端（send 的排队判定）共用这一个口径，
  * 未识别的 /xxx 也按命令处理，保证两端判断一致。
@@ -156,34 +137,9 @@ export function isCommandLikeContent(content: ReadonlyArray<{ type: string; text
   return /^\/[A-Za-z0-9_]/.test(value);
 }
 
-export function isSteerDelivery(message: TurnMessageLike): boolean {
+export function isSteerDelivery(message: {
+  delivery?: 'pending-steer' | 'steered';
+  inTurn?: true;
+}): boolean {
   return message.delivery === 'pending-steer' || message.inTurn === true;
-}
-
-/**
- * 是否是真实用户轮次的开始：纯 tool_result 的 user 消息、压缩摘要、分页缺口、
- * 外部会话注入的系统提示、待送达或并入当前轮的插队消息都不算一轮。
- * 轮次大纲、压缩确认、评测与上下文面板共用这一个口径。
- */
-export function isUserTurnMessage(message: TurnMessageLike): boolean {
-  if (message.role !== 'user' || message.summary || message.gap) return false;
-  if (isSteerDelivery(message)) return false;
-  if (message.quotes?.some((quote) => quote.text.trim())) return true;
-  return message.content.some(
-    (block) =>
-      block.type === 'image' ||
-      (block.type === 'text' && !!block.text?.trim() && !isSystemInjectionText(block.text)),
-  );
-}
-
-/** 真实用户轮次数。 */
-export function countTurns(messages: readonly TurnMessageLike[]): number {
-  let turns = 0;
-  for (const message of messages) if (isUserTurnMessage(message)) turns += 1;
-  return turns;
-}
-
-/** 只保留真实用户轮次的消息。 */
-export function userTurnMessages<T extends TurnMessageLike>(messages: readonly T[]): T[] {
-  return messages.filter(isUserTurnMessage);
 }

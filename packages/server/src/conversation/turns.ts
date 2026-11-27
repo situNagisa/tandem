@@ -1,7 +1,7 @@
 // 轮：一条线上从一条用户轮消息开始、到下一条用户轮消息之前的一段。
-// 判定口径用协议包的 isUserTurnMessage：纯工具结果、摘要、系统注入、待送达或并入当前轮的插队消息都不开轮。
+// 判定口径见 ./messages.js：纯工具结果、摘要、系统注入、待送达或并入当前轮的插队消息都不开轮。
 import type { Message, SessionTurnMark } from '@tandem/protocol';
-import { isUserTurnMessage } from '@tandem/protocol';
+import { isUserTurnMessage } from './messages.js';
 
 /** 大纲预览最多字数。 */
 export const TURN_PREVIEW_LENGTH = 80;
