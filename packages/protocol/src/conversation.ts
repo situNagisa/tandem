@@ -113,8 +113,24 @@ export interface ExternalSession {
   importedSessionId?: string; // 已导入过则给出对应 Tandem 会话 id
 }
 
+/** 一个会话里的一条原线：压缩之前的原貌，冻结、只读。会话正在往后写的那条是当前线。 */
+export interface SessionLine {
+  id: string;
+  /** 冻结时间（开出下一条线的那次压缩发生的时间）。 */
+  frozenAt: number;
+  /** 接替它的那条线里的摘要消息 id。 */
+  summaryId: string;
+  turnCount: number;
+  messageCount: number;
+}
+
 export interface Session extends SessionSummary {
+  /** 当前线的消息（分页视图只含尾部一页）。 */
   messages: Message[];
+  /** 当前线的完整轮次大纲。轮只由服务端判定，客户端使用这份结果。 */
+  turns: SessionTurnMark[];
+  /** 原线，按产生顺序；没有压缩过的会话是空数组。最后一项对应最近一次压缩。 */
+  lines: SessionLine[];
   todos: Todo[];
   plan?: SessionPlan;
   /** 待送达的插队 / 排队消息：刷新页面后据此恢复气泡下的操作与输入框上方的队列条。 */
@@ -125,6 +141,8 @@ export interface Session extends SessionSummary {
   firstMessageId?: string;
   /** 分页视图：是否还有更早的消息未下发。 */
   hasEarlier?: boolean;
+  /** 分页视图：本次下发的第一条消息所在的轮（轮开头那条消息的 id）；它之前没有轮时不填。 */
+  firstMessageTurnId?: string;
 }
 
 export interface Todo { content: string; status: 'pending' | 'in_progress' | 'completed' }
@@ -153,10 +171,12 @@ export interface MessagePage {
   hasEarlier: boolean;
   /** 是否还有更新的消息（around 页用）。 */
   hasLater?: boolean;
+  /** 本页第一条消息所在的轮（轮开头那条消息的 id）；它之前没有轮时不填。 */
+  firstMessageTurnId?: string;
 }
 
 export interface SessionTurnMark {
-  /** 1-based 轮号。 */
+  /** 这一轮在它所在的线上的序号，从 1 起。 */
   turn: number;
   /** 该轮用户消息 id（用于大纲跳转与定位）。 */
   messageId: string;
@@ -168,6 +188,20 @@ export interface SessionTurns {
   totalMessages: number;
   turns: SessionTurnMark[];
 }
+
+/** 读一条原线：GET /api/sessions/:id/lines/:lineId。 */
+export interface SessionLineView {
+  line: SessionLine;
+  /** 这条线尾部的一页消息；更早的用 GET /api/sessions/:id/messages?line=<线id>&before= 取。 */
+  messages: Message[];
+  /** 这条线的完整轮次大纲。 */
+  turns: SessionTurnMark[];
+  totalMessages: number;
+  firstMessageId?: string;
+  firstMessageTurnId?: string;
+  hasEarlier: boolean;
+}
+// GET /api/sessions/:id/messages 与 /turns 接受 line=<线id>（不带 = 当前线）；线 id 不存在返回 404。
 
 // POST /api/sessions/:id/resume -> SessionSummary  恢复被暂停的重启会话
 

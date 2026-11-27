@@ -5,7 +5,7 @@ import type { TurnRouteOverride } from './model-routing.js'
 import type { HookEventNotice, PermissionDecision, PermissionRequest, SessionPlan } from './exec-permissions.js'
 import type { BudgetAlert, HostInfo } from './host.js'
 import type { TeamIdentity, TeamPresence } from './workspace-accounts.js'
-import type { Session, SessionSummary, Todo } from './conversation.js'
+import type { Session, SessionSummary, SessionTurnMark, Todo } from './conversation.js'
 import type { InboxEvent, InboxSnapshot } from './nav.js'
 import type { VcsState } from './exec-vcs.js'
 import type { InjectionSnapshot } from './conversation-context.js'
@@ -44,7 +44,8 @@ export type ServerMsg =
     }
   | { type: 'session_updated'; session: SessionSummary }   // 广播给所有连接（用于列表刷新）
   | { type: 'session_deleted'; sessionId: string }
-  | { type: 'message_start'; sessionId: string; message: Message }       // 新消息（用户消息也走这里，用于多端同步）
+  // 新消息（用户消息也走这里，用于多端同步）；这条消息开一轮时带 turn。
+  | { type: 'message_start'; sessionId: string; message: Message; turn?: SessionTurnMark }
   | { type: 'block_delta'; sessionId: string; messageId: string; index: number; delta: BlockDelta }
   | { type: 'message_end'; sessionId: string; message: Message }         // 最终完整消息，客户端以此为准覆盖
   | { type: 'message_removed'; sessionId: string; messageId: string }    // 消息被收回（取消待送达的插队消息等）

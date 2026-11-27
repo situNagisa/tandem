@@ -65,9 +65,9 @@ export interface Message {
   routePlan?: RoutePlan;
   /** 分工前确认卡：待确认的子任务、模型与预计花费。 */
   divisionPlan?: DivisionPlanRequest;
-  /** 压缩摘要消息：参与模型请求，但界面不直接展示（由 compaction 提示展开查看）。 */
+  /** 压缩摘要消息：一条线上接替被压缩那一段的消息，参与模型请求；它不是轮。 */
   summary?: boolean;
-  /** 自动/手动压缩后的单行提示，界面可展开查看摘要全文。 */
+  /** 压缩信息：摘要消息带它，界面显示为摘要行（可展开摘要全文）。 */
   compaction?: CompactionNotice;
   usage?: Usage;             // assistant 消息：生成该消息的那次请求的用量与花费（一轮内多次请求各自记在对应消息上）；user 消息：这条输入自身的估算 token 与费用，不计入会话总用量
   /** assistant 消息：从发起该次请求到流式完成（毫秒，含重试等待）。没有该字段的消息不显示耗时。 */
@@ -101,8 +101,6 @@ export interface CompactionNotice {
   savedTokens: number;       // 压缩节省的估算 token
   keptTurns: number;         // 保留原文的最近轮数
   auto: boolean;             // 自动触发 / 手动压缩
-  /** 最近一次压缩的原文备份就是这条提示（服务端按备份文件下发），可查看与撤销。 */
-  canUndo?: boolean;
 }
 
 /** 轮次统计的消息形状（Message / UiMessage 都满足）。 */

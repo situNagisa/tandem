@@ -4,37 +4,44 @@ import type { ReasoningEffort } from './model.js'
 import type { PermissionMode } from './exec-permissions.js'
 import type { DelegationStrategy } from './base.js'
 
-// 一棵会话树 = 根会话 + 它的所有分叉（递归）+ 这些会话派生的所有子代理。
-// 树内任何会话打开时看到的是同一组轮次节点与连线，只有「主线」（当前会话的祖先链）不同。
+// 一棵会话树 = 根会话 + 它的所有分叉（递归）+ 这些会话派生的所有子代理，以及各会话压缩时留下的原线。
+// 树内任何会话打开时看到的是同一组节点与连线，只有「主线」（当前会话的祖先链）不同。
 // GET /api/sessions/:id/graph -> SessionGraphTree
-//   只回轮次 id 与首行摘要、会话父子/分叉关系与接入轮次，不下发消息体。
+//   只回节点 id 与首行摘要、项与项的关系与接入节点，不下发消息体。
 export interface SessionGraphTurn {
-  /** 该轮用户消息 id（点击定位）。 */
+  /** 节点的消息 id：一轮开头的用户消息，或摘要消息。点击定位、与当前轮比对都用它。 */
   id: string;
-  /** 会话内 1-based 轮号（只用于定位当前所在轮）。 */
-  no: number;
-  /** 用户消息首行摘要。 */
+  /** 首行摘要。 */
   preview: string;
+  /** 摘要节点：压缩开出的线上接替被压缩那一段的节点；它不是轮。 */
+  summary?: true;
   /** 被固定的轮。 */
   pinned?: boolean;
 }
 
 export interface SessionGraphSession {
+  /** 图上这一项的 id：会话用会话 id；原线段用 `<会话id>#<线id>`。 */
   id: string;
+  /** 所属会话 id（会话自己的那一项等于 id）。 */
+  sessionId: string;
   title: string;
-  /** root = 树根会话；fork = 分叉；subagent = Task 子代理会话。 */
-  kind: 'root' | 'fork' | 'subagent';
-  /** 父会话 id（分叉 = forkedFrom.sessionId；子代理 = parentId）。 */
+  /** root = 树根会话；fork = 分叉；subagent = Task 子代理会话；line = 某个会话的一条原线里被压缩的那一段连续的轮。 */
+  kind: 'root' | 'fork' | 'subagent' | 'line';
+  /** kind = line：原线 id。 */
+  lineId?: string;
+  /** 父会话 id（分叉 = forkedFrom.sessionId；子代理 = parentId；原线段 = 所属会话）。 */
   parentId?: string;
-  /** 接入点所属会话：分叉 = 分叉点轮次所在会话；子代理 = 派发它的轮次所在会话。 */
+  /** 接入节点所在的项（会话或原线段的 id）：分叉点、派发子代理的轮、原线段之前两条线共有的最后一轮。 */
   attachSessionId?: string;
-  /** 接入轮次 id：分叉点轮次 / 派发子代理的轮次。 */
+  /** 接入节点 id。 */
   attachTurnId?: string;
-  /** 该会话正在运行（主会话、分叉、子代理各自独立）：客户端在它最新一轮节点上显示运行动画。 */
+  /** kind = line：这一段汇入的节点，即接替它的摘要节点。 */
+  joinTurnId?: string;
+  /** 该会话正在运行（主会话、分叉、子代理各自独立）：客户端在它最后一个节点上显示运行动画。 */
   running?: boolean;
-  /** 该会话在等待用户输入（待审批 / 回答提问）：客户端在它最新一轮节点上显示等待标记。 */
+  /** 该会话在等待用户输入（待审批 / 回答提问）：客户端在它最后一个节点上显示等待标记。 */
   waiting?: boolean;
-  /** 本会话独有的轮次（分叉不含复制来的祖先轮次），按对话顺序。 */
+  /** 这一项独有的节点，按对话顺序：会话是它当前线上的摘要节点与轮（分叉不含复制来的祖先轮）；原线段是被压缩的那些轮。 */
   turns: SessionGraphTurn[];
 }
 
