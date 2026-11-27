@@ -1,6 +1,6 @@
 // Markdown 表格解析规则：按表头文字选表；「over N tokens」档合并为该型号的分段价。
 import type { ModelPriceRule, UnitPrice } from '@tandem/protocol';
-import { displayModelName, entryFromCells, type PartialEntry } from './cells.js';
+import { cleanCellText, displayModelName, entryFromCells, type PartialEntry } from './cells.js';
 import { transposeRows, type RuleRows, type SkippedRow } from './table.js';
 
 type MarkdownTableRule = Extract<ModelPriceRule, { type: 'markdown-table' }>;
@@ -20,8 +20,12 @@ function columnRows(grid: string[][], rule: Extract<MarkdownTableRule, { columns
   for (const cells of grid.slice(1)) {
     const label = cells[rule.columns.model] ?? '';
     const model = displayModelName(label);
-    if (!model) continue;
     const text = cells.map((cell) => cell.trim()).filter(Boolean).join(' | ');
+    if (!model) {
+      const raw = cleanCellText(label);
+      if (/[A-Za-z]/.test(raw)) skipped.push({ text, reason: `模型名不合法（原文：${raw}）` });
+      continue;
+    }
     const parsed = entryFromCells(model, cells, rule.columns);
     if (!parsed.entry) {
       skipped.push({ text, reason: parsed.problems.join('；') });

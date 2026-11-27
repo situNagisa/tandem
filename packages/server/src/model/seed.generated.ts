@@ -37,211 +37,181 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     "updatedAt": "2026-11-27",
     "models": [
       {
-        "model": "claude-2",
+        "model": "claude-fable-5-2",
         "input": 8,
-        "output": 24
-      },
-      {
-        "model": "claude-3-opus",
-        "input": 15,
-        "output": 75,
-        "cacheWrite5m": 18.75,
-        "cacheWrite1h": 30,
-        "cacheRead": 1.5
-      },
-      {
-        "model": "claude-3-sonnet",
-        "input": 3,
-        "output": 15,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6,
-        "cacheRead": 0.3
-      },
-      {
-        "model": "claude-3-5-sonnet",
-        "input": 3,
-        "output": 15,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6,
-        "cacheRead": 0.3
-      },
-      {
-        "model": "claude-3.5-sonnet",
-        "input": 3,
-        "output": 15,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6,
-        "cacheRead": 0.3
-      },
-      {
-        "model": "claude-3-7-sonnet",
-        "input": 3,
-        "output": 15,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6,
-        "cacheRead": 0.3
-      },
-      {
-        "model": "claude-3.7-sonnet",
-        "input": 3,
-        "output": 15,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6,
-        "cacheRead": 0.3
-      },
-      {
-        "model": "claude-3-5-haiku",
-        "input": 0.8,
-        "output": 4,
-        "cacheWrite5m": 1,
-        "cacheWrite1h": 1.6,
-        "cacheRead": 0.08
-      },
-      {
-        "model": "claude-3.5-haiku",
-        "input": 0.8,
-        "output": 4,
-        "cacheWrite5m": 1,
-        "cacheWrite1h": 1.6,
-        "cacheRead": 0.08
-      },
-      {
-        "model": "claude-3-haiku",
-        "input": 0.25,
-        "output": 1.25,
-        "cacheWrite5m": 0.3,
-        "cacheRead": 0.03
-      },
-      {
-        "model": "claude-opus-4-1",
-        "input": 15,
-        "output": 75,
-        "cacheWrite5m": 18.75,
-        "cacheWrite1h": 30,
-        "cacheRead": 1.5
-      },
-      {
-        "model": "claude-opus-4",
-        "input": 15,
-        "output": 75,
-        "cacheWrite5m": 18.75,
-        "cacheWrite1h": 30,
-        "cacheRead": 1.5
-      },
-      {
-        "model": "claude-opus-4-5",
-        "input": 5,
-        "output": 25,
-        "cacheWrite5m": 6.25,
-        "cacheWrite1h": 10,
-        "cacheRead": 0.5,
-        "maxOutputTokens": 64000
-      },
-      {
-        "model": "claude-opus-4-6",
-        "input": 5,
-        "output": 25,
-        "cacheWrite5m": 6.25,
-        "cacheWrite1h": 10,
-        "cacheRead": 0.5,
+        "output": 40,
+        "cacheRead": 0.2,
+        "cacheWrite5m": 10,
+        "cacheWrite1h": 16,
         "maxOutputTokens": 128000
       },
       {
-        "model": "claude-opus-4-7",
-        "input": 5,
-        "output": 25,
-        "cacheWrite5m": 6.25,
-        "cacheWrite1h": 10,
-        "cacheRead": 0.5,
+        "model": "claude-mythos-5-2",
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.2,
+        "cacheWrite5m": 10,
+        "cacheWrite1h": 16,
         "maxOutputTokens": 128000
       },
       {
-        "model": "claude-opus-4-8",
-        "input": 5,
-        "output": 25,
-        "cacheWrite5m": 6.25,
-        "cacheWrite1h": 10,
-        "cacheRead": 0.5,
+        "model": "claude-fable-5-1",
+        "input": 10,
+        "output": 50,
+        "cacheRead": 0.25,
+        "cacheWrite5m": 12.5,
+        "cacheWrite1h": 20,
+        "maxOutputTokens": 128000
+      },
+      {
+        "model": "claude-mythos-5-1",
+        "input": 10,
+        "output": 50,
+        "cacheRead": 0.25,
+        "cacheWrite5m": 12.5,
+        "cacheWrite1h": 20,
+        "maxOutputTokens": 128000
+      },
+      {
+        "model": "claude-fable-5",
+        "input": 10,
+        "output": 50,
+        "cacheRead": 1,
+        "cacheWrite5m": 12.5,
+        "cacheWrite1h": 20,
+        "maxOutputTokens": 128000
+      },
+      {
+        "model": "claude-mythos-5",
+        "input": 10,
+        "output": 50,
+        "cacheRead": 1,
+        "cacheWrite5m": 12.5,
+        "cacheWrite1h": 20,
         "maxOutputTokens": 128000
       },
       {
         "model": "claude-opus-5-5",
         "input": 4,
         "output": 20,
+        "cacheRead": 0.2,
         "cacheWrite5m": 5,
         "cacheWrite1h": 8,
-        "cacheRead": 0.2,
         "maxOutputTokens": 128000
       },
       {
         "model": "claude-opus-5",
         "input": 5,
         "output": 25,
+        "cacheRead": 0.5,
         "cacheWrite5m": 6.25,
         "cacheWrite1h": 10,
-        "cacheRead": 0.5,
         "maxOutputTokens": 128000
       },
       {
-        "model": "claude-sonnet-4",
-        "input": 3,
-        "output": 15,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6,
-        "cacheRead": 0.3
+        "model": "claude-opus-4-8",
+        "input": 5,
+        "output": 25,
+        "cacheRead": 0.5,
+        "cacheWrite5m": 6.25,
+        "cacheWrite1h": 10,
+        "maxOutputTokens": 128000
       },
       {
-        "model": "claude-sonnet-4-5",
-        "input": 3,
-        "output": 15,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6,
-        "cacheRead": 0.3,
+        "model": "claude-opus-4-7",
+        "input": 5,
+        "output": 25,
+        "cacheRead": 0.5,
+        "cacheWrite5m": 6.25,
+        "cacheWrite1h": 10,
+        "maxOutputTokens": 128000
+      },
+      {
+        "model": "claude-opus-4-6",
+        "input": 5,
+        "output": 25,
+        "cacheRead": 0.5,
+        "cacheWrite5m": 6.25,
+        "cacheWrite1h": 10,
+        "maxOutputTokens": 128000
+      },
+      {
+        "model": "claude-opus-4-5",
+        "input": 5,
+        "output": 25,
+        "cacheRead": 0.5,
+        "cacheWrite5m": 6.25,
+        "cacheWrite1h": 10,
         "maxOutputTokens": 64000
       },
       {
-        "model": "claude-sonnet-4-6",
-        "input": 3,
-        "output": 15,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6,
-        "cacheRead": 0.3,
-        "maxOutputTokens": 128000
+        "model": "claude-opus-4-1",
+        "input": 15,
+        "output": 75,
+        "cacheRead": 1.5,
+        "cacheWrite5m": 18.75,
+        "cacheWrite1h": 30
+      },
+      {
+        "model": "claude-opus-4",
+        "input": 15,
+        "output": 75,
+        "cacheRead": 1.5,
+        "cacheWrite5m": 18.75,
+        "cacheWrite1h": 30
       },
       {
         "model": "claude-sonnet-5-5",
         "input": 2,
         "output": 10,
+        "cacheRead": 0.1,
         "cacheWrite5m": 2.5,
         "cacheWrite1h": 4,
-        "cacheRead": 0.1,
         "maxOutputTokens": 128000
       },
       {
         "model": "claude-sonnet-5",
         "input": 2,
         "output": 10,
+        "cacheRead": 0.2,
         "cacheWrite5m": 2.5,
         "cacheWrite1h": 4,
-        "cacheRead": 0.2,
         "maxOutputTokens": 128000
       },
       {
-        "model": "claude-haiku-4-5",
-        "input": 1,
-        "output": 5,
-        "cacheWrite5m": 1.25,
-        "cacheWrite1h": 2,
-        "cacheRead": 0.1,
+        "model": "claude-sonnet-4-6",
+        "input": 3,
+        "output": 15,
+        "cacheRead": 0.3,
+        "cacheWrite5m": 3.75,
+        "cacheWrite1h": 6,
+        "maxOutputTokens": 128000
+      },
+      {
+        "model": "claude-sonnet-4-5",
+        "input": 3,
+        "output": 15,
+        "cacheRead": 0.3,
+        "cacheWrite5m": 3.75,
+        "cacheWrite1h": 6,
         "maxOutputTokens": 64000
+      },
+      {
+        "model": "claude-sonnet-4",
+        "input": 3,
+        "output": 15,
+        "cacheRead": 0.3,
+        "cacheWrite5m": 3.75,
+        "cacheWrite1h": 6
       },
       {
         "model": "claude-haiku-5-5",
         "input": 0.1,
         "output": 0.5,
+        "cacheRead": 0.01,
         "cacheWrite5m": 0.125,
         "cacheWrite1h": 0.2,
-        "cacheRead": 0.01,
+        "maxOutputTokens": 128000,
         "longPrompt": {
           "threshold": 100000,
           "rates": {
@@ -251,86 +221,16 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "cacheWrite5m": 0.625,
             "cacheWrite1h": 1
           }
-        },
-        "maxOutputTokens": 128000
+        }
       },
       {
-        "model": "claude-fable-5-2",
-        "input": 8,
-        "output": 40,
-        "cacheWrite5m": 10,
-        "cacheWrite1h": 16,
-        "cacheRead": 0.2,
-        "maxOutputTokens": 128000
-      },
-      {
-        "model": "claude-fable-5-1",
-        "input": 10,
-        "output": 50,
-        "cacheWrite5m": 12.5,
-        "cacheWrite1h": 20,
-        "cacheRead": 0.25,
-        "maxOutputTokens": 128000
-      },
-      {
-        "model": "claude-fable-5",
-        "input": 10,
-        "output": 50,
-        "cacheWrite5m": 12.5,
-        "cacheWrite1h": 20,
-        "cacheRead": 1,
-        "maxOutputTokens": 128000
-      },
-      {
-        "model": "claude-mythos-5-2",
-        "input": 8,
-        "output": 40,
-        "cacheWrite5m": 10,
-        "cacheWrite1h": 16,
-        "cacheRead": 0.2,
-        "maxOutputTokens": 128000
-      },
-      {
-        "model": "claude-mythos-5-1",
-        "input": 10,
-        "output": 50,
-        "cacheWrite5m": 12.5,
-        "cacheWrite1h": 20,
-        "cacheRead": 0.25,
-        "maxOutputTokens": 128000
-      },
-      {
-        "model": "claude-mythos-5",
-        "input": 10,
-        "output": 50,
-        "cacheWrite5m": 12.5,
-        "cacheWrite1h": 20,
-        "cacheRead": 1,
-        "maxOutputTokens": 128000
-      },
-      {
-        "model": "claude-opus-4-1-and-bedrock)",
-        "input": 15,
-        "output": 75,
-        "cacheRead": 1.5,
-        "cacheWrite5m": 18.75,
-        "cacheWrite1h": 30
-      },
-      {
-        "model": "claude-opus-4-)",
-        "input": 15,
-        "output": 75,
-        "cacheRead": 1.5,
-        "cacheWrite5m": 18.75,
-        "cacheWrite1h": 30
-      },
-      {
-        "model": "claude-sonnet-4-and-bedrock)",
-        "input": 3,
-        "output": 15,
-        "cacheRead": 0.3,
-        "cacheWrite5m": 3.75,
-        "cacheWrite1h": 6
+        "model": "claude-haiku-4-5",
+        "input": 1,
+        "output": 5,
+        "cacheRead": 0.1,
+        "cacheWrite5m": 1.25,
+        "cacheWrite1h": 2,
+        "maxOutputTokens": 64000
       }
     ]
   },
@@ -610,13 +510,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     "updatedAt": "2026-11-27",
     "models": [
       {
-        "model": "deepseek-v4-pro",
-        "input": 1.32,
-        "output": 3.96,
-        "cacheRead": 0.044,
-        "maxOutputTokens": 384000
-      },
-      {
         "model": "deepseek-flash",
         "input": 0.3,
         "output": 1.2,
@@ -624,35 +517,11 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "maxOutputTokens": 384000
       },
       {
-        "model": "deepseek-v4-flash",
-        "input": 0.3,
-        "output": 1.2,
-        "cacheRead": 0.006
-      },
-      {
-        "model": "deepseek-reasoner",
-        "input": 0.55,
-        "output": 2.19
-      },
-      {
-        "model": "deepseek-r1",
-        "input": 0.55,
-        "output": 2.19
-      },
-      {
-        "model": "deepseek-chat",
-        "input": 0.27,
-        "output": 1.1
-      },
-      {
-        "model": "deepseek-coder",
-        "input": 0.27,
-        "output": 1.1
-      },
-      {
-        "model": "deepseek-v3",
-        "input": 0.27,
-        "output": 1.1
+        "model": "deepseek-v4-pro",
+        "input": 1.32,
+        "output": 3.96,
+        "cacheRead": 0.044,
+        "maxOutputTokens": 384000
       }
     ]
   },
@@ -676,16 +545,10 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     "updatedAt": "2026-11-27",
     "models": [
       {
-        "model": "glm-5.3-flashx-legal",
-        "input": 0.37,
-        "output": 1.25,
-        "cacheRead": 0.075
-      },
-      {
-        "model": "glm-5.3-flashx",
-        "input": 0.37,
-        "output": 1.25,
-        "cacheRead": 0.075
+        "model": "glm-5.3",
+        "input": 1.4,
+        "output": 4.4,
+        "cacheRead": 0.26
       },
       {
         "model": "glm-5.3-flash",
@@ -694,123 +557,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.03
       },
       {
-        "model": "glm-5.3",
-        "input": 1.4,
-        "output": 4.4,
-        "cacheRead": 0.26
-      },
-      {
-        "model": "glm-5.2",
-        "input": 1.4,
-        "output": 4.4,
-        "cacheRead": 0.26
-      },
-      {
-        "model": "glm-5.1",
-        "input": 1.4,
-        "output": 4.4,
-        "cacheRead": 0.26
-      },
-      {
-        "model": "glm-5",
-        "input": 1,
-        "output": 3.2,
-        "cacheRead": 0.2
-      },
-      {
-        "model": "glm-4.7-flashx",
-        "input": 0.07,
-        "output": 0.4,
-        "cacheRead": 0.01
-      },
-      {
-        "model": "glm-4.7",
-        "input": 0.6,
-        "output": 2.2,
-        "cacheRead": 0.11
-      },
-      {
-        "model": "glm-4.6v-flashx",
-        "input": 0.04,
-        "output": 0.4,
-        "cacheRead": 0.004
-      },
-      {
-        "model": "glm-4.6v",
-        "input": 0.3,
-        "output": 0.9,
-        "cacheRead": 0.05
-      },
-      {
-        "model": "glm-4.6",
-        "input": 0.6,
-        "output": 2.2,
-        "cacheRead": 0.11
-      },
-      {
-        "model": "glm-4.5-x",
-        "input": 2.2,
-        "output": 8.9,
-        "cacheRead": 0.45
-      },
-      {
-        "model": "glm-4.5-airx",
-        "input": 1.1,
-        "output": 4.5,
-        "cacheRead": 0.22
-      },
-      {
-        "model": "glm-4.5-air",
-        "input": 0.2,
-        "output": 1.1,
-        "cacheRead": 0.03
-      },
-      {
-        "model": "glm-4.5v",
-        "input": 0.6,
-        "output": 1.8,
-        "cacheRead": 0.11
-      },
-      {
-        "model": "glm-4.5",
-        "input": 0.6,
-        "output": 2.2,
-        "cacheRead": 0.11
-      },
-      {
-        "model": "glm-4-32b-0414-128k",
-        "input": 0.1,
-        "output": 0.1
-      },
-      {
-        "model": "glm-ocr",
-        "input": 0.03,
-        "output": 0.03
-      },
-      {
-        "model": "glm-4-plus",
-        "input": 0.7,
-        "output": 0.7
-      },
-      {
-        "model": "glm-4",
-        "input": 0.6,
-        "output": 0.6
-      },
-      {
-        "model": "glm-5-3",
-        "input": 1.4,
-        "output": 4.4,
-        "cacheRead": 0.26
-      },
-      {
-        "model": "glm-5-3-flash",
-        "input": 0.15,
-        "output": 0.5,
-        "cacheRead": 0.03
-      },
-      {
-        "model": "glm-5-3-flashx",
+        "model": "glm-5.3-flashx",
         "input": 0.37,
         "output": 1.25,
         "cacheRead": 0.075
@@ -838,39 +585,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     "updatedAt": "2026-11-27",
     "models": [
       {
-        "model": "kimi-k2",
-        "input": 0.6,
-        "output": 2.5
-      },
-      {
-        "model": "kimi-latest",
-        "input": 2,
-        "output": 8
-      },
-      {
-        "model": "moonshot-v1-128k",
-        "input": 1.68,
-        "output": 1.68
-      },
-      {
-        "model": "moonshot-v1-32k",
-        "input": 0.84,
-        "output": 0.84
-      },
-      {
-        "model": "moonshot-v1-8k",
-        "input": 0.17,
-        "output": 0.17
-      },
-      {
-        "model": "kimi-k3",
-        "input": 3,
-        "output": 15,
-        "cacheRead": 0.3,
-        "cacheWrite5m": 3,
-        "cacheWrite1h": 6
-      },
-      {
         "model": "kimi-k3.1-pro",
         "input": 2,
         "output": 10,
@@ -885,6 +599,14 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.2,
         "cacheWrite5m": 4,
         "cacheWrite1h": 8
+      },
+      {
+        "model": "kimi-k3",
+        "input": 3,
+        "output": 15,
+        "cacheRead": 0.3,
+        "cacheWrite5m": 3,
+        "cacheWrite1h": 6
       },
       {
         "model": "kimi-k2.7-code",

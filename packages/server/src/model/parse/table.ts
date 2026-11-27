@@ -1,6 +1,15 @@
 // 表格形状：一行一个模型（columns）或一列一个模型（transpose），从展开后的网格取条目。
 import type { ModelPriceColumns, ModelPriceRows } from '@tandem/protocol';
-import { TABLE_FIELDS, displayModelName, entryFromCells, modelNameFromText, priceOf, tokenCountOf, type PartialEntry } from './cells.js';
+import {
+  TABLE_FIELDS,
+  cleanCellText,
+  displayModelName,
+  entryFromCells,
+  modelNameFromText,
+  priceOf,
+  tokenCountOf,
+  type PartialEntry,
+} from './cells.js';
 
 export interface SkippedRow {
   text: string;
@@ -40,9 +49,14 @@ export function columnsRows(grid: string[][], columns: ModelPriceColumns): RuleR
   for (const [index, cells] of data.entries()) {
     const head = (cells[columns.model] ?? '').trim().toLowerCase();
     if (index === 0 && /^(model|model name|模型|型号)$/.test(head)) continue;
+    const raw = cleanCellText(cells[columns.model] ?? '');
     const model = modelNameFromText(cells[columns.model] ?? '');
-    if (!model) continue;
     const text = cells.map((cell) => cell.trim()).filter(Boolean).join(' | ');
+    if (!model) {
+      // 看着像型号（含拉丁字母）但去不干净：整行进 skipped，不产出带括号/空格的模型名。
+      if (/[A-Za-z]/.test(raw)) skipped.push({ text, reason: `模型名不合法（原文：${raw}）` });
+      continue;
+    }
     const parsed = entryFromCells(model, cells, columns);
     if (parsed.entry) rows.push(parsed.entry);
     else skipped.push({ text, reason: parsed.problems.join('；') });
@@ -70,9 +84,16 @@ export function transposeRows(grid: string[][], shape: TransposeShape, style: Na
   if (headerIndex < 0) throw new Error(`没有找到型号行（${shape.modelRow}）`);
   const header = grid[headerIndex] ?? [];
   const modelColumns: Array<{ column: number; model: string }> = [];
+  const headerSkipped: SkippedRow[] = [];
   for (let column = markerIndex + 1; column < header.length; column++) {
+    const raw = cleanCellText(header[column] ?? '');
     const model = nameOf(header[column] ?? '');
-    if (!model || model === marker) continue;
+    if (!model || model === marker) {
+      if (raw && model !== marker && /[A-Za-z]/.test(raw)) {
+        headerSkipped.push({ text: raw, reason: `模型名不合法（原文：${raw}）` });
+      }
+      continue;
+    }
     if (modelColumns.some((item) => item.model === model)) continue;
     modelColumns.push({ column, model });
   }
@@ -103,7 +124,7 @@ export function transposeRows(grid: string[][], shape: TransposeShape, style: Na
   }
 
   const rows: PartialEntry[] = [];
-  const skipped: SkippedRow[] = [];
+  const skipped: SkippedRow[] = [...headerSkipped];
   for (const { column, model } of modelColumns) {
     const bad = problems.get(model);
     if (bad?.length) {

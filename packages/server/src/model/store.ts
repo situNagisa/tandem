@@ -5,6 +5,8 @@ import path from 'node:path';
 import type { ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
 import { mergeVendorModels } from './merge.js';
 import { normalizeEntry, normalizeVendor } from './normalize.js';
+import { isValidModelName } from './parse/cells.js';
+import { dataFileProblem } from './validate.js';
 import { parseRules } from './rules.js';
 import { DEFAULT_VENDORS } from './seed.generated.js';
 
@@ -42,16 +44,19 @@ export function loadModelPrices(home: string): void {
       const version = data && 'version' in data ? String(data.version) : '没有';
       reason = `格式版本为 ${version}，需要 ${VERSION}`;
     }
-    const vendors = reason
-      ? []
-      : (Array.isArray(data?.vendors) ? data!.vendors : [])
-          .map(normalizeVendor)
-          .filter((vendor): vendor is ModelPriceVendor => !!vendor);
-    if (!reason && vendors.length) {
+    let vendors: ModelPriceVendor[] = [];
+    if (!reason) {
+      const problem = dataFileProblem(data?.vendors);
+      if (problem) reason = `数据文件不合法（${problem}）`;
+      else {
+        vendors = (data!.vendors as unknown[]).map(normalizeVendor).filter((vendor): vendor is ModelPriceVendor => !!vendor);
+        if (!vendors.length) reason = '没有可用的厂商数据';
+      }
+    }
+    if (!reason) {
       current = { version: VERSION, vendors };
       return;
     }
-    if (!reason) reason = '没有可用的厂商数据';
     const version = Number(data?.version);
     notice = keepAside(file, reason, Number.isFinite(version) ? String(version) : 'unknown');
   }
@@ -67,7 +72,7 @@ export function loadModelPrices(home: string): void {
 /** 把原数据文件改名保留，返回写进 notice 的说明。 */
 function keepAside(file: string, reason: string, version: string): string {
   const name = path.basename(file).replace(/\.json$/i, '');
-  const label = /版本/.test(reason) ? `v${version}` : 'unreadable';
+  const label = /版本/.test(reason) ? `v${version}` : /不合法/.test(reason) ? 'invalid' : 'unreadable';
   const target = path.join(path.dirname(file), `${name}.${label}-${stamp()}.json`);
   try {
     renameSync(file, target);
@@ -137,6 +142,9 @@ export function applyVendorPrices(id: string, models: unknown): ModelPriceVendor
   if (!vendor || !Array.isArray(models)) return undefined;
   const entries = models.map(normalizeEntry).filter((entry): entry is ModelPriceEntry => !!entry);
   if (!entries.length) return undefined;
+  for (const entry of entries) {
+    if (!isValidModelName(entry.model)) throw new Error(`模型名不合法：${entry.model}`);
+  }
   const merged = mergeVendorModels(vendor, entries);
   assertUniqueModels(vendor, merged, vendors);
   vendor.models = merged;
