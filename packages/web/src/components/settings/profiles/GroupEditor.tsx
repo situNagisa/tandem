@@ -540,7 +540,6 @@ export function GroupEditor({
                     value={value ?? ''}
                     onChange={(e) => setOutputLimit(model, e.target.value)}
                     aria-label={`${model} 的输出上限`}
-                    data-group-output-limit={model}
                     placeholder={official !== undefined ? formatTokens(official) : '未知'}
                     className="h-6 w-20 rounded border border-border bg-surface px-1 text-right font-mono text-[13px] outline-none focus:border-border-strong"
                   />

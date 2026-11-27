@@ -346,7 +346,6 @@ export function ModelPricesSection() {
               >
                 <textarea
                   id={`price-rule-${vendor.id}`}
-                  data-price-rules={vendor.id}
                   value={ruleDraft}
                   onChange={(e) => setRuleDraft(e.target.value)}
                   placeholder={'[{"type":"json","url":"https://…","path":"models"}]'}
@@ -405,10 +404,7 @@ export function ModelPricesSection() {
                             {entry.model}
                           </span>
                         </td>
-                        <td
-                          data-price-max-output={entry.model}
-                          className={rateCellClass(entry.maxOutputTokens === undefined ? 'text-muted' : 'text-text-soft')}
-                        >
+                        <td className={rateCellClass(entry.maxOutputTokens === undefined ? 'text-muted' : 'text-text-soft')}>
                           {tokenText(entry.maxOutputTokens)}
                         </td>
                         {modelColumns.map((column) => (
@@ -507,10 +503,7 @@ export function ModelPricesSection() {
                           >
                             {changeLabel(change)}
                           </td>
-                          <td
-                            data-price-preview-max-output={change.model}
-                            className={rateCellClass()}
-                          >
+                          <td className={rateCellClass()}>
                             <ValueDiff
                               before={before?.maxOutputTokens}
                               after={after?.maxOutputTokens}
@@ -557,13 +550,12 @@ export function ModelPricesSection() {
               </div>
             ) : null}
             {preview.skipped.length > 0 ? (
-              <div className="rounded-lg border border-border bg-bg/40 p-2.5" data-price-skipped-list>
+              <div className="rounded-lg border border-border bg-bg/40 p-2.5">
                 <p className="text-[12px] leading-4 text-muted">未解析的 {preview.skipped.length} 行</p>
                 <div className="mt-1 space-y-1">
                   {preview.skipped.map((row, index) => (
                     <div
                       key={`${row.rule}:${index}`}
-                      data-price-skipped={row.rule}
                       className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] leading-4"
                     >
                       <span className="shrink-0 font-mono tabular-nums text-muted">
