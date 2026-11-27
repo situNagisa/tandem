@@ -5,7 +5,8 @@ import type { ContentBlock, HookEntry, PermissionRequest } from '@tandem/protoco
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
 import { runTurn } from './loop.js';
-import { executeTool } from '../tools/index.js';
+import { toolContextFor, runToolCall } from './turn/tools.js';
+import { isPendingSteer } from './turn/steer.js';
 import { errorMessage, truncateMiddle } from '../util/text.js';
 import { noteMessageCompleted, setAssistantMessage } from '../run-state.js';
 import { broadcastMessageEnd, broadcastMessageStart } from '../host/commands.js';
@@ -55,7 +56,7 @@ export async function recoverAfterRestart(host: Host): Promise<void> {
       (rec) =>
         !!rec.pendingPriority ||
         (rec.pendingQueue?.length ?? 0) > 0 ||
-        rec.messages.some((message) => message.role === 'user' && message.delivery === 'pending-steer'),
+        rec.messages.some((message) => message.role === 'user' && isPendingSteer(message)),
     );
   for (const rec of pending) {
     try {
@@ -291,44 +292,12 @@ async function runRecoveredTool(
       },
     ];
   }
-  const toolCtx = {
-    cwd: rec.cwd,
-    session: rec,
-    env: host.env,
-    signal,
-    updateTodos: (todos: SessionRecord['todos']) => host.updateTodos(rec, todos),
-    setUsage: (usage: SessionRecord['usage']) => {
-      rec.usage.inputTokens += usage.inputTokens;
-      rec.usage.outputTokens += usage.outputTokens;
-      host.store.markDirty(rec.id, false);
-    },
-    runSubagent: (input: {
-      description: string;
-      prompt: string;
-      subagentType?: string;
-      model?: string;
-      role?: import('@tandem/protocol').RouteRole;
-      domain?: import('@tandem/protocol').RouteDomain;
-      toolUseId?: string;
-    }) => host.runSubagent(rec, { ...input, toolUseId: input.toolUseId ?? tool.id }, signal),
-    getSkill: (name: string) => host.skills.resolve(name, rec.cwd),
-    home: host.home,
-    memory: host.memory,
-    backgroundTasks: host.tasks,
-    devices: host.devices,
-    secretEnv: host.secrets.envFor(rec.cwd, 'bash'),
-    snapshot: (absPath: string, before: Buffer | undefined) => host.snapshotForCheckpoint(rec, absPath, before),
-    redact,
-  };
+  const toolCtx = toolContextFor(host, rec, tool, signal, redact);
   let content = '';
   let isError = false;
   let images: ContentBlock[] | undefined;
   try {
-    const def = host.toolDefinition(tool.name, rec.cwd);
-    const res =
-      def?.mcp && tool.name.startsWith('mcp__')
-        ? await host.mcp.callTool(def.mcp.server, def.mcp.tool, tool.input, signal)
-        : await executeTool(tool.name, tool.input, toolCtx);
+    const res = await runToolCall(host, rec, tool, toolCtx, signal);
     content = redact(truncateMiddle(res.content || '(无输出)'));
     isError = !!res.isError;
     images = res.images;
