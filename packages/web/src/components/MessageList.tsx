@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ContentBlock, InjectionChange, PermissionRequest, SessionSummary, SessionTurnMark } from '@tandem/protocol'
 import { GitFork } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
@@ -392,14 +392,12 @@ function MessageListInner({
         : { window: liveWindow },
   )
   const messages = conversation.messages
+  // 滚动容器：骨架屏与空态下列表根节点还没挂上，每次渲染都对齐一次。
   const [box, setBox] = useState<HTMLElement | null>(null)
-  const findBox = useCallback(
-    () => rootRef.current?.closest<HTMLElement>('.chat-scroll') ?? null,
-    [],
-  )
-  useLayoutEffect(() => {
-    setBox(findBox())
-  }, [findBox, messagesProp, sessionId])
+  useEffect(() => {
+    const next = rootRef.current?.closest<HTMLElement>('.chat-scroll') ?? null
+    if (next !== box) setBox(next)
+  })
   const jumpRequest = useJumpRequest(conversation.key)
   useJumpRunner({ conversation, box, scroll })
   useWindowEdges({
