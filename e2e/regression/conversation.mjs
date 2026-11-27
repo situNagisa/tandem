@@ -470,8 +470,12 @@ desktop('跳转统一：会话图与轮次大纲调用同一个实现（反馈02
 
 desktop('跳转有动画：点击后 scrollTop 在 ≥3 帧内逐步变化（反馈1110）', async (page) => {
       await openSession(page, 'long')
+      // 会话图在右侧信息面板里；面板没开时先打开，跳转只能在看得见的节点上点。
+      if (!(await page.locator('[data-group="graph"]').count())) {
+        await page.getByRole('button', { name: '切换信息面板' }).first().click()
+      }
       const nodes = page.locator('[data-group="graph"] [data-graph-turn-id]')
-      await nodes.first().waitFor({ timeout: 10_000 })
+      await nodes.first().waitFor({ timeout: 15_000 })
       const count = await nodes.count()
       await page.evaluate(() => {
         window.__scroll = { on: true, samples: [] }
@@ -483,7 +487,38 @@ desktop('跳转有动画：点击后 scrollTop 在 ≥3 帧内逐步变化（反
         }
         requestAnimationFrame(tick)
       })
-      await nodes.nth(Math.max(0, Math.floor(count * 0.25))).click()
+      // 近跳要有动画：选一个在 1.5 屏以内、且不在落点上的轮（远的目标是否瞬移由 [CONV-30] 管）。
+      const nearTurnId = await page.evaluate(() => {
+        const box = document.querySelector('.chat-scroll')
+        if (!box) return ''
+        const boxTop = box.getBoundingClientRect().top
+        const client = box.clientHeight
+        let best = ''
+        let bestDistance = Infinity
+        const items = [...document.querySelectorAll('[data-group="graph"] [data-graph-turn-id]')]
+        for (const node of items) {
+          const id = node.getAttribute('data-graph-turn-id')
+          const row = id ? box.querySelector(`[data-turn-id="${CSS.escape(id)}"]`) : null
+          if (!row) continue
+          const nodeRect = node.getBoundingClientRect()
+          if (nodeRect.width <= 0 || nodeRect.left < 0 || nodeRect.right > window.innerWidth) continue
+          if (nodeRect.top < 0 || nodeRect.bottom > window.innerHeight) continue
+          // 目标要在视口顶部之上（下方没有内容会被夹住），且离落点 0.4–1.5 屏。
+          const offset = row.getBoundingClientRect().top - boxTop
+          if (offset >= -1) continue
+          const distance = -offset + 16
+          if (distance < client * 0.4 || distance > client * 1.5) continue
+          if (distance < bestDistance) {
+            bestDistance = distance
+            best = id
+          }
+        }
+        return best
+      })
+      assert.ok(nearTurnId, '会话里没有 1.5 屏以内、又不在落点上的目标轮')
+      const near = page.locator(`[data-group="graph"] [data-graph-turn-id="${nearTurnId}"]`).first()
+      assert.ok(await near.boundingBox(), `近的目标 ${nearTurnId} 在会话图里不可见`)
+      await near.click()
       await page.waitForTimeout(1400)
       const samples = await page.evaluate(() => {
         window.__scroll.on = false
@@ -518,8 +553,12 @@ desktop('跳转有动画：点击后 scrollTop 在 ≥3 帧内逐步变化（反
 
 desktop('跳转动画结束后不再写 scrollTop、之后滚轮不被拉回（反馈0220#03 R68）', async (page) => {
       await openSession(page, 'long')
+      // 会话图在右侧信息面板里；面板没开时先打开，跳转只能在看得见的节点上点。
+      if (!(await page.locator('[data-group="graph"]').count())) {
+        await page.getByRole('button', { name: '切换信息面板' }).first().click()
+      }
       const nodes = page.locator('[data-group="graph"] [data-graph-turn-id]')
-      await nodes.first().waitFor({ timeout: 10_000 })
+      await nodes.first().waitFor({ timeout: 15_000 })
       const count = await nodes.count()
       await page.evaluate(() => {
         window.__scroll = { on: true, samples: [] }
