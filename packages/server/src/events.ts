@@ -1,6 +1,7 @@
 // WebSocket 广播中心：多客户端订阅同一会话，实时同步。
 // 每个会话维护单调递增的 seq 与最近若干事件的环形缓冲，供断线客户端补发。
 import type { SeqServerMsg, ServerMsg, TeamPresence } from '@tandem/protocol';
+import { stripContentCredentials, stripMessageCredentials, stripMessagesCredentials } from './redact.js';
 
 /** 只依赖 ws 的最小接口，避免和具体实现耦合。 */
 export interface WsClient {
@@ -23,6 +24,24 @@ function canApprove(role: WsAccess['role']): boolean {
 
 /** 每会话保留的事件条数（含 block_delta）。 */
 export const EVENT_BUFFER_LIMIT = 2000;
+
+/** 发给客户端的副本：剥掉只用于回传上游的思考签名/加密数据/工具签名（内存与落盘保持完整）。 */
+function forClient(msg: SeqServerMsg): SeqServerMsg {
+  switch (msg.type) {
+    case 'message_start':
+    case 'message_end':
+      return { ...msg, message: stripMessageCredentials(msg.message) };
+    case 'session_snapshot':
+      return { ...msg, session: { ...msg.session, messages: stripMessagesCredentials(msg.session.messages) } };
+    case 'block_delta':
+      if (msg.delta.kind === 'block_start') {
+        return { ...msg, delta: { ...msg.delta, block: stripContentCredentials(msg.delta.block) } };
+      }
+      return msg;
+    default:
+      return msg;
+  }
+}
 
 export class Hub {
   private clients = new Set<WsClient>();
@@ -178,7 +197,7 @@ export class Hub {
     if (!this.canDeliver(client, msg)) return;
     if (client.readyState !== 1) return; // WebSocket.OPEN
     try {
-      client.send(JSON.stringify(msg));
+      client.send(JSON.stringify(forClient(msg)));
     } catch {
       // 连接可能已断开，忽略
     }

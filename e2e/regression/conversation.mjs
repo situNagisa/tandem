@@ -4497,11 +4497,10 @@ desktop('思考签名经工作站代理与真实工具循环原样保存并带�
     ws.close()
     const assistant = session.messages.find((message) => message.role === 'assistant' && message.model === 'claude-sonnet-4-5')
     assert.ok(assistant, '会话里没有这一轮 assistant 消息')
-    const thinking = assistant.content.find((block) => block.type === 'thinking' && block.signature)
-    const encrypted = assistant.content.find((block) => block.type === 'thinking' && block.redacted)
-    assert.equal(thinking?.signature, SIGNATURE, '主机保存的思考块没有签名')
-    assert.equal(encrypted?.redacted, REDACTED, '主机保存的加密块没有数据')
     assert.ok(assistant.content.some((block) => block.type === 'tool_use' && block.id === TOOL_ID), '没有工具调用块')
+    // 会话接口发给客户端的消息不含只用于回传上游的字段。
+    assert.equal(JSON.stringify(session).includes(SIGNATURE), false, '会话接口把思考签名发给了客户端')
+    assert.equal(JSON.stringify(session).includes(REDACTED), false, '会话接口把加密块数据发给了客户端')
 
     const loopRequests = requests.filter((body) => !isTitleRequest(body))
     assert.equal(loopRequests.length, 2, `工具循环向假上游发起的请求数不对：${loopRequests.length}`)
@@ -4546,6 +4545,12 @@ desktop('思考签名经工作站代理与真实工具循环原样保存并带�
       REDACTED,
       '落盘会话里的加密块数据不完整',
     )
+
+    // WS 出口：发给客户端的消息同样不含这些字段。
+    const snapshot = await wsSessionSnapshot(base, token, sessionId)
+    const snapshotJson = JSON.stringify(snapshot.msg)
+    assert.equal(snapshotJson.includes(SIGNATURE), false, 'WS 快照把思考签名发给了客户端')
+    assert.equal(snapshotJson.includes(REDACTED), false, 'WS 快照把加密块数据发给了客户端')
   } finally {
     ws?.close()
     server.close()

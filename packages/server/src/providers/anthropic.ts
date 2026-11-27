@@ -255,7 +255,8 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
             block.text += text;
             req.onText(index, text);
           } else if (delta.type === 'signature_delta') {
-            if (block.type === 'thinking') block.signature = delta.signature;
+            // 签名可能分片到达，按序拼接；只留最后一段会让签名失效。
+            if (block.type === 'thinking') block.signature = (block.signature ?? '') + delta.signature;
           } else if (delta.type === 'input_json_delta' && block.type === 'tool_use') {
             const partial = delta.partial_json ?? '';
             inputBuf.set(index, (inputBuf.get(index) ?? '') + partial);

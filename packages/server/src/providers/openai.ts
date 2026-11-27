@@ -128,7 +128,7 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     // 发给上游的是映射表里的上游 id（MODEL-13）；下面的模型判断仍用模型名。
     model: upstreamModelFor(req.profile, req.model),
     messages: toOpenAIMessages(req.messages, req.system, {
-      replay: reasoningReplayFor(req.profile.kind, req.model),
+      replay: reasoningReplayFor(req.profile.kind, req.model, upstreamModelFor(req.profile, req.model)),
       hasTools: req.tools.length > 0,
     }),
     stream: true,
@@ -311,10 +311,11 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
           if (!block || block.type !== 'tool_use') continue;
           if (tc.id && block.id.startsWith('call_')) block.id = tc.id;
           if (tc.function?.name && block.name === 'unknown') block.name = tc.function.name;
-          // Gemini 3 的思考签名随 tool_calls 的 extra_content 到达（并行调用只有第一个带），原样保存。
+          // Gemini 3 的思考签名随 tool_calls 的 extra_content 到达（并行调用只有第一个带），原样保存；
+          // 分片到达时按序拼接，只留最后一段会让签名失效。
           const signature = tc.extra_content?.google?.thought_signature;
           if (typeof signature === 'string' && signature) {
-            block.thoughtSignature = signature;
+            block.thoughtSignature = (block.thoughtSignature ?? '') + signature;
             req.onBlockFinal?.(state.blockIndex, block);
           }
           if (typeof tc.function?.arguments === 'string' && tc.function.arguments) {
