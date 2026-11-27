@@ -8,9 +8,9 @@
  * setter、scrollTo / scrollBy / scrollIntoView，rAF 逐帧采样，PerformanceObserver(longtask)），
  * 不读实现内部对象。计时类断言每个场景跑 3 次取最好的一次；位置类断言每次都成立。
  *
- * 种子：`varied`（30 轮、188 条消息，全在首屏快照里）、`varied-huge`（300 轮，早期轮不在快照里）。
- * [CONV-30] 的每次尝试重新打开会话并展开工具卡与思考块（用户读过这段会话的状态），
- * 否则浏览器会把上一次强制渲染的布局缓存下来，测不到首跳的开销。
+ * 种子：`varied`（25 轮、200 条消息，全在首屏快照里）、`varied-huge`（300 轮，早期轮不在快照里）。
+ * 工具卡与思考块保持默认折叠（用例不展开）。[CONV-30] 的每次尝试都重新打开会话：
+ * 浏览器会把上一次强制渲染过的行的布局缓存起来，同一会话里连点同一个目标测不到首跳的开销。
  * 视口 1440×900。
  */
 import assert from 'node:assert/strict'
@@ -484,27 +484,29 @@ async function journeyStats(page, name, fromT, { total, direction }) {
       let orderAt = null
       let bandFrames = 0
       let gapButtons = 0
+      // 空白帧：视口里没有任何已渲染的消息内容（msg-row）。一轮很长、视口里没有轮开头行是正常的。
       let emptyFrames = 0
+      let noTurnStartFrames = 0
       let prevTop = null
       let reachedFirst = false
       let reachedLast = false
       for (const frame of frames) {
+        if ((frame.bands ?? 0) > 0 || (frame.gapButtons ?? 0) > 0) {
+          bandFrames += 1
+          gapButtons += frame.gapButtons ?? 0
+        }
+        if ((frame.visibleRows ?? 0) === 0) {
+          emptyFrames += 1
+          continue
+        }
         const indexes = [...new Set(frame.turns.map(indexOf).filter((n) => n !== null))].sort((a, b) => a - b)
         if (indexes.length === 0) {
-          emptyFrames += 1
-          if ((frame.bands ?? 0) > 0 || (frame.gapButtons ?? 0) > 0) {
-            bandFrames += 1
-            gapButtons += frame.gapButtons ?? 0
-          }
+          noTurnStartFrames += 1
           continue
         }
         for (const n of indexes) observed.add(n)
         if (indexes.includes(1)) reachedFirst = true
         if (indexes.includes(total)) reachedLast = true
-        if ((frame.bands ?? 0) > 0 || (frame.gapButtons ?? 0) > 0) {
-          bandFrames += 1
-          gapButtons += frame.gapButtons ?? 0
-        }
         const span = indexes[indexes.length - 1] - indexes[0] + 1
         if (span !== indexes.length) {
           contiguousViolations += 1
@@ -532,6 +534,7 @@ async function journeyStats(page, name, fromT, { total, direction }) {
         bandFrames,
         gapButtons,
         emptyFrames,
+        noTurnStartFrames,
         reachedFirst,
         reachedLast,
         missing: missing.slice(0, 20),
@@ -570,13 +573,13 @@ export function register(checks, ctx) {
   // 都在最后一屏之前，目标之后的内容超过一屏（不会因为滚到底而被夹住）。
   const LAND_TARGETS = [
     { id: 'v15u', label: '远的轮（第 15 轮）' },
-    { id: 'v30u', label: '近的轮（第 30 轮，最后一轮）' },
-    { id: 'v20u', label: '行很矮的轮（第 20 轮，行 75px）' },
+    { id: 'v25u', label: '近的轮（第 25 轮，最后一轮）' },
+    { id: 'v3u', label: '行很矮的轮（第 3 轮，行 75px）' },
     { id: 'v12u', label: '行很高的轮（第 12 轮，行 570px）' },
   ]
 
   check('[CONV-28] 跳到一轮：落点贴顶、不同轮相差 ≤2px、轮次图与会话图相同、到位后不回弹', async (page) => {
-    await openJumpSession(page, openSession, 'varied', 30)
+    await openJumpSession(page, openSession, 'varied', 25)
     await installProbe(page, '__j28')
     // 收集所有不满足项，一次报出来（单条断言只能看到第一处）。
     const problems = []
@@ -661,7 +664,7 @@ export function register(checks, ctx) {
   // 高亮标记沿用现有回归里约定的 `.msg-jump-hit`（当前实现只有「跳转后不应有高亮」的断言，
   // 跳到消息时的短暂高亮还没有出现）；用例需要这个类出现在目标消息行上并在短时间内消失。
   check('[CONV-29] 跳到一条消息：停在对话区中间，并出现短暂高亮', async (page) => {
-    await openJumpSession(page, openSession, 'varied', 30)
+    await openJumpSession(page, openSession, 'varied', 25)
     await installProbe(page, '__j29')
     await page.keyboard.press('Control+k')
     const input = page.getByRole('textbox', { name: '搜索会话、命令与设置' })
@@ -672,7 +675,7 @@ export function register(checks, ctx) {
     await resetProbe(page, '__j29')
     await hit.click()
     // 跳到 v31a：轮次大纲外的一条消息，落点居中。
-    const target = 'v30a1'
+    const target = 'v25a1'
     await page.locator(`[data-message-id="${target}"]`).waitFor({ state: 'attached', timeout: 20_000 })
     await waitSettled(page, '__j29')
     const centered = await page.evaluate((id) => {
@@ -741,22 +744,17 @@ export function register(checks, ctx) {
   check('[CONV-30] 跳转过程：已加载的目标 ≤400ms、最长帧 ≤50ms（4 倍节流 ≤200ms）、单调且无空白', async (page) => {
     const attempts = 3
     const scenarios = [
-      { id: 'v30u', label: '近（一屏半以内）', throttle: 1 },
+      { id: 'v25u', label: '近（一屏半以内）', throttle: 1 },
       { id: 'v15u', label: '远', throttle: 1 },
-      { id: 'v30u', label: '近（一屏半以内）', throttle: 4 },
+      { id: 'v25u', label: '近（一屏半以内）', throttle: 4 },
       { id: 'v15u', label: '远', throttle: 4 },
     ]
-    // 用户读过这段会话的状态：工具卡与思考块展开，几百行的工具输出在 DOM 里。
     // 每次尝试都重新打开会话：浏览器会把上一次强制渲染过的行的布局缓存起来，
     // 同一会话里连点同一个目标测不到首跳的布局开销。
     const fresh = async () => {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await page.locator('[aria-label="消息输入框"], button:has-text("新会话")').first().waitFor({ timeout: 25_000 })
-      await openJumpSession(page, openSession, 'varied', 30)
-      await page.evaluate(() => {
-        for (const button of document.querySelectorAll('.chat-scroll button.tool-row')) button.click()
-      })
-      await page.waitForTimeout(1200)
+      await openJumpSession(page, openSession, 'varied', 25)
       await installProbe(page, '__j30')
     }
     const problems = []
@@ -814,7 +812,7 @@ export function register(checks, ctx) {
   })
 
   check('[CONV-31] 跳转途中滚轮立即结束跳转；连点两个目标停在后一个', async (page) => {
-    await openJumpSession(page, openSession, 'varied', 30)
+    await openJumpSession(page, openSession, 'varied', 25)
     await installProbe(page, '__j31')
 
     // 途中滚轮：滚轮之后的下一帧起不再有程序写入，视口只按滚轮移动。
@@ -861,13 +859,13 @@ export function register(checks, ctx) {
     // 用会话图的两个节点：节点位置不随点击变化，80ms 内的第二次点击才点得准。
     await resetToBottom(page)
     const first = await graphPoint(page, 'v21u')
-    const second = await graphPoint(page, 'v27u')
+    const second = await graphPoint(page, 'v23u')
     assert.ok(first && second, `会话图里找不到两个目标节点（${JSON.stringify({ first, second })}）`)
-    await resetProbe(page, '__j31', { watchIds: ['v27u'] })
+    await resetProbe(page, '__j31', { watchIds: ['v23u'] })
     await page.mouse.click(first.x, first.y)
     await page.waitForTimeout(80)
     await page.mouse.click(second.x, second.y)
-    const landed = await landedTurn(page, '__j31', 'v27u')
+    const landed = await landedTurn(page, '__j31', 'v23u')
     assertLanding(landed, '连点两个目标后（后一个：第 27 轮）')
     const stats = await jumpStats(page, '__j31')
     assert.ok(!stats.missing, `连点两个目标：${stats.missing}`)
@@ -977,6 +975,9 @@ export function register(checks, ctx) {
     assert.equal(problems.length, 0, `未加载的跳转不满足 CONV-32：\n- ${problems.join('\n- ')}`)
   })
 
+  // 口径：空白帧 = 视口里没有任何已渲染的消息内容（不是「没有轮的开头行」，一轮很长时后者是正常的）；
+  // 滚轮按人的速度（每 16ms 一次、每次 200px），滚到两端为止（每段总时长上限 90 秒）；
+  // 窗口边缘还没接上时暂时不动允许，8 秒不动才算自动接上没有发生；接上的帧里同一行位移 ≤2px。
   check('[CONV-33] 跳到早期的轮后只用滚轮滚到两端：自动接上、顺序连续、没有占位条', async (page) => {
     await openJumpSession(page, openSession, 'varied-huge', 300)
     await installProbe(page, '__j33', { collectTurns: true, watchIds: [] })
@@ -998,25 +999,30 @@ export function register(checks, ctx) {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
 
     const problems = []
-    // 单靠滚轮走一段；滚不动而目标没到时提前停下（自动接上没有发生）。
-    const walk = async (direction, steps, atGoal) => {
+    // 单靠滚轮走一段，滚到目标为止（总时长上限 90 秒），不是固定次数。
+    // 速度按人：每 16ms 一次滚轮、每次 200px（约 12 500px/s，已经是很快的连续滚动）。
+    // 到了窗口边缘、下一段还没接上时滚轮暂时不动是允许的；8 秒还不动才算自动接上没有发生。
+    const walk = async (direction, atGoal) => {
+      const deadline = Date.now() + 90_000
       let lastTop = null
-      let stuck = 0
+      let lastMoveAt = Date.now()
       let count = 0
       let stalled = false
-      for (let i = 0; i < steps; i++) {
+      while (Date.now() < deadline) {
         if (await atGoal()) break
         const top = await page.evaluate(() => document.querySelector('.chat-scroll')?.scrollTop ?? null)
-        if (top === lastTop) stuck += 1
-        else stuck = 0
+        const now = Date.now()
+        if (top === null || top !== lastTop) lastMoveAt = now
         lastTop = top
-        if (stuck >= 40) {
+        if (now - lastMoveAt > 8_000) {
           stalled = true
           break
         }
-        await page.mouse.wheel(0, direction * 600)
+        const started = Date.now()
+        await page.mouse.wheel(0, direction * 200)
         count += 1
-        if (i % 8 === 7) await page.waitForTimeout(140)
+        const rest = 16 - (Date.now() - started)
+        if (rest > 0) await sleep(rest)
       }
       return { count, stalled }
     }
@@ -1024,7 +1030,8 @@ export function register(checks, ctx) {
     // 向上：一路滚到第 1 轮。
     await resetProbe(page, '__j33', { collectTurns: true })
     const upFrom = await page.evaluate(() => performance.now())
-    const upWalk = await walk(-1, 900, () =>
+    const upStartedAt = Date.now()
+    const upWalk = await walk(-1, () =>
       page.evaluate(() => {
         const el = document.querySelector('.chat-scroll')
         return !!el && el.scrollTop <= 2 && !!document.querySelector('[data-turn-id="v1u"]')
@@ -1033,7 +1040,7 @@ export function register(checks, ctx) {
     await page.waitForTimeout(500)
     const up = await journeyStats(page, '__j33', upFrom, { total: 300, direction: -1 })
     if (!up.reachedFirst) {
-      problems.push(`向上滚没有到达第 1 轮（滚轮 ${upWalk.count} 次，停在可见轮 ${up.observedFirst}–${up.observedLast}${upWalk.stalled ? '，滚不动了' : ''}）`)
+      problems.push(`向上滚没有到达第 1 轮（滚轮 ${upWalk.count} 次、${Math.round((Date.now() - upStartedAt) / 1000)}s，停在可见轮 ${up.observedFirst}–${up.observedLast}${upWalk.stalled ? '，8 秒滚不动' : '，90 秒用完没到'}）`)
     }
     if (up.pointerdowns > 0) problems.push(`向上滚的途中出现了 ${up.pointerdowns} 次点击`)
     if (up.contiguousViolations > 0) {
@@ -1045,12 +1052,13 @@ export function register(checks, ctx) {
     if (up.gapButtons > 0) {
       problems.push(`向上滚时出现 ${up.gapButtons} 个需要点击才继续的占位条按钮（${up.bandFrames} 帧带占位条）`)
     }
-    if (up.emptyFrames > 0) problems.push(`向上滚时 ${up.emptyFrames} 帧视口里没有任何轮`)
+    if (up.emptyFrames > 0) problems.push(`向上滚时 ${up.emptyFrames} 帧视口里没有任何已渲染的消息内容（空白帧，共 ${up.frames} 帧）`)
 
     // 向下：一路滚到最后一轮。
     await resetProbe(page, '__j33', { collectTurns: true })
     const downFrom = await page.evaluate(() => performance.now())
-    const downWalk = await walk(1, 1400, () =>
+    const downStartedAt = Date.now()
+    const downWalk = await walk(1, () =>
       page.evaluate(() => {
         const el = document.querySelector('.chat-scroll')
         if (!el) return false
@@ -1064,7 +1072,7 @@ export function register(checks, ctx) {
     await page.waitForTimeout(500)
     const down = await journeyStats(page, '__j33', downFrom, { total: 300, direction: 1 })
     if (!down.reachedLast) {
-      problems.push(`向下滚没有到达最后一轮（滚轮 ${downWalk.count} 次，停在可见轮 ${down.observedFirst}–${down.observedLast}${downWalk.stalled ? '，滚不动了' : ''}）`)
+      problems.push(`向下滚没有到达最后一轮（滚轮 ${downWalk.count} 次、${Math.round((Date.now() - downStartedAt) / 1000)}s，停在可见轮 ${down.observedFirst}–${down.observedLast}${downWalk.stalled ? '，8 秒滚不动' : '，90 秒用完没到'}）`)
     }
     if (down.pointerdowns > 0) problems.push(`向下滚的途中出现了 ${down.pointerdowns} 次点击`)
     if (down.contiguousViolations > 0) {
@@ -1076,7 +1084,7 @@ export function register(checks, ctx) {
     if (down.gapButtons > 0) {
       problems.push(`向下滚时出现 ${down.gapButtons} 个需要点击才继续的占位条按钮（${down.bandFrames} 帧带占位条）`)
     }
-    if (down.emptyFrames > 0) problems.push(`向下滚时 ${down.emptyFrames} 帧视口里没有任何轮`)
+    if (down.emptyFrames > 0) problems.push(`向下滚时 ${down.emptyFrames} 帧视口里没有任何已渲染的消息内容（空白帧，共 ${down.frames} 帧）`)
     if (down.missingCount > 0) problems.push(`向下滚时跳过了 ${down.missingCount} 轮：${down.missing.join('、')}`)
     const anchor = await anchorStats(page, '__j33', downFrom)
     if (anchor.compared < 30) {

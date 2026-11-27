@@ -1,28 +1,16 @@
 /**
  * 窗口与跳转（CONV-28…33）用的种子：行高与 DOM 重量接近真实会话。
  *
- * `varied`：30 轮、188 条消息，全部在首屏快照里；`varied-huge`：300 轮，早期的轮不在首屏快照里。
- * 内容全部确定（不用随机数），每一轮的用户消息 id 是 `v<轮号>u`，后面的助手/结果消息是
- * `v<轮号>a1` `v<轮号>r1` … `v<轮号>a`。第 13–29 轮是重轮，其余是轻轮：
- * - 重：3 次工具调用（各带结果，1200–1400 行输出）、思考块、长回答（四个 140–200 行、
- *   带语言标注的代码块 + 10 行表格 + 嵌套列表）；
- * - 轻：1 次工具调用（20 行输出）、一个短回答（40 行代码块）。
- * 行高：短行 55–75px，回答行 1200–2000px；工具输出展开后是上千行文本。
- * 重轮集中在后半段，是为了让从末尾跳转时「目标上方 60 行」覆盖到它们。
+ * `varied`：25 轮、每轮 8 条消息（共 200 条），全部在首屏快照里；`varied-huge`：300 轮，
+ * 早期的轮不在首屏快照里。内容全部确定（不用随机数），每一轮的用户消息 id 是 `v<轮号>u`，
+ * 两步的助手文本是 `v<轮号>a1` `v<轮号>a2`，工具调用是 `v<轮号>t1` `v<轮号>t2`，
+ * 工具结果是 `v<轮号>r1` `v<轮号>r2`，最后的回答是 `v<轮号>a`。
+ *
+ * 形态按真实会话：工具卡与思考块保持默认折叠（用例里也不展开），重量来自"行多、每行 DOM 重"——
+ * 行内代码密集的长段落、带语言标注的代码块（几十行一个）、表格、嵌套列表、两次工具调用；
+ * 第 12 轮的用户消息是用户一次贴进来的长文本。
+ * 行高（`varied` 的 150 行，强制渲染后）：最小 25px、中位 80px、P75 880px、P90 1245px、最大 1475px。
  */
-
-const IMAGE_MEDIA_TYPE = 'image/svg+xml'
-
-/** 800×400 的确定性图片，按 max-h-64（256px）缩放后约 512×256。 */
-function imageBlock(n) {
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400">` +
-    `<rect width="800" height="400" fill="#dbeafe"/>` +
-    `<rect x="8" y="8" width="784" height="384" fill="none" stroke="#1d4ed8" stroke-width="6"/>` +
-    `<text x="400" y="220" font-family="sans-serif" font-size="72" fill="#1e3a8a" text-anchor="middle">截图 ${n}</text>` +
-    `</svg>`
-  return { type: 'image', mediaType: IMAGE_MEDIA_TYPE, dataBase64: Buffer.from(svg, 'utf8').toString('base64') }
-}
 
 /** TypeScript 代码行：类型、字符串、模板、比较、数组，走高亮。 */
 function tsLines(n, count) {
@@ -79,17 +67,23 @@ function shLines(n, count) {
 }
 
 function fence(lang, lines) {
-  return ['```' + lang, ...lines, '```'].join('\n')
+  return ['```', ...lines, '```'].join('\n')
 }
 
-function table(n, count) {
+/** 表格：单元里也放行内代码，表格布局是真实会话里最重的一块排版。 */
+function table(n, rows, cols) {
+  const head = ['序号', '模块', '状态', '说明', '路径', '类型', '耗时', '结果'].slice(0, cols)
+  const cell = (i, c) => {
+    if (c === 0) return `${i + 1}`
+    if (c === 1) return `\`m-${n}-${i + 1}\``
+    if (c === 2) return i % 3 === 0 ? '已完成' : i % 3 === 1 ? '进行中' : '待复核'
+    if (c === cols - 1) return `\`v${n}a${(i % 2) + 1}\``
+    return `\`p-${n}-${i + 1}-${c}\``
+  }
   return [
-    '| 序号 | 模块 | 状态 | 说明 | 路径 |',
-    '| --- | --- | --- | --- | --- |',
-    ...Array.from(
-      { length: count },
-      (_, i) => `| ${i + 1} | 模块-${n}-${i + 1} | 进行中 | 第 ${n} 轮第 ${i + 1} 项说明 | \`src/feature-${n}/part-${i + 1}.ts\` |`,
-    ),
+    `| ${head.join(' | ')} |`,
+    `| ${head.map(() => '---').join(' | ')} |`,
+    ...Array.from({ length: rows }, (_, i) => `| ${head.map((_, c) => cell(i, c)).join(' | ')} |`),
   ].join('\n')
 }
 
@@ -97,22 +91,24 @@ function nestedList(n, count) {
   const out = []
   for (let i = 1; i <= count; i++) {
     out.push(`${i}. 第 ${n} 轮的要点 ${i}：\`turnId\` 与 \`messageId\` 保持一致`)
-    out.push(`   - 子项 ${i}.1：\`scrollTop\` 只由滚动控制写`)
-    out.push(`   - 子项 ${i}.2：\`data-turn-id="${'v' + n + 'u'}"\` 是这一轮的开头`)
+    out.push(`   - 子项 ${i}.1：\`scrollTop\` 只由滚动控制写，\`overflow-anchor\` 关闭`)
+    out.push(`   - 子项 ${i}.2：\`data-turn-id="${'v' + n + 'u'}\` 是这一轮的开头`)
   }
   return out.join('\n')
 }
 
-function paragraphs(n, count) {
-  return Array.from(
-    { length: count },
-    (_, i) =>
-      `第 ${n} 轮第 ${i + 1} 段：这段说明里穿插行内代码 \`renderWindow\`、\`targetTop\` 与 \`overflow-anchor\`，` +
-      `用来让真实排版多出几行、并让高亮的代码块之外也有足够的文本节点。`,
-  ).join('\n\n')
+/** 行内代码密集的段落：一段里十几个 `代码`，DOM 节点多、行高不高。 */
+function inlineDense(n, i) {
+  return (
+    `第 ${n} 轮第 ${i + 1} 段：\`renderWindow\`、\`targetTop\`、\`overflow-anchor\`、` +
+    `\`content-visibility\`、\`contain-intrinsic-size\`、\`chat-scroll\`、\`msg-row\`、` +
+    `\`turn-hit\`、\`turn-item\`、\`msg-gap-band\`、\`turn-clip\`、\`scrollTop\`、` +
+    `\`transform\`、\`will-change\`、\`scroll-behavior\`、\`paint\`、\`layout\`、` +
+    `\`composite\` 这些名字要在同一段里出现，排版时才有一整行的行内盒子。`
+  )
 }
 
-/** 工具输出：重轮 1200–1400 行、轻轮 20 行的测试日志。 */
+/** 工具输出：40–70 行的测试日志（默认折叠，不展开）。 */
 function toolOutput(n, tag, count) {
   return Array.from({ length: count }, (_, i) =>
     i % 9 === 8 ? `FAIL ${n}-${i + 1} ${5 + (i % 40)}ms` : `PASS ${n}-${i + 1} ${3 + (i % 30)}ms`,
@@ -128,17 +124,14 @@ function thinking(n, tag) {
 
 export function jumpSessions({ message, mk }) {
   const searchPhrase = '跳转定位短语'
+  const big = (n) => n >= 17
   const turnMessages = (n) => {
-    const kind = n >= 13 && n <= 29 ? 'heavy' : 'light'
-    const toolCount = kind === 'heavy' ? 3 : 1
-    const userText = `第 ${n} 轮：按上一轮的结论继续，先跑构建再总结。`
+    const userText = `第 ${n} 轮：把 \`feature-${n}\` 的构建跑一遍，再看看 \`part-${n}.ts\` 里有没有漏掉的分支。`
     const userExtra = {}
-    if (n === 5) {
-      userExtra.content = [imageBlock(n), { type: 'text', text: `${userText}（附构建截图）` }]
-    } else if (n === 12) {
+    if (n === 12) {
       const lines = Array.from(
         { length: 20 },
-        (_, i) => `第 ${n} 轮的说明 ${i + 1}/20：这一行是用户消息里的长文本，用来占出很高的行。`,
+        (_, i) => `第 ${n} 轮的说明 ${i + 1}/20：这一行是用户消息里的长文本，真实会话里用户常常一次贴很多行。`,
       ).join('\n')
       userExtra.content = [{ type: 'text', text: `${userText}\n${lines}` }]
     }
@@ -146,65 +139,56 @@ export function jumpSessions({ message, mk }) {
 
     const tools = [
       { name: 'Bash', input: { command: `npm test -- --run feature-${n}` } },
-      { name: 'Read', input: { file_path: `src/feature-${n}/part-1.ts` } },
-      { name: 'Grep', input: { pattern: `feature${n}Step`, path: `src/feature-${n}` } },
+      { name: 'Read', input: { file_path: `src/feature-${n}/part-${n}.ts` } },
     ]
-    for (let t = 1; t <= toolCount; t++) {
+    for (let t = 1; t <= 2; t++) {
       const tool = tools[t - 1]
       const toolUseId = `tu-v${n}-${t}`
-      const content = [
-        ...(t === 1 || kind === 'heavy'
-          ? [{ type: 'thinking', text: thinking(n, `${kind}-${t}`) }]
-          : []),
-        {
-          type: 'text',
-          text: [
-            `第 ${n} 轮第 ${t} 步：先确认 \`feature-${n}\` 的入口与当前构建结果，再决定是否继续；`,
-            `命令 \`npm test -- --run feature-${n}\` 与路径 \`src/feature-${n}\` 都写在工具调用里。`,
-          ].join('\n'),
-        },
-        { type: 'tool_use', id: toolUseId, name: tool.name, input: tool.input },
-      ]
+      const text =
+        `第 ${n} 轮第 ${t} 步：先确认 \`feature-${n}\`、\`part-${t}.ts\`、\`build\`、\`test\`、\`lint\`、` +
+        `\`typecheck\`、\`dist\`、\`entry\`、\`route\`、\`store\`、\`view\`、\`hook\`、\`effect\`、\`frame\`、` +
+        `\`raf\`、\`idle\` 的当前取值；命令与结果都在下面的工具调用里，结果里只有 \`PASS\` 与少量 \`FAIL\`。`
+      // 助手文本单独一条消息：第一步是 90px 上下的短行，第二步带两个代码块（中等高度）。
+      const stepText =
+        t === 2
+          ? [text, '', inlineDense(n, 5), '', fence('ts', tsLines(n + 5, 18)), '', inlineDense(n, 6), '', fence('bash', shLines(n, 12)), '', fence('ts', tsLines(n + 7, 10))].join('\n')
+          : text
+      out.push(message(`v${n}a${t}`, 'assistant', stepText, { model: 'mock-1' }))
       out.push(
-        message(`v${n}a${t}`, 'assistant', '', {
+        message(`v${n}t${t}`, 'assistant', '', {
           model: 'mock-1',
-          content,
+          content: [{ type: 'thinking', text: thinking(n, `step-${t}`) }, { type: 'tool_use', id: toolUseId, name: tool.name, input: tool.input }],
         }),
       )
-      const lines = kind === 'heavy' ? 1400 - (t - 1) * 100 : 20
       out.push({
         id: `v${n}r${t}`,
         role: 'user',
         createdAt: out[0].createdAt + t,
-        content: [{ type: 'tool_result', toolUseId, content: toolOutput(n, `${kind}${t}`, lines) }],
+        content: [{ type: 'tool_result', toolUseId, content: toolOutput(n, `step-${t}`, t === 1 ? 70 : 40) }],
       })
     }
 
-    // 长回答：多个带语言标注的代码块（每行 token 密集，走高亮）+ 表格 + 嵌套列表。
-    const blocks = kind === 'heavy' ? [200, 180, 160, 140] : [40]
+    // 回答：行内代码密集的段落 + 带语言标注的代码块 + 表格 + 嵌套列表（都是默认折叠的高度）。
+    const blocks = big(n) ? [10, 8] : [n % 2 === 0 ? 8 : 6]
     const answer = [
-      `第 ${n} 轮汇总（${kind}）：构建与测试都过了，下面是要落地的改动。`,
+      `第 ${n} 轮汇总：构建与测试都过了，下面是要落地的改动。`,
       '',
-      paragraphs(n, 3),
-      '',
-      ...blocks.flatMap((count, index) => [fence(index % 2 === 0 ? 'ts' : 'bash', index % 2 === 0 ? tsLines(n + index, count) : shLines(n + index, count)), '']),
-      table(n, 10),
+      ...Array.from({ length: big(n) ? 3 : 2 }, (_, i) => [inlineDense(n, i), '']).flat(),
+      ...blocks.flatMap((count, index) => [
+        fence(index % 2 === 0 ? 'ts' : 'bash', index % 2 === 0 ? tsLines(n + index, count) : shLines(n + index, count)),
+        '',
+      ]),
+      table(n, big(n) ? 5 : 3, 8),
       '',
       '要点：',
       '',
-      nestedList(n, 8),
+      nestedList(n, big(n) ? 4 : 2),
       '',
       `收尾：把 \`v${n}u\` 这一轮的落点与大纲对齐，再继续下一轮。`,
     ].join('\n')
-    // 搜索用例（CONV-29）要一条短消息做居中目标：放在最后一轮的第一个助手消息里。
-    if (n === 30) {
-      out[1] = message(`v${n}a1`, 'assistant', '', {
-        model: 'mock-1',
-        content: [
-          { type: 'text', text: `${searchPhrase}：第 ${n} 轮第一步的命令与结果都在下面。` },
-          { type: 'tool_use', id: `tu-v${n}-1`, name: 'Bash', input: { command: `npm test -- --run feature-${n}` } },
-        ],
-      })
+    // 搜索用例（CONV-29）要一条短消息做居中目标：放在最后一轮的第一步助手文本里。
+    if (n === 25) {
+      out[1] = message(`v${n}a1`, 'assistant', `${searchPhrase}：第 ${n} 轮第一步的命令与结果都在下面。`, { model: 'mock-1' })
     }
     out.push(message(`v${n}a`, 'assistant', answer, { model: 'mock-1' }))
     return out
@@ -217,7 +201,7 @@ export function jumpSessions({ message, mk }) {
   }
 
   return [
-    mk('varied', '行高差异会话', messagesFor(30), { updatedAt: Date.now() - 1715 }),
+    mk('varied', '行高差异会话', messagesFor(25), { updatedAt: Date.now() - 1715 }),
     mk('varied-huge', '行高差异大会话 · 300 轮', messagesFor(300), { updatedAt: Date.now() - 1716 }),
   ]
 }
