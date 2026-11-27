@@ -304,6 +304,7 @@ export async function runWorkstationCheck(home) {
         apiKey: aliceKey1,
         models: ['ws-model'],
         defaultModel: 'ws-model',
+        modelCapabilities: { 'ws-model': { maxOutputTokens: 64000 } },
       }),
     }, alice.accessToken)
     const snapshot = await json(WS, '/api/workstation/profiles', {}, alice.accessToken)
@@ -342,6 +343,7 @@ export async function runWorkstationCheck(home) {
         apiKey: bobKey,
         models: ['ws-model'],
         defaultModel: 'ws-model',
+        modelCapabilities: { 'ws-model': { maxOutputTokens: 64000 } },
         balanceQuery: {
           platform: 'custom',
           url: `http://127.0.0.1:${mockPort}/balance`,
