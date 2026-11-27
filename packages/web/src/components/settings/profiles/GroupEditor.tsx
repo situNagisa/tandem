@@ -261,10 +261,13 @@ export function GroupEditor({
             }),
       })
       if (!res.ok) throw new Error(res.error || '无法获取模型列表')
-      // 上游上报的输出上限随分组保存，请求时直接用作该模型的上报值（MODEL-17）。
+      // 只记上游真正返回的 max_tokens。分组/账号覆盖合并进来的值来源是 override，
+      // 若当成上报值存下来，用户之后清空覆盖仍会按旧覆盖值发送（MODEL-17/18）。
       const limits: Record<string, number> = {}
       for (const item of res.models ?? []) {
-        if (item.maxOutputTokens) limits[item.id] = item.maxOutputTokens
+        if (item.maxOutputTokens && item.maxOutputTokensSource === 'provider') {
+          limits[item.id] = item.maxOutputTokens
+        }
       }
       setFetchedLimits((prev) => ({ ...prev, ...limits }))
       const fetched = (res.models ?? [])
@@ -538,7 +541,6 @@ export function GroupEditor({
         <div className="mt-3 rounded-lg border border-border bg-bg/40 px-2.5 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[13px] font-medium text-text-soft">输出上限</span>
-            <span className="text-[13px] text-muted">每模型单次输出的 token 数，留空 = 不覆盖</span>
           </div>
           <div className="mt-1.5 space-y-1">
             {selectedNames.map((model) => {

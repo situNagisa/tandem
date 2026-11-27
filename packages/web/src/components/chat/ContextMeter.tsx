@@ -72,7 +72,10 @@ export function useContextBreakdown() {
   const overrideSignature = useMemo(() => {
     const profile = profiles?.find((item) => item.id === profileId)
     const group = profile?.groups?.find((item) => item.id === groupId)
-    return JSON.stringify(group?.modelCapabilities ?? profile?.modelCapabilities ?? null)
+    return JSON.stringify([
+      group?.modelCapabilities ?? profile?.modelCapabilities ?? null,
+      group?.reportedLimits ?? null,
+    ])
   }, [profiles, profileId, groupId])
   const [outputLimit, setOutputLimit] = useState<
     { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' } | undefined

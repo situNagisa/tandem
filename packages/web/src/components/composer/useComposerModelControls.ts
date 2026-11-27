@@ -104,7 +104,10 @@ export function useComposerModelControls({
   const overrideSignature = useMemo(() => {
     const profile = profiles.find((item) => item.id === currentProfileId)
     const group = profile?.groups?.find((item) => item.id === currentGroupId)
-    return JSON.stringify(group?.modelCapabilities ?? profile?.modelCapabilities ?? null)
+    return JSON.stringify([
+      group?.modelCapabilities ?? profile?.modelCapabilities ?? null,
+      group?.reportedLimits ?? null,
+    ])
   }, [profiles, currentProfileId, currentGroupId])
 
   const [priceCache, setPriceCache] = useState<
