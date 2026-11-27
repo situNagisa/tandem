@@ -571,6 +571,102 @@ test('[TREE-30] 连续压缩两次：两条原线各自内容正确', { timeout:
   }
 });
 
+test('[TREE-30] 连续压缩两次后重启：两条原线都在、内容不变，可以连续撤销两次', { timeout: 120_000 }, async () => {
+  const fake = await startFake(standardHandler());
+  const env = await makeEnv(fake.baseUrl);
+  let current = env;
+  try {
+    // 连续两次手动压缩（各压掉当时的全部历史），压缩之间各新增一段对话。
+    const seeded = threeTurns('r');
+    seed(env, seeded);
+    await env.host.send(env.sessionId, [text('/compact')]);
+    await env.host.send(env.sessionId, [text('第一次压缩后新增的对话')]);
+    const afterFirst = await fetchSession(env);
+    assertCompactedShape(afterFirst, 1, '第一次压缩后');
+    const line1Before = await readWholeLine(env, requireLines(afterFirst)[0]!.id);
+    const afterSummary1 = afterFirst.messages.slice(1);
+
+    await env.host.send(env.sessionId, [text('/compact')]);
+    await env.host.send(env.sessionId, [text('第二次压缩后新增的对话')]);
+    const before = await fetchSession(env);
+    assertCompactedShape(before, 2, '两次压缩后');
+    const linesBefore = requireLines(before);
+    const [line1, line2] = [linesBefore[0]!, linesBefore[1]!];
+    const line2Before = await readWholeLine(env, line2.id);
+    const afterSummary2 = before.messages.slice(1);
+    env.host.store.saveNow(env.sessionId);
+    env.host.store.flush();
+
+    // 重启：同一目录新建 Host。两条原线都应还在（第一条的摘要 S1 在第二条原线里，不在当前线里）。
+    current = await reopen(current);
+    const restarted = await fetchSession(current);
+    const restartedLines = requireLines(restarted, '重启后');
+    assert.equal(
+      restartedLines.length,
+      2,
+      `重启后原线项数不对（现有 ${restartedLines.length} 项：${restartedLines
+        .map((line) => line.id)
+        .join(', ')}；目录里的原线文件：${lineFiles(env.home, env.sessionId).join(', ') || '无'}）`,
+    );
+    assert.deepEqual(restartedLines.map((line) => line.id), [line1.id, line2.id], '重启后原线的顺序变了');
+    assert.deepEqual(
+      restartedLines.map((line) => line.summaryId),
+      [line1.summaryId, line2.summaryId],
+      '重启后原线的 summaryId 变了',
+    );
+    assert.deepEqual(restarted.messages, before.messages, '重启后当前线变了');
+    assert.deepEqual(await readWholeLine(current, line1.id), line1Before, '重启后第一条原线的内容变了');
+    assert.deepEqual(await readWholeLine(current, line2.id), line2Before, '重启后第二条原线的内容变了');
+    assert.equal(lineFiles(env.home, env.sessionId).length, 2, '重启后两个原线文件都应还在');
+
+    // 撤销一次：当前线 = 第二条原线里被压缩的那段 + 摘要之后的全部消息；重启后一致。
+    const undo1 = await postJson(
+      current,
+      `/api/sessions/${current.sessionId}/compaction/${encodeURIComponent(line2.summaryId)}/undo`,
+    );
+    assert.equal(undo1.status, 200, undo1.raw);
+    const undone1 = undo1.body as Session;
+    assert.deepEqual(undone1.messages, [...line2Before, ...afterSummary2], '撤销一次后的当前线不对');
+    assert.equal(requireLines(undone1, '撤销一次后').length, 1, '撤销一次后 lines 应剩一项');
+    assert.deepEqual(requireLines(undone1, '撤销一次后').map((line) => line.id), [line1.id], '撤销一次后剩下的原线不对');
+
+    current = await reopen(current);
+    const afterUndo1 = await fetchSession(current);
+    assert.deepEqual(afterUndo1.messages, undone1.messages, '撤销一次后重启，当前线不一致');
+    assert.deepEqual(
+      requireLines(afterUndo1, '撤销一次后重启').map((line) => line.id),
+      [line1.id],
+      '撤销一次后重启，原线不一致',
+    );
+    assert.equal(lineFiles(env.home, env.sessionId).length, 1, '撤销一次后应只剩一个原线文件');
+
+    // 再撤销一次：回到最初那条线的内容 + 之后新增的消息；重启后一致。
+    const undo2 = await postJson(
+      current,
+      `/api/sessions/${current.sessionId}/compaction/${encodeURIComponent(line1.summaryId)}/undo`,
+    );
+    assert.equal(undo2.status, 200, undo2.raw);
+    const undone2 = undo2.body as Session;
+    assert.deepEqual(
+      undone2.messages,
+      [...line1Before, ...afterSummary1, ...afterSummary2],
+      '撤销两次后的当前线不对',
+    );
+    assert.equal(requireLines(undone2, '撤销两次后').length, 0, '撤销两次后不应还有原线');
+
+    current = await reopen(current);
+    const afterUndo2 = await fetchSession(current);
+    assert.deepEqual(afterUndo2.messages, undone2.messages, '撤销两次后重启，当前线不一致');
+    assert.equal(requireLines(afterUndo2, '撤销两次后重启').length, 0, '撤销两次后重启不应还有原线');
+    assert.equal(lineFiles(env.home, env.sessionId).length, 0, '撤销两次后原线文件应都删掉');
+  } finally {
+    await fake.close();
+    await current.host.shutdown().catch(() => {});
+    rmSync(env.home, { recursive: true, force: true });
+    rmSync(env.cwd, { recursive: true, force: true });
+  }
+});
+
 // ---------- TREE-30：断电安全 ----------
 
 /** 用给定目录重新加载一次，返回读回的会话。 */
@@ -589,6 +685,14 @@ async function reloadHome(
       await host.shutdown().catch(() => {});
     },
   };
+}
+
+/** 用同一目录重启一次，返回新的 Host 与它的 REST 入口（断言仍走公开入口）。 */
+async function reopen(env: Env): Promise<Env> {
+  await env.host.shutdown();
+  const host = new HostClass(undefined, env.home, { remote: true });
+  const app = await createApp(host);
+  return { ...env, host, app };
 }
 
 /** 压缩一次，返回压缩前后的目录副本与消息。 */
