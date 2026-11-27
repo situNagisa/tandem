@@ -143,6 +143,9 @@ function formatShortTokens(tokens: number): string {
  * 压缩一段历史。返回 undefined 表示没有可压缩的更早内容（不足保留轮数）。
  * 会把摘要里提取的长期事实写入项目记忆，并在会话里留下可展开的压缩提示。
  */
+/** 压缩摘要请求的单次输出上限（不查模型的上限，固定小请求）。 */
+const COMPACT_MAX_TOKENS = 4096;
+
 export async function compactHistory(
   host: Host,
   rec: SessionRecord,
@@ -203,7 +206,7 @@ export async function compactHistory(
       blocks,
       signal: opts.signal ?? new AbortController().signal,
       idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
-      maxTokens: 4096,
+      maxOutputTokens: COMPACT_MAX_TOKENS,
       onBlockStart: () => {},
       onText: () => {},
       onToolInput: () => {},

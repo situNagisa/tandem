@@ -17,7 +17,8 @@ export interface CompleteRequest {
   prompt: string;
   /** 可选的 system 提示。 */
   system?: string;
-  maxTokens?: number;
+  /** 单次输出上限：这一类内部请求各不相同，由调用处给具名常量（MODEL-17 第 5 点）。 */
+  maxTokens: number;
   signal?: AbortSignal;
   /** 账号级模型账号（Key 在工作站）交给工作站代理。 */
   proxy?: ProxyRunner;
@@ -25,7 +26,7 @@ export interface CompleteRequest {
 
 /** 调一次非流式补全，返回纯文本；失败直接抛错由调用方兜底。 */
 export async function completeText(req: CompleteRequest): Promise<string> {
-  const maxTokens = req.maxTokens ?? 64;
+  const maxTokens = req.maxTokens;
   if (req.profile.proxied) {
     if (!req.proxy) throw new Error('账号级模型账号需要通过工作站代理，但主机未连接工作站');
     const message: Message = {

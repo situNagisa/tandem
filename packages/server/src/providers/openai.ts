@@ -9,8 +9,13 @@ import { applyOpenAiUsage } from '../upstream/usage.js';
 import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
 import type { StreamRequest, StreamResult } from './types.js';
+
 import { openaiReasoningEffort, reasoningReplayFor } from './capabilities.js';
 import { allowedMaxTokens, correctedLimitFor, correctedLimitKey, rememberCorrectedLimit } from './output-limit.js';
+
+/** 连通性测试请求的输出上限（固定小请求，不查模型的上限）。 */
+const PING_MAX_TOKENS = 1;
+const PING_COMPLETION_MAX_TOKENS = 16;
 
 type AnyRecord = Record<string, any>;
 
@@ -135,8 +140,8 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     stream: true,
     stream_options: { include_usage: true },
   };
-  // 输出上限与思考档位无关（MODEL-20）：用模型能力解析出的单次输出上限，缺省才回落到 maxTokens。
-  const requestedMaxTokens = req.maxOutputTokens ?? req.maxTokens;
+  // 输出上限与思考档位无关（MODEL-20）：用模型能力解析出的单次输出上限。
+  const requestedMaxTokens = req.maxOutputTokens;
   // 同一进程内被上游纠正过的值直接用，避免每次先挨一次 400。
   const limitKey = correctedLimitKey(req.profile, req.groupId, req.model);
   const remembered = correctedLimitFor(limitKey);
@@ -398,8 +403,8 @@ export async function testOpenAI(
     body: JSON.stringify({
       model,
       ...(kind === 'openai' && /^(o[1-9]|gpt-5|gpt-6)/i.test(model)
-        ? { max_completion_tokens: 16 }
-        : { max_tokens: 1 }),
+        ? { max_completion_tokens: PING_COMPLETION_MAX_TOKENS }
+        : { max_tokens: PING_MAX_TOKENS }),
       messages: [{ role: 'user', content: 'ping' }],
     }),
     signal,

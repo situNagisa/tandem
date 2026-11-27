@@ -10,6 +10,7 @@ import { DEFAULT_VENDORS } from './seed.generated.js';
 export { priceFileFor, loadModelPrices, modelPriceTable, updateVendorConfig, applyVendorPrices } from './store.js';
 export { normalizeModel, modelNameVariants } from './model-name.js';
 export { officialPriceFor, toPrice } from './lookup.js';
+export { outputLimitFor, missingOutputLimitMessage, type OutputLimit } from './output-limit.js';
 export { refreshVendorPrices, fetchVendorModels } from './refresh.js';
 export type { Price, PriceRates } from './types.js';
 

@@ -7,6 +7,7 @@ import type {
   ProviderKind,
   ReasoningEffort,
 } from '@tandem/protocol';
+import { outputLimitFor } from '../model/index.js';
 
 /** extended thinking（4.5 及以前）：厂商只有 token 预算，没有档位名。 */
 const ANTHROPIC_EFFORTS: ReasoningEffort[] = ['off', 'low', 'medium', 'high', 'max'];
@@ -337,14 +338,13 @@ export function overrideFor(
 /**
  * 把能力写进 ModelInfo：覆盖 > provider 字段 > 内置表。
  * efforts 为空数组表示明确不支持思考，缺省表示未知。
+ * 单次输出上限只来自分组设置或官方模型表（MODEL-17），与思考档位无关（MODEL-20）。
  */
 export function applyModelCapabilities(
   info: ModelInfo,
   kind: ProviderKind,
   overrides?: Record<string, ModelCapabilities>,
   provider?: ModelCapabilities,
-  /** 映射后的上游 id：官方表按它兜底查（见 maxOutputTokensFor）。 */
-  upstreamModel?: string,
 ): ModelInfo {
   const builtin = builtinCapabilities(kind, info.id);
   const override = overrideFor(overrides, info.id);
@@ -372,10 +372,15 @@ export function applyModelCapabilities(
   }
   const contextNote = override?.contextNote ?? provider?.contextNote ?? builtin.contextNote;
   if (contextNote !== undefined) info.contextNote = contextNote;
-  // 单次输出上限：覆盖 > provider 上报 > 官方表 > 默认值；与思考档位无关（MODEL-17/20）。
-  const limit = maxOutputTokensFor(kind, info.id, overrides, info.maxOutputTokens, upstreamModel);
-  info.maxOutputTokens = limit.maxOutputTokens;
-  info.maxOutputTokensSource = limit.source;
+  // 单次输出上限：分组设置 > 官方模型表；两处都没有就不返回（MODEL-17/19）。
+  const limit = outputLimitFor(info.id, overrides);
+  if (limit) {
+    info.maxOutputTokens = limit.maxOutputTokens;
+    info.maxOutputTokensSource = limit.source;
+  } else {
+    delete info.maxOutputTokens;
+    delete info.maxOutputTokensSource;
+  }
   return info;
 }
 
@@ -413,67 +418,6 @@ export const ANTHROPIC_THINKING_BUDGETS: Partial<Record<ReasoningEffort, number>
   high: 16384,
   max: 32000,
 };
-
-/** 官方没有给出输出上限的型号使用的保守默认值（MODEL-17）。 */
-export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
-
-/**
- * Claude 型号的官方单次输出上限（2026-11-27 platform.claude.com 的 Max output）。
- * 所有思考档位使用同一个值（MODEL-20）；表里没有的型号回落到保守默认值。
- */
-function officialMaxOutputTokens(model: string): number | undefined {
-  const claude = parseClaudeModel(model);
-  if (!claude) return undefined;
-  const { family, major, minor } = claude;
-  if (family === 'fable' || family === 'mythos') return major >= 5 ? 128_000 : undefined;
-  if (major < 4) return undefined;
-  if (family === 'opus') {
-    if (major >= 5) return 128_000;
-    if (minor >= 6) return 128_000;
-    if (minor === 5) return 64_000;
-    if (minor <= 1) return 32_000;
-    return undefined;
-  }
-  if (family === 'sonnet') {
-    if (major >= 5 || minor >= 6) return 128_000;
-    return 64_000;
-  }
-  if (family === 'haiku') {
-    if (major >= 5) return 128_000;
-    if (minor >= 5) return 64_000;
-    return undefined;
-  }
-  return undefined;
-}
-
-export type MaxOutputTokensSource = 'override' | 'provider' | 'official' | 'default';
-
-/**
- * 单次输出上限与来源（MODEL-17/18）：账号/分组覆盖 > 上游模型列表上报 > 官方表 > 保守默认值。
- * 与思考档位无关（MODEL-20）。
- */
-export function maxOutputTokensFor(
-  kind: ProviderKind,
-  model: string,
-  overrides?: Record<string, ModelCapabilities>,
-  providerMax?: number,
-  /**
-   * 映射后的上游 id（见 MODEL-13）。中转后的真实型号由上游决定能力，例如会话里的
-   * deepseek-v4-pro 实际跑的是 claude-opus-4-8，官方上限要按上游 id 查。
-   */
-  upstreamModel?: string,
-): { maxOutputTokens: number; source: MaxOutputTokensSource } {
-  const override = overrideFor(overrides, model)?.maxOutputTokens;
-  if (typeof override === 'number' && Number.isInteger(override) && override > 0) {
-    return { maxOutputTokens: override, source: 'override' };
-  }
-  if (typeof providerMax === 'number' && Number.isInteger(providerMax) && providerMax > 0) {
-    return { maxOutputTokens: providerMax, source: 'provider' };
-  }
-  const official = officialMaxOutputTokens(model) ?? (upstreamModel ? officialMaxOutputTokens(upstreamModel) : undefined);
-  if (official !== undefined) return { maxOutputTokens: official, source: 'official' };
-  return { maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS, source: 'default' };
-}
 
 /**
  * 历史回复里要原样带回的思考凭证：按上游家族决定字段名。

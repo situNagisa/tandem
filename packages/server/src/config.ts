@@ -394,9 +394,6 @@ export class ProfileStore {
                 ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
                 ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: [...group.fallbackGroupIds] } : {}),
                 ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
-                ...(group.reportedLimits
-                  ? { reportedLimits: normalizeReportedLimits(group.reportedLimits)! }
-                  : {}),
                 ...(group.modelCapabilities
                   ? { modelCapabilities: normalizeModelCapabilities(group.modelCapabilities)! }
                   : {}),
@@ -508,19 +505,6 @@ export function normalizeModelMap(value: unknown): Record<string, string> | unde
     const upstream = typeof raw === 'string' ? raw.trim() : '';
     if (!name || !upstream) continue;
     out[name] = upstream;
-  }
-  return Object.keys(out).length ? out : undefined;
-}
-
-/** 分组保存的上游上报输出上限：只接受正整数。 */
-export function normalizeReportedLimits(value: unknown): Record<string, number> | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const out: Record<string, number> = {};
-  for (const [model, raw] of Object.entries(value as Record<string, unknown>)) {
-    const name = model.trim();
-    const limit = Number(raw);
-    if (!name || !Number.isInteger(limit) || limit <= 0) continue;
-    out[name] = limit;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -673,7 +657,6 @@ export function normalizeStoredGroups(value: unknown): StoredProfileGroup[] {
     const multiplier = normalizeMultiplier(g.multiplier);
     const price = normalizePrice((g as { price?: unknown }).price);
     const modelMap = normalizeModelMap((g as { modelMap?: unknown }).modelMap);
-    const reportedLimits = normalizeReportedLimits((g as { reportedLimits?: unknown }).reportedLimits);
     out.push({
       id,
       name,
@@ -689,7 +672,6 @@ export function normalizeStoredGroups(value: unknown): StoredProfileGroup[] {
       ...(price ? { price } : {}),
       ...(caps ? { modelCapabilities: caps } : {}),
       ...(modelMap ? { modelMap } : {}),
-      ...(reportedLimits ? { reportedLimits } : {}),
       ...(typeof g.longContext === 'boolean' ? { longContext: g.longContext } : {}),
       ...(normalizeFallbackIds(g.fallbackGroupIds)?.length
         ? { fallbackGroupIds: normalizeFallbackIds(g.fallbackGroupIds) }
@@ -802,8 +784,6 @@ function buildGroups(
     const price = raw.price !== undefined ? normalizePrice(raw.price) : old?.price;
     const modelMap =
       raw.modelMap !== undefined ? normalizeModelMap(raw.modelMap) : old?.modelMap;
-    const reportedLimits =
-      raw.reportedLimits !== undefined ? normalizeReportedLimits(raw.reportedLimits) : old?.reportedLimits;
     out.push({
       id,
       name,
@@ -819,7 +799,6 @@ function buildGroups(
       ...(multiplier !== undefined ? { multiplier } : {}),
       ...(price ? { price } : {}),
       ...(modelMap ? { modelMap } : {}),
-      ...(reportedLimits ? { reportedLimits } : {}),
       ...(caps ? { modelCapabilities: caps } : {}),
       ...(typeof raw.longContext === 'boolean' ? { longContext: raw.longContext } : {}),
       ...(fallbackGroupIds?.length ? { fallbackGroupIds } : {}),
@@ -858,7 +837,6 @@ function toPublicGroup(group: StoredProfileGroup): ProfileGroup {
     ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
     ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: [...group.fallbackGroupIds] } : {}),
     ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
-    ...(group.reportedLimits ? { reportedLimits: { ...group.reportedLimits } } : {}),
     ...(group.modelCapabilities
       ? { modelCapabilities: structuredClone(group.modelCapabilities) }
       : {}),
@@ -911,8 +889,6 @@ export function effectiveProfile(profile: StoredProfile, groupId?: string): Stor
     ...(group.price ? { price: { ...group.price } } : {}),
     // 模型映射表只影响发请求时的 model 字段（MODEL-13）；表外的模型原样发送。
     ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
-    // 上游上报的输出上限随分组保存，请求时直接用作该模型的上报值。
-    ...(group.reportedLimits ? { reportedLimits: { ...group.reportedLimits } } : {}),
     ...(profile.modelCapabilities || group.modelCapabilities
       ? {
           modelCapabilities: {

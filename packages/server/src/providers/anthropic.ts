@@ -12,6 +12,9 @@ import { ANTHROPIC_THINKING_BUDGETS, adaptiveCanDisable, builtinCapabilities, cl
 import { allowedMaxTokens, correctedLimitFor, correctedLimitKey, rememberCorrectedLimit } from './output-limit.js';
 import type { StreamRequest, StreamResult } from './types.js';
 
+/** 连通性测试请求的 max_tokens（固定 1，不查模型的上限）。 */
+const PING_MAX_TOKENS = 1;
+
 type AnyBlock = Record<string, any>;
 
 /** 能力表（账号覆盖 > 内置）明确支持该档位时才启用 thinking；未知能力的模型保守关闭。 */
@@ -90,8 +93,8 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
 
   const thinking = supportsThinking(req.model, req.profile, req.effort);
   const adaptive = thinking && claudeThinkingMode(req.model) === 'adaptive';
-  // 输出上限与思考档位无关（MODEL-20）：直接用模型能力解析出的单次输出上限，缺省才回落到 maxTokens。
-  const requestedMaxTokens = req.maxOutputTokens ?? req.maxTokens;
+  // 输出上限与思考档位无关（MODEL-20）：直接用模型能力解析出的单次输出上限。
+  const requestedMaxTokens = req.maxOutputTokens;
   // 同一进程内被上游纠正过的值直接用，避免每次先挨一次 400（提示只在纠正发生那一次出）。
   const limitKey = correctedLimitKey(req.profile, req.groupId, req.model);
   const remembered = correctedLimitFor(limitKey);
@@ -373,7 +376,7 @@ export async function testAnthropic(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 1,
+      max_tokens: PING_MAX_TOKENS,
       messages: [{ role: 'user', content: 'ping' }],
     }),
     signal,

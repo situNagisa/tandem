@@ -250,8 +250,7 @@ export async function streamAccountModel(
         blocks,
         signal,
         idleTimeoutSec: input.idleTimeoutSec ?? 180,
-        maxTokens: input.maxTokens || 8192,
-        ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
+        maxOutputTokens: input.maxOutputTokens ?? input.maxTokens,
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.longContext ? { longContext: true } : {}),
         onRateLimit: (info) => {
