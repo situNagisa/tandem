@@ -525,9 +525,9 @@ export function register(checks, ctx) {
   })
 
   desktop('[CONV-27] 运行中新增一轮：M 加一、贴底时当前轮是最后一轮', async (page) => {
-    await gotoSession(page, 'slow')
+    await gotoSession(page, 'live-turn')
     await scrollToBottom(page)
-    const before = await sessionTurns(base, token, 'slow')
+    const before = await sessionTurns(base, token, 'live-turn')
     const input = page.locator('[aria-label="消息输入框"]')
     await input.waitFor({ timeout: 15_000 })
     await input.fill('新增一轮：请回复一句')
@@ -540,7 +540,7 @@ export function register(checks, ctx) {
       before.length + 1,
       { timeout: 30_000 },
     )
-    const after = await sessionTurns(base, token, 'slow')
+    const after = await sessionTurns(base, token, 'live-turn')
     assert.equal(after.length, before.length + 1, `运行中新增一轮后接口轮数没有加一（${before.length} → ${after.length}）`)
     await page.waitForTimeout(400)
     const indicators = await readIndicators(page)
@@ -673,8 +673,8 @@ export function register(checks, ctx) {
     }
 
     // 压缩过一次：撤销后摘要行消失，原线内容回到当前线。
-    await openSession(page, 'compact')
-    const before = (await api(base, token, '/api/sessions/compact')).turns
+    await openSession(page, 'compact-undo')
+    const before = (await api(base, token, '/api/sessions/compact-undo')).turns
     assert.equal(before.length, 2, `压缩会话撤销前不是 2 轮（${before.length}）`)
     await undoLatest()
     await page.waitForFunction(
@@ -682,7 +682,7 @@ export function register(checks, ctx) {
       null,
       { timeout: 25_000 },
     )
-    const restored = await api(base, token, '/api/sessions/compact')
+    const restored = await api(base, token, '/api/sessions/compact-undo')
     assert.equal(await page.locator('[data-compaction-notice]').count(), 0, '撤销后摘要行没有消失')
     await assertReadoutMatchesTurns(page, restored.turns, '撤销压缩后')
     await assertTurnRowsMatchTurns(page, restored.turns, '撤销压缩后')
@@ -694,8 +694,8 @@ export function register(checks, ctx) {
     assert.equal(await page.locator('[data-compaction-notice]').count(), 0, '刷新后摘要行又出现了')
 
     // 连续压缩两次：每次撤销后只剩最近一次压缩的摘要行，且它带撤销入口。
-    await openSession(page, 'compact2')
-    assert.equal((await api(base, token, '/api/sessions/compact2')).lines.length, 2, '连续压缩两次的会话没有两条原线')
+    await openSession(page, 'compact-undo2')
+    assert.equal((await api(base, token, '/api/sessions/compact-undo2')).lines.length, 2, '连续压缩两次的会话没有两条原线')
     assert.equal(await page.locator('[data-compaction-notice]').count(), 1, '连续压缩两次后摘要行不是 1 条')
     await undoLatest()
     await page.waitForFunction(
@@ -703,7 +703,7 @@ export function register(checks, ctx) {
       null,
       { timeout: 25_000 },
     )
-    const afterFirst = await api(base, token, '/api/sessions/compact2')
+    const afterFirst = await api(base, token, '/api/sessions/compact-undo2')
     await assertReadoutMatchesTurns(page, afterFirst.turns, '连续两次压缩撤销一次后')
     const remaining = await page.evaluate(() =>
       [...document.querySelectorAll('[data-compaction-notice]')].map((el) => ({
@@ -712,7 +712,7 @@ export function register(checks, ctx) {
       })),
     )
     assert.equal(remaining.length, 1, `撤销一次后应只剩 1 条摘要行（${remaining.length}）`)
-    assert.equal(remaining[0].id, 'c2-summary-1', `撤销一次后剩下的摘要行不是线 1 的摘要（${remaining[0].id}）`)
+    assert.equal(remaining[0].id, 'uo2-summary-1', `撤销一次后剩下的摘要行不是线 1 的摘要（${remaining[0].id}）`)
     assert.equal(remaining[0].undo, true, '撤销一次后剩下的摘要行没有撤销入口')
     await assertReadoutMatchesTurns(page, afterFirst.turns, '连续两次压缩撤销一次后')
     await undoLatest()
@@ -721,7 +721,7 @@ export function register(checks, ctx) {
       null,
       { timeout: 25_000 },
     )
-    const afterSecond = await api(base, token, '/api/sessions/compact2')
+    const afterSecond = await api(base, token, '/api/sessions/compact-undo2')
     await assertReadoutMatchesTurns(page, afterSecond.turns, '连续两次压缩都撤销后')
     await assertTurnRowsMatchTurns(page, afterSecond.turns, '连续两次压缩都撤销后')
     assert.equal(afterSecond.turns.length, 4, `两次撤销后轮数不是 4（${afterSecond.turns.length}）`)

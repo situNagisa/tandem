@@ -693,7 +693,7 @@ desktop('反馈16#05：Codex 注入内容不作为用户轮（大纲/会话图�
     })
 
 desktop('压缩的会话只列这条线的轮，摘要行可展开并撤销压缩（TREE-30 / TREE-31）', async (page) => {
-      await openSession(page, 'compact')
+      await openSession(page, 'compact-undo-copy')
       // 当前线 = 摘要 + 保留的 2 轮：轮次大纲只列这条线的轮，不拼已压缩行或摘要行。
       const readout = page.getByTestId('turn-readout')
       await readout.waitFor({ state: 'visible', timeout: 15_000 })

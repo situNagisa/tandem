@@ -2226,6 +2226,155 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       { updatedAt: Date.now() - 902 },
     ),
   )
+
+  // 压缩成线用例（撤销压缩）专用：内容与 compact 相同、另起 id——那条用例会撤销压缩。
+  const compactUndoCopyOlder = [
+    message('uco1', 'user', '旧轮一：改造登录', { createdAt: createdAt + 700_000 }),
+    message('uca1', 'assistant', '旧轮一结果：登录已改造。', {
+      model: 'mock-1',
+      usage: { inputTokens: 500, outputTokens: 100, costUsd: 0.001 },
+    }),
+  ]
+  writeLineFile(
+    configDir,
+    'compact-undo-copy',
+    {
+      id: 'uco-line-1',
+      frozenAt: createdAt + 720_000,
+      summaryId: 'uco-summary',
+      upToMessageId: 'uca1',
+    },
+    compactUndoCopyOlder,
+  )
+  sessions.push(
+    mk(
+      'compact-undo-copy',
+      '压缩后撤销的会话（压缩成线用例）',
+      [
+        summaryMessage('uco-summary', '旧轮一已完成，旧轮二开始补测试。', createdAt + 720_000, 2, 1200),
+        message('uco2', 'user', '旧轮二：补测试', { createdAt: createdAt + 710_000 }),
+        message('uca2', 'assistant', '旧轮二结果：测试已补齐。', {
+          model: 'mock-1',
+          usage: { inputTokens: 300, outputTokens: 80, costUsd: 0.0008 },
+        }),
+        message('uck1', 'user', '保留轮：继续收尾', { createdAt: createdAt + 730_000 }),
+        message('uck2', 'assistant', '保留轮结果：收尾完成。', {
+          model: 'mock-1',
+          usage: { inputTokens: 200, outputTokens: 50, costUsd: 0.0004 },
+        }),
+      ],
+      { updatedAt: Date.now() - 2970 },
+    ),
+  )
+  // 撤销压缩用例专用：内容与 compact / compact2 相同，另起 id——撤销会改动这两份种子。
+  const undoOnceOlder = [
+    message('uou1', 'user', '旧轮一：改造登录', { createdAt: createdAt + 500_000 }),
+    message('uoa1', 'assistant', '旧轮一结果：登录已改造。', {
+      model: 'mock-1',
+      usage: { inputTokens: 500, outputTokens: 100, costUsd: 0.001 },
+    }),
+  ]
+  writeLineFile(
+    configDir,
+    'compact-undo',
+    {
+      id: 'uo-line-1',
+      frozenAt: createdAt + 520_000,
+      summaryId: 'uo-summary',
+      upToMessageId: 'uoa1',
+    },
+    undoOnceOlder,
+  )
+  sessions.push(
+    mk(
+      'compact-undo',
+      '压缩后撤销的会话',
+      [
+        summaryMessage('uo-summary', '旧轮一已完成，旧轮二开始补测试。', createdAt + 520_000, 2, 1200),
+        message('uou2', 'user', '旧轮二：补测试', { createdAt: createdAt + 510_000 }),
+        message('uoa2', 'assistant', '旧轮二结果：测试已补齐。', {
+          model: 'mock-1',
+          usage: { inputTokens: 300, outputTokens: 80, costUsd: 0.0008 },
+        }),
+        message('uok1', 'user', '保留轮：继续收尾', { createdAt: createdAt + 530_000 }),
+        message('uok2', 'assistant', '保留轮结果：收尾完成。', {
+          model: 'mock-1',
+          usage: { inputTokens: 200, outputTokens: 50, costUsd: 0.0004 },
+        }),
+      ],
+      { updatedAt: Date.now() - 3000 },
+    ),
+  )
+  // 撤销压缩用例专用：连续压缩两次，两条原线，另起 id。
+  const undoTwiceFirst = [
+    message('u2u1', 'user', '两压：第一轮调研', { createdAt: createdAt + 600_000 }),
+    message('u2a1', 'assistant', '两压：调研完成。', {
+      model: 'mock-1',
+      usage: { inputTokens: 400, outputTokens: 90, costUsd: 0.0008 },
+    }),
+    message('u2u2', 'user', '两压：第二轮实现', { createdAt: createdAt + 610_000 }),
+    message('u2a2', 'assistant', '两压：实现完成。', {
+      model: 'mock-1',
+      usage: { inputTokens: 300, outputTokens: 70, costUsd: 0.0006 },
+    }),
+  ]
+  const undoTwiceSecond = [
+    summaryMessage('uo2-summary-1', '两压：调研与实现已完成。', createdAt + 620_000, 1, 900),
+    message('u2k1', 'user', '两压：保留轮，继续收尾', { createdAt: createdAt + 630_000 }),
+    message('u2k2', 'assistant', '两压：收尾一半。', {
+      model: 'mock-1',
+      usage: { inputTokens: 200, outputTokens: 40, costUsd: 0.0004 },
+    }),
+  ]
+  writeLineFile(
+    configDir,
+    'compact-undo2',
+    {
+      id: 'uo2-line-1',
+      frozenAt: createdAt + 620_000,
+      summaryId: 'uo2-summary-1',
+      upToMessageId: 'u2a2',
+    },
+    undoTwiceFirst,
+  )
+  writeLineFile(
+    configDir,
+    'compact-undo2',
+    {
+      id: 'uo2-line-2',
+      frozenAt: createdAt + 640_000,
+      summaryId: 'uo2-summary-2',
+      upToMessageId: 'u2k2',
+    },
+    undoTwiceSecond,
+  )
+  sessions.push(
+    mk(
+      'compact-undo2',
+      '连续压缩两次后撤销的会话',
+      [
+        summaryMessage('uo2-summary-2', '两压：前半段都已完成。', createdAt + 640_000, 1, 700),
+        message('u2k3', 'user', '两压：最后一轮', { createdAt: createdAt + 650_000 }),
+        message('u2k4', 'assistant', '两压：全部完成。', {
+          model: 'mock-1',
+          usage: { inputTokens: 100, outputTokens: 30, costUsd: 0.0002 },
+        }),
+      ],
+      { updatedAt: Date.now() - 2990 },
+    ),
+  )
+  // 运行中新增一轮用例专用：会往这个会话里发消息。
+  sessions.push(
+    mk(
+      'live-turn',
+      '运行中新增一轮的会话',
+      [
+        message('lt1', 'user', '先看看项目'),
+        message('lt2', 'assistant', '项目看起来正常。', { model: 'mock-1' }),
+      ],
+      { permissionMode: 'bypassPermissions', updatedAt: Date.now() - 2980 },
+    ),
+  )
   // 反馈1724#04/#05：公式渲染（行内/块级/代码里不渲染）与用户消息单个换行。
   sessions.push(
     mk('mdmath', '公式与换行渲染', [
