@@ -28,16 +28,6 @@ export const JUMP_ROWS_ABOVE = 12
 /** 跳转时目标下方保留的行数。 */
 export const JUMP_ROWS_BELOW = 24
 
-/** 往前找离 index 最近的轮开头；没有返回 -1。 */
-function turnStartAtOrBefore(
-  messages: readonly UiMessage[],
-  turnStarts: ReadonlySet<string>,
-  index: number,
-): number {
-  for (let at = index; at >= 0; at--) if (turnStarts.has(messages[at]!.id)) return at
-  return -1
-}
-
 /**
  * 某条消息所在的轮（轮开头那条消息的 id）。窗口起点不在轮开头时（线首、摘要之后、
  * 取回来的一段从轮中间开始）用 leadingTurnId 作为第一个候选。
@@ -161,11 +151,11 @@ export function narrowAround(
 ): ConversationWindow {
   const index = window.messages.findIndex((message) => message.id === targetId)
   if (index < 0) throw new Error(`窗口里没有消息 ${targetId}：调用方应先确认目标在窗口内`)
-  const at = turnStartAtOrBefore(window.messages, turnStarts, index)
-  const start = at >= 0 ? at : Math.max(0, index - rows.above)
+  const start = Math.max(0, index - rows.above)
   const end = Math.min(window.messages.length, index + rows.below + 1)
   const messages = window.messages.slice(start, end)
-  const leading = at >= 0 ? messages[0]!.id : window.firstMessageTurnId
+  // 窗口起点不一定是轮开头：首条消息所在的轮从窗口原来的起点一路数下来。
+  const leading = turnOfMessage(window.messages, turnStarts, window.firstMessageTurnId, messages[0]!.id)
   return {
     messages,
     hasEarlier: window.hasEarlier || start > 0,
@@ -184,8 +174,7 @@ export function windowAround(
 ): ConversationWindow {
   const index = page.messages.findIndex((message) => message.id === targetId)
   if (index < 0) throw new Error(`取回的一段里没有消息 ${targetId}：服务端的分页与这条线不一致`)
-  const at = turnStartAtOrBefore(page.messages, turnStarts, index)
-  const start = at >= 0 ? at : Math.max(0, index - rows.above)
+  const start = Math.max(0, index - rows.above)
   const end = Math.min(page.messages.length, index + rows.below + 1)
   const messages = page.messages.slice(start, end)
   const leadingOfSlice = turnOfMessage(page.messages, turnStarts, page.firstMessageTurnId, messages[0]!.id)

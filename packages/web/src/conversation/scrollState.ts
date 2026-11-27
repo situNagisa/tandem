@@ -87,3 +87,15 @@ export interface ScrollInputHost {
 
 export const KEY_UP = new Set(['PageUp', 'ArrowUp', 'Home'])
 export const KEY_DOWN = new Set(['PageDown', 'ArrowDown', 'End', ' '])
+
+/** 回到底部的缓动一帧：单调收敛到目标，t 到 1 时落在目标上。 */
+export interface SpringRun {
+  from: number
+  to: number
+  at: number
+}
+
+export function springTop(run: SpringRun, now: number): { top: number; done: boolean } {
+  const eased = easeOut((now - run.at) / FOLLOW_MS)
+  return { top: run.from + (run.to - run.from) * eased, done: eased >= 1 }
+}

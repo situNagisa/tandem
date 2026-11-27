@@ -441,6 +441,14 @@ export function TurnRail({
   const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const scene = sceneRef.current
     if (!scene) return
+    // 指针在命中区里移动同样算「靠近」：只靠 pointerenter 时，某些时序（重载、布局变化）
+    // 下进入事件会落到被替换的节点上，面板不展开。
+    if (!scene.open && !openTimer.current && event.pointerType !== 'touch') {
+      openTimer.current = window.setTimeout(() => {
+        openTimer.current = 0
+        openPanel()
+      }, 70)
+    }
     const y = pointerY(event)
     scene.setPointer(y)
     if (event.pointerType !== 'touch') scene.setHoverEnabled(true)

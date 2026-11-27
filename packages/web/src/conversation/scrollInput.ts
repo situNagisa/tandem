@@ -48,3 +48,13 @@ export function bindScrollInput(box: HTMLElement, host: ScrollInputHost): () => 
     box.removeEventListener('keydown', onKeyDown)
   }
 }
+
+/** 把元素带进视口（审批卡出现时）：只用一行写入，读位置与写 scrollTop 都在本模块里。 */
+export function revealElement(box: HTMLElement, el: HTMLElement): void {
+  const b = box.getBoundingClientRect()
+  const r = el.getBoundingClientRect()
+  const margin = 12
+  if (r.top >= b.top + margin && r.bottom <= b.bottom - margin) return
+  const delta = r.top < b.top + margin ? r.top - b.top - margin : r.bottom - b.bottom + margin
+  box.scrollTo({ top: box.scrollTop + delta, behavior: 'smooth' })
+}

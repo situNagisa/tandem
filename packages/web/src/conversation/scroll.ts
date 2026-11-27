@@ -1,21 +1,22 @@
-// 消息区滚动：唯一写 scrollTop 的地方。跟随输出 / 贴底由控制器写；阅读（detached）时不写，
-// 交给浏览器的滚动锚定；跳转只做定长缓动，动画结束即停止写入。
+// 消息区滚动：唯一写 scrollTop 的地方。跟随 / 贴底由控制器写，阅读交给浏览器滚动锚定，
+// 跳转只做定长缓动、动画结束即停止写入。
 import { ScrollAnchor } from './scrollAnchor'
-import { bindScrollInput } from './scrollInput'
+import { bindScrollInput, revealElement } from './scrollInput'
 import { observeScroll } from './scrollObservers'
 import type { ConversationScroll } from './scrollApi'
 import {
-  FOLLOW_MS,
   atBottom,
   classifyScroll,
   easeOut,
   maxTop,
   showFollowButton,
+  springTop,
   type ScrollInputHost,
   type ScrollSample,
   type ScrollSnapshot,
   type ScrollState,
   type ScrollWriteOptions,
+  type SpringRun,
   type WriteMark,
 } from './scrollState'
 
@@ -43,7 +44,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   private raf = 0
   private lastFrameAt = 0
   private settleFrames = 0
-  private spring: { from: number; to: number; at: number } | null = null
+  private spring: SpringRun | null = null
   private jump: (ScrollWriteOptions & { from: number; at: number }) | null = null
   private anchor = new ScrollAnchor({ box: () => this.box, write: (top) => this.write(top) })
   private intent: 'up' | 'down' | null = null
@@ -51,7 +52,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   private unobserve: (() => void) | null = null
   private unbindInput: (() => void) | null = null
 
-  /* ---------------------------------------------------------- 生命周期 */
 
   attach(box: HTMLElement, content: HTMLElement, key: string): void {
     if (this.box === box && this.content === content) {
@@ -128,7 +128,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.anchor.release()
     this.spring = null
     const from = opts.initial !== undefined ? opts.initial : this.box.scrollTop
-    if (opts.initial !== undefined) this.write(from)
+    if (opts.initial !== undefined) this.writeJump(from)
     this.setState({ kind: 'jumping' })
     this.applyAnchoring()
     this.jump = { ...opts, from: this.box.scrollTop, at: performance.now() }
@@ -145,28 +145,17 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   }
 
   reveal(el: HTMLElement): void {
-    const box = this.box
-    if (!box) return
-    const b = box.getBoundingClientRect()
-    const r = el.getBoundingClientRect()
-    const margin = 12
-    if (r.top >= b.top + margin && r.bottom <= b.bottom - margin) return
-    const delta = r.top < b.top + margin ? r.top - b.top - margin : r.bottom - b.bottom + margin
-    box.scrollTo({ top: box.scrollTop + delta, behavior: 'smooth' })
+    if (this.box) revealElement(this.box, el)
   }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
+    return () => void this.listeners.delete(listener)
   }
 
   onJumpEnd(listener: (token: number) => void): () => void {
     this.jumpEndListeners.add(listener)
-    return () => {
-      this.jumpEndListeners.delete(listener)
-    }
+    return () => void this.jumpEndListeners.delete(listener)
   }
 
   snapshot(): ScrollSnapshot {
@@ -178,7 +167,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     return this.box ? showFollowButton(this.sample()) : false
   }
 
-  /* --------------------------------------------------------- 输入 */
+
 
   setIntent(intent: 'up' | 'down' | null): void {
     this.intent = intent
@@ -249,7 +238,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.updateButton()
   }
 
-  /* --------------------------------------------------------- 观察器 */
 
   private onContentResize(): void {
     const box = this.box
@@ -282,7 +270,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     }
   }
 
-  /* --------------------------------------------------------- 写入 */
 
   private write(top: number): void {
     const box = this.box
@@ -294,10 +281,20 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.lastWriteAt = performance.now()
   }
 
-  private writeBottom(): void {
+  /** 跳转途中的写入：不读 scrollHeight / scrollTop（读会让整段内容每帧重新布局）。 */
+  private writeJump(top: number): void {
     const box = this.box
     if (!box) return
-    this.write(box.scrollHeight)
+    box.scrollTop = top
+    this.mark = { top, height: this.mark.height }
+    this.prev = { top, height: this.prev.height, client: this.prev.client }
+    this.writes += 1
+    this.lastWriteAt = performance.now()
+  }
+
+  private writeBottom(): void {
+    const box = this.box
+    if (box) this.write(box.scrollHeight)
   }
 
   private sample(): ScrollSample {
@@ -315,6 +312,10 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   private setState(next: ScrollState): void {
     if (this.state.kind === next.kind) return
     this.state = next
+    this.notify()
+  }
+
+  private notify(): void {
     for (const listener of [...this.listeners]) listener()
   }
 
@@ -322,7 +323,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     for (const listener of [...this.jumpEndListeners]) listener(token)
   }
 
-  /** 会话切换 / 回到底部时放弃在途跳转：不再写，通知调用方这次跳转结束。 */
+  /** 会话切换 / 回到底部时放弃在途跳转并通知调用方。 */
   private abandonJump(): void {
     const jump = this.jump
     if (!jump) return
@@ -335,10 +336,8 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     const shown = showFollowButton(this.sample())
     if (shown === this.buttonShown) return
     this.buttonShown = shown
-    for (const listener of [...this.listeners]) listener()
+    this.notify()
   }
-
-  /* --------------------------------------------------------- 帧循环 */
 
   private schedule(): void {
     if (this.raf) return
@@ -356,18 +355,17 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     const box = this.box
     if (!box) return
     this.lastFrameAt = now
-    const height = box.scrollHeight
-    const heightChanged = height !== this.heightAtFrame
-    this.heightAtFrame = height
+    // 跳转途中不读内容高度：每一次读都会让浏览器把整段已展开的内容重新布局一遍。
+    const measure = this.jump === null
+    const height = measure ? box.scrollHeight : this.heightAtFrame
+    const heightChanged = measure && height !== this.heightAtFrame
+    if (measure) this.heightAtFrame = height
     if (this.spring) {
-      const t = (now - this.spring.at) / FOLLOW_MS
-      const eased = easeOut(t)
-      if (eased >= 1) {
-        this.write(this.spring.to)
+      const step = springTop(this.spring, now)
+      this.write(step.top)
+      if (step.done) {
         this.spring = null
         this.settleFrames = 0
-      } else {
-        this.write(this.spring.from + (this.spring.to - this.spring.from) * eased)
       }
     }
     if (this.jump) {
@@ -376,13 +374,14 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
       const eased = easeOut((now - jump.at) / jump.maxMs)
       if (eased >= 1) {
         this.jump = null
-        this.write(goal)
+        this.writeJump(goal)
         this.setState({ kind: 'detached' })
         this.applyAnchoring()
         this.emitJumpEnd(jump.token)
+        this.anchor.capture()
       } else {
         const raw = jump.from + (goal - jump.from) * eased
-        this.write(goal >= jump.from ? Math.min(raw, goal) : Math.max(raw, goal))
+        this.writeJump(goal >= jump.from ? Math.min(raw, goal) : Math.max(raw, goal))
       }
     } else if (this.state.kind === 'settling') {
       if (heightChanged) this.settleFrames = 0

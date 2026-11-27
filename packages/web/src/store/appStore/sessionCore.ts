@@ -372,7 +372,25 @@ export function createSessionCore(
       const last = session.messages[session.messages.length - 1]
       // 窗口：先挂末尾一屏多，空闲时由消息列表向上补到初始大小。
       // 完整快照（回退、撤销压缩）不带分页字段，按「整条线都在这一段里」处理。
-      const window = windowFromSnapshot(session, WINDOW_OPEN_ROWS, turnStartSet(session.turns))
+      // 同一个视图收到它自己那条线的快照（重新订阅、跳转途中）时保留当前窗口：
+      // 当前窗口里的消息都还在快照里就沿用它，不把跳转/阅读的位置换掉。
+      const snapshotWindow = windowFromSnapshot(session, WINDOW_OPEN_ROWS, turnStartSet(session.turns))
+      const current = base.messages
+      const inSnapshot = new Set(session.messages.map((message) => message.id))
+      const keep =
+        current.length > 0 && current.every((message) => inSnapshot.has(message.id))
+      const snapshotLast = session.messages[session.messages.length - 1]
+      const windowAtTail =
+        !!snapshotLast && current.length > 0 && current[current.length - 1]!.id === snapshotLast.id
+      const window: typeof snapshotWindow = keep
+        ? {
+            messages: current,
+            hasEarlier: base.hasEarlier,
+            hasLater: base.hasLater && !windowAtTail,
+            ...(base.firstMessageTurnId ? { firstMessageTurnId: base.firstMessageTurnId } : {}),
+            totalMessages: snapshotWindow.totalMessages,
+          }
+        : snapshotWindow
       const next: ActiveSession = {
         ...base,
         summary,
@@ -399,6 +417,7 @@ export function createSessionCore(
         hookEvents: [],
         firstMessageId: window.messages[0]?.id,
         fetching: null,
+        windowFilled: keep ? base.windowFilled : false,
         turns: session.turns,
         lines: session.lines,
       }

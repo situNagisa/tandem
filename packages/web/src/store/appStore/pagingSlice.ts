@@ -71,6 +71,8 @@ export function createPagingSlice(
           ...windowFields(capped),
           firstMessageId: capped.messages[0]?.id,
           fetching: null,
+          windowFilled:
+            active.windowFilled || !capped.hasEarlier || capped.messages.length >= WINDOW_INITIAL_ROWS,
           toolResults: collectToolResults(page.messages, active.toolResults),
         }
       })
@@ -102,6 +104,8 @@ export function createPagingSlice(
         ...windowFields(next),
         firstMessageId: next.messages[0]?.id,
         fetching: null,
+        // 跳转换过窗口：打开时的那次向上补不再继续（会把落点推走）。
+        windowFilled: true,
         toolResults: collectToolResults(page.messages, active.toolResults),
       }))
       return true
@@ -138,6 +142,7 @@ export function createPagingSlice(
         ...windowFields(next),
         firstMessageId: next.messages[0]?.id,
         fetching: null,
+        windowFilled: true,
         toolResults: collectToolResults(page.messages, active.toolResults),
       }))
       return true
@@ -166,6 +171,7 @@ export function createPagingSlice(
       ...active,
       ...windowFields(next),
       firstMessageId: next.messages[0]?.id,
+      windowFilled: true,
     }))
     return true
   }

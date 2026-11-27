@@ -365,7 +365,7 @@ export class RailScene {
     it.el.dataset.turnLabel = full
     it.el.dataset.turnPos = String(turn)
     it.el.dataset.turnNo = String(no)
-    it.el.dataset.turnId = mark?.id ?? ''
+    it.el.dataset.turnRowId = mark?.id ?? ''
     it.el.dataset.heat = String(heat)
     it.c.textContent = ''
     const canPin = !mark?.readOnly
@@ -375,6 +375,8 @@ export class RailScene {
   }
 
   private render(): void {
+    // 展开状态由场景自己的弹簧决定：属性跟着它写，React 重渲染不会把「已展开」的状态抹掉。
+    this.els.root.dataset.open = this.open ? 'true' : 'false'
     const n = this.N
     const { RH, PH } = this
     const Lc = this.restCenter()

@@ -50,6 +50,7 @@ export function emptyActiveSession(
     hasEarlier: false,
     hasLater: false,
     fetching: null,
+    windowFilled: false,
   }
 }
 

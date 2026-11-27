@@ -200,6 +200,8 @@ export interface ActiveSession {
   hasLater: boolean
   /** 正在取哪一段：earlier / later / around；空闲为 null。 */
   fetching: 'earlier' | 'later' | 'around' | null
+  /** 打开后向上补到初始大小的窗口；跳转换过窗口之后为真（不再自动补）。 */
+  windowFilled: boolean
   /** 服务端轮次大纲（当前线的完整轮次，随快照下发，message_start / message_end 更新）。 */
   turns?: SessionTurnMark[]
   /** 原线，按产生顺序；最后一项是最近一次压缩。 */

@@ -46,6 +46,8 @@ export interface ConversationOptions {
   /** 窗口两端之外是否还有消息（只读视图与分屏自带窗口时用）。 */
   hasEarlier?: boolean
   hasLater?: boolean
+  /** 打开会话后要不要向上补到初始大小（跳转换过窗口之后不补）。 */
+  fill?: boolean
   /** 轮次导航状态的键（分屏与只读视图各自分开）；不传时按当前会话视图。 */
   key?: string
   /** 窗口的取数与收窄；不传时没有窗口操作（只渲染传入的消息）。 */
@@ -60,6 +62,8 @@ export interface Conversation {
   /** 窗口两端之外还有消息。 */
   hasEarlier: boolean
   hasLater: boolean
+  /** 打开会话后仍在向上补到初始大小。 */
+  fill: boolean
   /** 这条线的轮，按顺序；位置只用 id。 */
   turns: ConversationTurn[]
   /** 消息 id → 它所在的轮。 */
@@ -80,6 +84,9 @@ export function useConversation(options: ConversationOptions = {}): Conversation
   const viewFirstTurnId = useSessionView((view) => view?.firstMessageTurnId)
   const viewHasEarlier = useSessionView((view) => view?.hasEarlier ?? false)
   const viewHasLater = useSessionView((view) => view?.hasLater ?? false)
+  const viewFill = useSessionView((view) =>
+    view ? view.windowFilled === false : false,
+  )
   const viewKey = useSessionView((view) => (view ? `${view.hostId}:${view.sessionId}` : null))
   const readOnly = options.messages !== undefined
   const messages = options.messages !== undefined ? options.messages : viewMessages
@@ -89,6 +96,7 @@ export function useConversation(options: ConversationOptions = {}): Conversation
     : (options.firstMessageTurnId ?? viewFirstTurnId)
   const hasEarlier = options.hasEarlier !== undefined ? options.hasEarlier : viewHasEarlier
   const hasLater = options.hasLater !== undefined ? options.hasLater : viewHasLater
+  const fill = readOnly ? false : (options.fill !== undefined ? options.fill : viewFill)
   const key = options.key !== undefined ? options.key : readOnly ? PREVIEW_KEY : (viewKey ?? NO_VIEW_KEY)
   const list = useMemo(() => turnsOfMarks(marks), [marks])
   const turnIds = useMemo(() => turnIdsByMessage(messages, list, firstMessageTurnId), [messages, list, firstMessageTurnId])
@@ -106,6 +114,7 @@ export function useConversation(options: ConversationOptions = {}): Conversation
     messages,
     hasEarlier,
     hasLater,
+    fill,
     turns: list,
     turnOf: (messageId) => {
       const id = turnIds.get(messageId)
@@ -191,7 +200,7 @@ export function useWindowEdges(options: {
       if (
         conversation.hasEarlier &&
         (box.scrollTop < threshold ||
-          (!conversation.hasLater && conversation.messages.length < WINDOW_INITIAL_ROWS))
+          (conversation.fill && !conversation.hasLater && conversation.messages.length < WINDOW_INITIAL_ROWS))
       ) {
         busy = true
         void windowApi.extendEarlier().finally(() => {
@@ -214,7 +223,7 @@ export function useWindowEdges(options: {
       if (frame) cancelAnimationFrame(frame)
       box.removeEventListener('scroll', schedule)
     }
-  }, [box, windowApi, conversation.hasEarlier, conversation.hasLater, conversation.messages.length, paused, version])
+  }, [box, windowApi, conversation.hasEarlier, conversation.hasLater, conversation.fill, conversation.messages.length, paused, version])
 }
 
 /**
@@ -267,6 +276,7 @@ export function useJumpRunner(options: {
       settleJump(request.token)
       return
     }
+    if (!el.isConnected) return
     const goal = goalOf(box, el, request.align)
     const far = Math.abs(goal - box.scrollTop) > box.clientHeight * 1.5
     if (far && !current.located && windowApi) {
@@ -281,9 +291,14 @@ export function useJumpRunner(options: {
       current.located = true
     }
     const initial = far ? goal + (request.align === 'start' ? 24 : 36) : undefined
+    // 每帧按目标元素当前的位置算落点：窗口接续会让行重排，元素也可能被 React 换成新节点。
     scroll.animateTo({
       token: request.token,
-      getGoal: () => goalOf(box, el, request.align),
+      getGoal: () => {
+        const live = targetElement(box, request.target)
+        const next = live && live.isConnected ? goalOf(box, live, request.align) : goal
+        return next
+      },
       maxMs: JUMP_MS + 80,
       ...(initial !== undefined ? { initial } : {}),
     })
