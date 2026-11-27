@@ -6,6 +6,7 @@ import { useSessionView } from './session/SessionScope'
 import { cn } from '../lib/cn'
 import { JumpRunner, useChatScroll, useConversation, useLocalWindow, useWindowEdges, type WindowApi } from '../conversation'
 import { activeToolUses } from '../lib/turnActivity'
+import { useKeepRendered } from '../lib/hooks'
 import { navigate } from '../lib/router'
 import { prettyModel } from '../lib/modelName'
 import type { HookNotice, PermissionTrailEntry, ToolResultBlock, UiMessage } from '../lib/types'
@@ -69,6 +70,8 @@ const NoticeRow = memo(function NoticeRow({
   /** 这条摘要对应的原线还在线的登记里时的线 id（「查看原线」）。 */
   lineId?: string
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useKeepRendered(rowRef)
   const route = message.route
   const rawText = message.content
     .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
@@ -105,6 +108,7 @@ const NoticeRow = memo(function NoticeRow({
   }
   return (
     <div
+      ref={rowRef}
       className={cn('msg-row px-1 text-[12px] leading-4 text-muted', animate && 'chat-msg-enter')}
       data-message-id={message.id}
       {...(route ? { 'data-route-notice': '', title: routeDetailText(route) } : {})}
@@ -152,11 +156,14 @@ const UserRow = memo(function UserRow({
   fork?: ReactNode
   hook?: ReactNode
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useKeepRendered(rowRef)
   const contexts = message.content.filter(
     (b): b is Extract<ContentBlock, { type: 'context' }> => b.type === 'context',
   )
   return (
     <div
+      ref={rowRef}
       className="msg-row"
       data-message-id={message.id}
       data-turn-id={turnStart ? message.id : undefined}
@@ -208,8 +215,11 @@ const AssistantRow = memo(function AssistantRow({
   fork?: ReactNode
   hook?: ReactNode
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useKeepRendered(rowRef)
   return (
     <div
+      ref={rowRef}
       className="msg-row"
       data-message-id={message.id}
       data-streaming={streaming ? 'true' : undefined}
@@ -259,8 +269,10 @@ const ToolRunRow = memo(function ToolRunRow({
   cwd?: string
   runningToolIds?: Set<string>
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useKeepRendered(rowRef)
   return (
-    <div className="msg-row" data-message-id={messages[0]?.id} data-tool-only="true">
+    <div ref={rowRef} className="msg-row" data-message-id={messages[0]?.id} data-tool-only="true">
       {messages.slice(1).map((message) => (
         <span key={message.id} data-message-id={message.id} aria-hidden="true" />
       ))}

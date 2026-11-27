@@ -156,9 +156,8 @@
 }
 
 /* 带表格 / 代码块的消息行始终正常绘制：块内部要能横向滚动与点击，跳过 content-visibility
-   可以避免 paint containment 裁掉滚动区（反馈16#02 起宽内容回到正文宽度，仍保留这条）。 */
-.msg-row:has(.md-table-wrap),
-.msg-row:has(.chat-code) {
+   可以避免 paint containment 裁掉滚动区。行组件提交后自己查有没有这两类块并标属性。 */
+.msg-row[data-keep-rendered] {
   content-visibility: visible;
 }
 
