@@ -7,23 +7,16 @@ import type {
 } from '@tandem/protocol';
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
-import { streamChat } from '../providers/index.js';
 import { upstreamModelFor } from '../config.js';
 import { truncatedByLimit } from '../providers/output-limit.js';
 import { errorMessage } from '../util/text.js';
 import { costOfUsage, priceForModel } from '../usage.js';
-import { autoCompactDue, cacheHitRateOf, estimateBreakdown, trimOldToolResults } from '../context.js';
-import { isContextLengthError } from '../providers/http-error.js';
-import { compactLine } from '../host/compaction.js';
-import { applyQuoteText } from '../host/quotes.js';
-import { normalizeContextSettings } from '../context-settings.js';
-import { redactMessages } from '../redact.js';
-import { withNetworkRetry } from './retry.js';
-import { KeysExhaustedError } from '../key-rotation.js';
 import { replayUnfinishedTools } from './resume.js';
 import { requestTiming, toolTiming } from './timing.js';
 import { executeToolUses } from './turn/tools.js';
 import { resolveRequestTarget } from './turn/route.js';
+import { openRequest, prepareRequest, sendRequest } from './turn/request.js';
+import type { StepSignals } from './turn/step.js';
 import {
   looksLikeInvalidJson,
     noteInvalidOutput,
@@ -33,7 +26,6 @@ import {
   estimateDivisionPlanCost,
   executorTaskPrompt,
   recordRouteSavings,
-  routePlanPrompts,
   routingSettingsOf,
 } from '../model-routing.js';
 import { appendNotice, broadcastMessageEnd, broadcastMessageStart } from '../host/commands.js';
@@ -143,304 +135,11 @@ export async function runTurn(
       const keyOptions = target.keyOptions;
       const retryCoolingKeys = target.retryCoolingKeys;
 
-      const contextSettings = normalizeContextSettings(host.config.context);
-      const autoCompactMeta = {
-        enabled: contextSettings.autoCompact,
-        threshold: contextSettings.autoCompactThreshold,
-      };
-      // 发给模型前统一打码：既防止用户粘贴的值再次上行，也让上下文占用里的预览不含明文
-      const buildRequestMessages = (excludeId?: string): Message[] =>
-        redactMessages(
-          applyQuoteText(
-            trimOldToolResults(
-              requestHistory(rec.messages.filter((m) => !m.notice && m.id !== excludeId)),
-              contextSettings,
-            ).messages,
-          ),
-          redact,
-        );
-      const measure = (systemText: string, messages: Message[]) =>
-        estimateBreakdown({
-          model,
-          system: systemText,
-          tools,
-          messages,
-          cwd: rec.cwd,
-          cacheHitRate: cacheHitRateOf(rec.usage),
-          providerKind: profile.kind,
-          capabilityOverrides: profile.modelCapabilities,
-          longContext: rec.longContext,
-          autoCompact: autoCompactMeta,
-          ...(ctx.allowTask
-            ? {
-                agents: host.subagentPresets
-                  .list(rec.cwd)
-                  .map((preset) => ({ name: preset.name, description: preset.description })),
-              }
-            : {}),
-        });
-
-      let built = host.buildSystemFor(rec, { allowTask: ctx.allowTask, hookContext: ctx.promptHookContext });
-      const withRoutePlan = (text: string) =>
-        ctx.routePlan?.mode === 'division' ? `${text}\n\n${routePlanPrompts(ctx.routePlan).join('\n\n')}` : text;
-      let system = withRoutePlan(built.system);
-      let requestMessages = buildRequestMessages();
-      let contextEstimate = measure(system, requestMessages);
-
-      // 请求前自动压缩：预计输入达到阈值时，把较早历史压成摘要，保留最近 N 轮原文
-      if (
-        contextSettings.autoCompact &&
-        ctx.autoCompacts < 2 &&
-        autoCompactDue(
-          contextEstimate.usedTokens,
-          ctx.autoCompacts === 0 ? rec.context?.usedTokens : undefined,
-          contextEstimate.contextWindow,
-          contextSettings,
-        )
-      ) {
-        const compacted = await compactLine(host, rec, {
-          model,
-          keepTurns: contextSettings.autoCompactKeepTurns,
-          auto: true,
-          ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
-          signal: abort.signal,
-        }).catch((err) => {
-          if (!rt.interrupted && !abort.signal.aborted) {
-            host.appendNotice(rec, `自动压缩失败，已按原上下文继续：${errorMessage(err)}`);
-          }
-          return undefined;
-        });
-        if (compacted) {
-          ctx.autoCompacts += 1;
-          // 压缩可能刚写入项目记忆，重建系统提示
-          built = host.buildSystemFor(rec, { allowTask: ctx.allowTask, hookContext: ctx.promptHookContext });
-          system = withRoutePlan(built.system);
-          requestMessages = buildRequestMessages();
-          contextEstimate = measure(system, requestMessages);
-        }
-      }
-
-      const requestStartedAt = Date.now();
-      let firstTokenAt: number | undefined;
-      const assistant: Message = {
-        id: randomUUID(),
-        role: 'assistant',
-        content: [],
-        createdAt: requestStartedAt,
-        model,
-      };
-      rec.messages.push(assistant);
-      broadcastMessageStart(host, rec, assistant);
-      setAssistantMessage(host, rec, assistant.id);
-
-      // 记录本轮实际注入的段落；变化时随 WS 推送，会话开头可展开查看
-      host.recordInjections(rec, built.parts, ctx.turnMessageId);
-      requestMessages = buildRequestMessages(assistant.id);
-      // 请求前估算各部分占用；拿到真实 usage 后再按比例校准
-      contextEstimate = measure(system, requestMessages);
-      host.setContext(rec, contextEstimate, false);
-
-      let result: Awaited<ReturnType<typeof streamChat>> | undefined;
-      let usedKeyId: string | undefined;
-      const keyErrors = new Map<string, string>();
-      let contextRetryUsed = false;
-      try {
-        for (;;) {
-          try {
-            // 网络错误/超时全部失败后进入「等待网络」指数退避；每次重试重新挑 Key
-            result = await withNetworkRetry(
-              host,
-              rec,
-              stepSignal,
-              async () => {
-                keyErrors.clear();
-                const attemptKeys = host.keyCandidates(requestProfileId, requestGroupId, keyOptions);
-                if (attemptKeys.candidates.length === 0) {
-                  throw new KeysExhaustedError(
-                    host.keysUnavailableMessage(requestProfileId, requestGroupId) ??
-                      '当前账号没有可用的 API Key',
-                  );
-                }
-                let attemptError: unknown;
-                // 同组多 Key：按策略逐个尝试；仅在尚未输出任何 token 时透明重试
-                for (const candidate of attemptKeys.candidates) {
-                  let started = false;
-                  try {
-                    const attempt = await streamChat({
-                      profile: candidate.profile,
-                      ...(requestGroupId ? { groupId: requestGroupId } : {}),
-                      proxy: host.profileProxyFor(rec),
-                      onRateLimit: (info, reportedKeyId) =>
-                        host.recordKeyQuota(requestProfileId, requestGroupId, candidate.keyId ?? reportedKeyId, info),
-                      model,
-                      system: redact(system),
-                      messages: requestMessages,
-                      tools,
-                      blocks: assistant.content,
-                      signal: stepSignal,
-                      idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
-                      maxOutputTokens: outputLimit.maxOutputTokens,
-                      effort: rec.effort,
-                      ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
-                      ...(retryCoolingKeys ? { includeCoolingKeys: true } : {}),
-                      onEffortDropped: (detail) => {
-                        ctx.effortDropped = detail || '上游未返回错误详情';
-                      },
-                      onBlockStart: (index, block) => {
-                        started = true;
-                        firstTokenAt ??= Date.now();
-                        host.hub.broadcastSession(rec.id, {
-                          type: 'block_delta',
-                          sessionId: rec.id,
-                          messageId: assistant.id,
-                          index,
-                          delta: { kind: 'block_start', block },
-                        });
-                      },
-                      onText: (index, text) => {
-                        started = true;
-                        firstTokenAt ??= Date.now();
-                        host.hub.broadcastSession(rec.id, {
-                          type: 'block_delta',
-                          sessionId: rec.id,
-                          messageId: assistant.id,
-                          index,
-                          delta: { kind: 'text', text },
-                        });
-                      },
-                      onToolInput: (index, partialJson) => {
-                        firstTokenAt ??= Date.now();
-                        host.hub.broadcastSession(rec.id, {
-                          type: 'block_delta',
-                          sessionId: rec.id,
-                          messageId: assistant.id,
-                          index,
-                          delta: { kind: 'tool_input', partialJson },
-                        });
-                      },
-                    });
-                    host.markKeySuccess(requestProfileId, requestGroupId, candidate.keyId);
-                    usedKeyId = candidate.keyId;
-                    if (attempt.limitCorrected) ctx.limitCorrected = attempt.limitCorrected;
-                    return attempt;
-                  } catch (err) {
-                    attemptError = err;
-                    if (rt.interrupted || abort.signal.aborted) throw err;
-                    if (candidate.keyId && !started) keyErrors.set(candidate.keyId, errorMessage(err));
-                    // 已开始输出，或错误不属于 Key 级故障（400 等）：按原错误路径处理
-                    const retry =
-                      !started &&
-                      host.markKeyFailure(requestProfileId, requestGroupId, candidate.keyId, err);
-                    if (!retry) throw err;
-                    assistant.content.length = 0;
-                  }
-                }
-                if (attemptError !== undefined) {
-                  const unavailable = host.keysUnavailableMessage(
-                    requestProfileId,
-                    requestGroupId,
-                    keyErrors,
-                  );
-                  const status = (attemptError as { status?: unknown } | undefined)?.status;
-                  if (status === 429 || unavailable) {
-                    throw new KeysExhaustedError(
-                      unavailable ?? errorMessage(attemptError ?? '额度不足'),
-                    );
-                  }
-                  throw attemptError;
-                }
-                throw new KeysExhaustedError(
-                  host.keysUnavailableMessage(requestProfileId, requestGroupId) ??
-                    '当前账号没有可用的 API Key',
-                );
-              },
-              () => {
-                // 重试前清空这一条 assistant 的流式内容并让客户端覆盖显示，成功时不重复输出
-                assistant.content.length = 0;
-                broadcastMessageStart(host, rec, assistant);
-                setAssistantMessage(host, rec, assistant.id);
-              },
-            );
-            break;
-          } catch (err) {
-            // provider 报「上下文超长」：压缩历史后重试一次，而不是直接失败
-            if (
-              contextRetryUsed ||
-              rt.interrupted ||
-              abort.signal.aborted ||
-              !isContextLengthError(err)
-            ) {
-              throw err;
-            }
-            contextRetryUsed = true;
-            // 进行中的 assistant 占位留在压缩结果之后，只压缩它之前的历史。
-            const index = rec.messages.findIndex((m) => m.id === assistant.id);
-            const previous = index > 0 ? rec.messages[index - 1] : undefined;
-            const compacted = previous
-              ? await compactLine(host, rec, {
-                  model,
-                  keepTurns: contextSettings.autoCompactKeepTurns,
-                  auto: true,
-                  force: true,
-                  upToMessageId: previous.id,
-                  ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
-                  signal: abort.signal,
-                }).catch(() => undefined)
-              : undefined;
-            if (!compacted) throw err;
-            ctx.autoCompacts += 1;
-            assistant.content.length = 0;
-            built = host.buildSystemFor(rec, { allowTask: ctx.allowTask, hookContext: ctx.promptHookContext });
-            system = withRoutePlan(built.system);
-            host.recordInjections(rec, built.parts, ctx.turnMessageId);
-            requestMessages = buildRequestMessages(assistant.id);
-            contextEstimate = measure(system, requestMessages);
-            host.setContext(rec, contextEstimate, false);
-            broadcastMessageStart(host, rec, assistant);
-            setAssistantMessage(host, rec, assistant.id);
-          }
-        }
-      } catch (err) {
-        const exhausted =
-          err instanceof KeysExhaustedError ||
-          (!!host.keysUnavailableMessage(requestProfileId, requestGroupId) &&
-            (err as { status?: unknown } | undefined)?.status === 429);
-        if (!rt.interrupted && !abort.signal.aborted && exhausted) {
-          // 请求失败前未产生任何输出：移除空 assistant 占位，交接到备用分组后重新请求
-          const index = rec.messages.findIndex((m) => m.id === assistant.id);
-          if (index >= 0 && assistant.content.length === 0) {
-            rec.messages.splice(index, 1);
-            host.store.markDirty(rec.id, true);
-            host.broadcastSnapshot(rec);
-          }
-          assistant.content.length = 0;
-          // 自动路由：先给其他候选一次机会（失败 Key 已进入冷却），再走交接
-          if (rec.autoRoute && routed && ctx.handoffs === 0) {
-            ctx.handoffs += 1;
-            continue;
-          }
-          // 交接次数用完（含用户选过「继续使用当前分组」后的重试）：按上游错误结束本轮，
-          // 不再无限重试同一个已耗尽的 Key
-          if (ctx.handoffs >= 3) {
-            ctx.reason = 'error';
-            ctx.errorText = errorMessage(err);
-          } else {
-            const outcome = await host.triggerHandoff(rec, 'ratelimit', abort.signal);
-            ctx.handoffs += 1;
-            if (outcome === 'continue') continue;
-            ctx.reason = 'interrupted';
-          }
-        } else if (stepCancelled()) {
-        } else if (rt.interrupted || abort.signal.aborted) ctx.reason = 'interrupted';
-        else {
-          ctx.reason = 'error';
-          if (rec.autoRoute && err instanceof SyntaxError) {
-            noteInvalidOutput(rec);
-            ctx.turnHadToolFailure = true;
-          }
-          ctx.errorText = errorMessage(err);
-        }
-      }
+      const built = await prepareRequest(ctx, target);
+      const state = openRequest(ctx, target, built);
+      const step: StepSignals = { signal: stepSignal, cancelled: stepCancelled };
+      if ((await sendRequest(ctx, target, state, step)) === 'continue') continue;
+      const { assistant, result, usedKeyId, requestStartedAt, firstTokenAt } = state;
 
       // 耗时在 message_end 之前落盘：成功、失败与中断都能看到本次请求花了多久。
       Object.assign(assistant, requestTiming(requestStartedAt, firstTokenAt));
@@ -482,7 +181,7 @@ export async function runTurn(
           };
           rec.routeState.lastTurnCostUsd = rt.turnCostUsd;
         }
-        host.calibrateContext(rec, contextEstimate, inputTokens + cacheReadTokens + cacheWriteTokens);
+        host.calibrateContext(rec, built.estimate, inputTokens + cacheReadTokens + cacheWriteTokens);
         const routeRole = (rec.routeRole ?? ctx.mainRole) as import('@tandem/protocol').RouteRole | undefined;
         const saved =
           rec.autoRoute || routeRole
