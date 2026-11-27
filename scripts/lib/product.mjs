@@ -76,12 +76,41 @@ function splitList(cell) {
     .filter((item) => item && item !== '—' && item !== '-' && item !== '无')
 }
 
+/** 状态列 / 「> 状态：」的首词：`已确认（2026-11-18）`、`草稿，待确认` → 已确认、草稿。 */
+function firstWord(value) {
+  return (value ?? '').trim().split(/[\s（(，,。;；:：]/)[0] ?? ''
+}
+
 /**
- * 读 product/：领域表（领域编号、概念、依赖）、领域文件及其行为编号。
- * 领域文件 = 首个一级标题以领域编号开头（`# TREE 会话树`）的 product/*.md。
+ * 读 product/README.md 的功能索引：`| 功能 | 文件 | 领域 | 状态 |`，
+ * 文件列是 markdown 链接 `[features/pricing.md](features/pricing.md)`。
+ */
+function readFeatureIndex(text) {
+  const rows = []
+  for (const line of text.split('\n')) {
+    const cells = tableCells(line)
+    if (!cells || cells.length < 4) continue
+    const link = cells[1].match(/^\[[^\]]*\]\(([^)]+)\)$/)
+    if (!link) continue
+    rows.push({
+      name: stripNotes(cells[0]),
+      file: link[1].trim(),
+      domains: [...cells[2].matchAll(/[A-Z]{2,}/g)].map((match) => match[0]),
+      status: firstWord(cells[3]),
+    })
+  }
+  return rows
+}
+
+/**
+ * 读 product/：领域表（领域编号、概念、依赖）、功能索引（功能名、文件、领域、状态）、
+ * 功能文件及其行为编号。
+ * 功能文件 = product/features/*.md，一个功能一个文件：一级标题是功能名，
+ * 头部「> 领域：MODEL、CONV」按顺序列出主领域与涉及的领域，第一个是主领域。
  */
 export function readProduct(root) {
   const dir = path.join(root, 'product')
+  const featuresDir = path.join(dir, 'features')
   const readmeFile = path.join(dir, 'README.md')
   const readmeText = readText(readmeFile)
   const domains = []
@@ -103,30 +132,43 @@ export function readProduct(root) {
   }
 
   const markdownFiles = []
-  const domainFiles = []
+  const featureFiles = []
+  const addMarkdown = (file) => {
+    const text = readText(file)
+    const entry = { file, rel: relPath(root, file), lines: text.split('\n'), text }
+    markdownFiles.push(entry)
+    return entry
+  }
   if (existsSync(dir)) {
-    for (const name of readdirSync(dir).filter((item) => item.endsWith('.md')).sort()) {
-      const file = path.join(dir, name)
-      const text = readText(file)
-      const lines = text.split('\n')
-      markdownFiles.push({ file, rel: relPath(root, file), lines, text })
-      if (name === 'README.md') continue
-      const heading = lines.find((line) => /^#\s/.test(line)) ?? ''
-      const match = heading.match(/^#\s+([A-Z]{2,})(?:\s|$)/)
-      // 只有一级标题以领域编号开头的才是领域文件；ROLLOUT、漏检记录等不算。
-      if (!match) continue
-      domainFiles.push({
-        file,
-        rel: relPath(root, file),
-        lines,
-        text,
-        domainId: match[1],
+    // README 与 product/ 顶层其它 md（ROLLOUT、escapes）都要扫「验收测试：」登记行。
+    addMarkdown(readmeFile)
+    for (const name of readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'README.md')
+      .map((entry) => entry.name)
+      .sort()) {
+      addMarkdown(path.join(dir, name))
+    }
+  }
+  if (existsSync(featuresDir)) {
+    for (const name of readdirSync(featuresDir).filter((item) => item.endsWith('.md')).sort()) {
+      const entry = addMarkdown(path.join(featuresDir, name))
+      const heading = entry.lines.find((line) => /^#\s/.test(line)) ?? ''
+      const featureName = (heading.match(/^#\s+(.+)$/)?.[1] ?? '').trim()
+      const domainsLine = entry.lines.map((line) => line.match(/^>\s*领域[：:]\s*(.+)$/)).find(Boolean)
+      const statusLine = entry.lines.map((line) => line.match(/^>\s*状态[：:]\s*(.+)$/)).find(Boolean)
+      const fileDomains = domainsLine ? [...domainsLine[1].matchAll(/[A-Z]{2,}/g)].map((match) => match[0]) : []
+      featureFiles.push({
+        ...entry,
+        name: featureName,
+        domains: fileDomains,
+        domainId: fileDomains[0] ?? '',
+        status: firstWord(statusLine?.[1]),
       })
     }
   }
 
   const occurrences = []
-  for (const entry of domainFiles) {
+  for (const entry of featureFiles) {
     entry.lines.forEach((line, index) => {
       for (const id of idsIn(line)) {
         const definition = line.includes(`**${id}**`)
@@ -134,6 +176,7 @@ export function readProduct(root) {
           id,
           prefix: id.split('-')[0],
           domain: entry.domainId,
+          domains: entry.domains,
           file: entry.rel,
           line: index + 1,
           text: line.trim(),
@@ -169,7 +212,8 @@ export function readProduct(root) {
     readmeLines: readmeText ? readmeText.split('\n').length : 0,
     domains,
     domainById,
-    domainFiles,
+    featureIndex: readFeatureIndex(readmeText),
+    featureFiles,
     markdownFiles,
     occurrences,
     ids,

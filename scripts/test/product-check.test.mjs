@@ -9,12 +9,40 @@ import { test } from 'node:test'
 
 const CHECK = path.resolve(new URL('../product-check.mjs', import.meta.url).pathname)
 
-const TABLE = (rows) =>
-  ['# 产品定义', '', '| 领域 | 拥有的概念 | 依赖 |', '|---|---|---|', ...rows, ''].join('\n')
+// README = 领域表 + 功能索引；功能规格在 product/features/ 下一个功能一个文件。
+const TABLE = (rows, index = []) =>
+  [
+    '# 产品定义',
+    '',
+    '| 领域 | 拥有的概念 | 依赖 |',
+    '|---|---|---|',
+    ...rows,
+    '',
+    '| 功能 | 文件 | 领域 | 状态 |',
+    '|---|---|---|---|',
+    ...index,
+    '',
+  ].join('\n')
 
-const productFiles = (rows = ['| HOST 工作站 | 工作站、账号 | — |', '| TREE 会话树 | 分叉、子代理 | HOST |']) => ({
-  'product/README.md': TABLE(rows),
-  'product/session-tree.md': '# TREE 会话树\n\n- **TREE-1** 树里所有会话的所有轮都是节点。\n',
+const FEATURE = ({
+  name = '会话树',
+  domains = 'TREE',
+  status = '已确认',
+  body = '- **TREE-1** 树里所有会话的所有轮都是节点。',
+} = {}) => `# ${name}\n\n> 领域：${domains}\n> 状态：${status}\n\n${body}\n`
+
+const HOST_DOMAIN = '| HOST 工作站 | 工作站、账号 | — |'
+const TREE_DOMAIN = '| TREE 会话树 | 分叉、子代理 | HOST |'
+const TREE_INDEX = '| 会话树 | [features/session-tree.md](features/session-tree.md) | TREE | 已确认 |'
+const SPEC_FILE = 'product/features/session-tree.md'
+
+const productFiles = (
+  rows = [HOST_DOMAIN, TREE_DOMAIN],
+  index = [TREE_INDEX],
+  feature = FEATURE(),
+) => ({
+  'product/README.md': TABLE(rows, index),
+  [SPEC_FILE]: feature,
 })
 
 // 用函数拼测试文件内容：本文件自己也在 scripts/**/*.test.mjs 的扫描范围内，
@@ -110,13 +138,94 @@ test('结构：依赖成环、依赖指向未登记领域都报错', (t) => {
   assert.match(out, /领域 TREE 依赖未登记的领域 CONV/)
 })
 
-test('结构：领域文件超过 150 行即报错', (t) => {
+test('结构：功能文件超过 100 行即报错', (t) => {
   const product = productFiles()
-  product['product/session-tree.md'] = `# TREE 会话树\n${Array.from({ length: 150 }, () => 'x').join('\n')}`
+  const head = '# 会话树\n\n> 领域：TREE\n> 状态：已确认\n'
+  product[SPEC_FILE] = `${head}${Array.from({ length: 97 }, () => 'x').join('\n')}`
   const root = track(t, fixture({ product }))
   const { code, out } = runCheck(root)
   assert.equal(code, 1, out)
-  assert.match(out, /product\/session-tree\.md：151 行，超过上限 150 行/)
+  assert.match(out, /product\/features\/session-tree\.md：101 行，超过上限 100 行/)
+})
+
+test('结构：README 超过 100 行即报错', (t) => {
+  const product = productFiles()
+  product['product/README.md'] += Array.from({ length: 100 }, () => '').join('\n')
+  const root = track(t, fixture({ product }))
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /product\/README\.md：\d+ 行，超过上限 100 行/)
+})
+
+test('结构：功能索引里的文件不存在即报错', (t) => {
+  const index = [TREE_INDEX, '| 价格 | [features/pricing.md](features/pricing.md) | MODEL | 已确认 |']
+  const root = track(
+    t,
+    fixture({ product: productFiles([HOST_DOMAIN, '| MODEL 模型 | 模型账号 | — |', TREE_DOMAIN], index) }),
+  )
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /功能索引里的文件 features\/pricing\.md（价格）不存在/)
+})
+
+test('结构：features/ 下的功能文件没有登记在功能索引里即报错', (t) => {
+  const product = productFiles()
+  product['product/features/extra.md'] = FEATURE({ name: '额外', status: '草稿' })
+  const root = track(t, fixture({ product }))
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /功能文件 features\/extra\.md 没有登记在 product\/README\.md 的功能索引里/)
+})
+
+test('结构：索引领域列与文件头不一致（含顺序）即报错', (t) => {
+  const rows = [HOST_DOMAIN, '| MODEL 模型 | 模型账号 | — |', TREE_DOMAIN]
+  const wrong = track(
+    t,
+    fixture({
+      product: productFiles(rows, ['| 会话树 | [features/session-tree.md](features/session-tree.md) | MODEL | 已确认 |']),
+    }),
+  )
+  const first = runCheck(wrong)
+  assert.equal(first.code, 1, first.out)
+  assert.match(first.out, /功能索引里 features\/session-tree\.md 的领域（MODEL）与文件头（TREE）不一致/)
+
+  const crossed = track(
+    t,
+    fixture({
+      product: productFiles(
+        rows,
+        ['| 会话树 | [features/session-tree.md](features/session-tree.md) | MODEL、TREE | 已确认 |'],
+        FEATURE({ domains: 'TREE、MODEL' }),
+      ),
+    }),
+  )
+  const second = runCheck(crossed)
+  assert.equal(second.code, 1, second.out)
+  assert.match(second.out, /的领域（MODEL、TREE）与文件头（TREE、MODEL）不一致/)
+})
+
+test('结构：索引状态列首词与文件头不一致即报错', (t) => {
+  const root = track(
+    t,
+    fixture({
+      product: productFiles(undefined, [
+        '| 会话树 | [features/session-tree.md](features/session-tree.md) | TREE | 草稿 |',
+      ]),
+    }),
+  )
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /功能索引里 features\/session-tree\.md 的状态（草稿）与文件头（已确认）不一致/)
+})
+
+test('结构：功能文件缺「领域」或「状态」头部即报错', (t) => {
+  const product = productFiles()
+  product[SPEC_FILE] = '# 会话树\n\n- **TREE-1** 树里所有会话的所有轮都是节点。\n'
+  const root = track(t, fixture({ product }))
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /product\/features\/session-tree\.md：缺少「> 领域：」头部/)
+  assert.match(out, /product\/features\/session-tree\.md：缺少「> 状态：」头部/)
 })
 
 test('编号：缺测试在迁移期只警告，--strict 时才是错误', (t) => {
@@ -146,10 +255,38 @@ test('编号：测试名引用的编号在 product/ 中不存在即报错', (t) 
   assert.match(out, /测试名引用的编号 TREE-9 在 product\/ 中不存在/)
 })
 
+test('编号：跨领域功能里涉及领域的前缀不警告，未列出的前缀警告', (t) => {
+  const rows = [HOST_DOMAIN, '| MODEL 模型 | 模型账号 | — |', '| CONV 会话 | 会话、轮 | MODEL |', TREE_DOMAIN]
+  const index = ['| 输出上限 | [features/output-limit.md](features/output-limit.md) | MODEL、CONV | 草稿 |']
+  const body = '- **MODEL-1** 输出上限默认取官方最大值。\n- **CONV-1** 被截断时这一轮出错。'
+  const files = {
+    'packages/web/src/lib/sample.test.ts': fakeTest('[MODEL-1] 输出上限') + fakeTest('[CONV-1] 截断出错'),
+  }
+  const feature = (extra = '') =>
+    FEATURE({ name: '输出上限', domains: 'MODEL、CONV', status: '草稿，待确认', body: `${body}${extra}` })
+  const productWith = (featureText) => ({
+    'product/README.md': TABLE(rows, index),
+    'product/features/output-limit.md': featureText,
+  })
+
+  const ok = track(t, fixture({ product: productWith(feature()), files }))
+  const loose = runCheck(ok)
+  assert.equal(loose.code, 0, loose.out)
+  assert.doesNotMatch(loose.out, /前缀不在该文件的领域/)
+
+  const warned = track(
+    t,
+    fixture({ product: productWith(feature('\n- **TREE-1** 混进来的前缀。')), files }),
+  )
+  const out2 = runCheck(warned)
+  assert.equal(out2.code, 0, out2.out)
+  assert.match(out2.out, /编号 TREE-1 的前缀不在该文件的领域（MODEL、CONV）里/)
+})
+
 test('提交规则：spec 提交改了 product/ 之外的文件即报错', (t) => {
   const root = track(t, fixture())
   git(root, ['checkout', '-q', '-b', 'feature'])
-  writeFileSync(path.join(root, 'product/session-tree.md'), '# TREE 会话树\n\n- **TREE-2** 新行为。\n')
+  writeFileSync(path.join(root, SPEC_FILE), FEATURE({ body: '- **TREE-2** 新行为。' }))
   mkdirSync(path.join(root, 'scripts'), { recursive: true })
   writeFileSync(path.join(root, 'scripts/touch.mjs'), '// 实现改动\n')
   commit(root, 'spec: 顺手改了实现')
@@ -161,17 +298,22 @@ test('提交规则：spec 提交改了 product/ 之外的文件即报错', (t) =
 test('提交规则：非 spec 提交改了 product/ 即报错', (t) => {
   const root = track(t, fixture())
   git(root, ['checkout', '-q', '-b', 'feature'])
-  writeFileSync(path.join(root, 'product/session-tree.md'), '# TREE 会话树\n\n- **TREE-2** 新行为。\n')
+  writeFileSync(path.join(root, SPEC_FILE), FEATURE({ body: '- **TREE-2** 新行为。' }))
   commit(root, 'fix: 改实现时顺手改了规格')
   const { code, out } = runCheck(root)
   assert.equal(code, 1, out)
-  assert.match(out, /非 spec 提交 [0-9a-f]{8}（fix: 改实现时顺手改了规格）改了 product\/：product\/session-tree\.md/)
+  assert.match(out, /非 spec 提交 [0-9a-f]{8}（fix: 改实现时顺手改了规格）改了 product\/：product\/features\/session-tree\.md/)
 })
 
 test('提交规则：非 spec 提交修改 product/ 登记的验收测试即报错', (t) => {
-  const product = productFiles()
-  product['product/session-tree.md'] =
-    '# TREE 会话树\n\n- **TREE-1** 树里所有会话的所有轮都是节点。\n\n验收测试：`packages/web/src/lib/sample.test.ts`\n'
+  const product = productFiles(
+    undefined,
+    undefined,
+    FEATURE({
+      body:
+        '- **TREE-1** 树里所有会话的所有轮都是节点。\n\n验收测试：`packages/web/src/lib/sample.test.ts`',
+    }),
+  )
   const root = track(t, fixture({ product }))
   git(root, ['checkout', '-q', '-b', 'feature'])
   writeFileSync(
@@ -200,12 +342,12 @@ const caseFile = ({ title = CASE_TITLE, body = 'assert.equal(1, 1)', between = [
   ].join('\n')
 const CASE_FILE = 'packages/web/src/lib/sample.test.ts'
 
-const registeredCaseProduct = () => {
-  const product = productFiles()
-  product['product/session-tree.md'] =
-    '# TREE 会话树\n\n- **TREE-1** 树里所有会话的所有轮都是节点。\n\n验收测试：[TREE-1]\n'
-  return product
-}
+const registeredCaseProduct = () =>
+  productFiles(
+    undefined,
+    undefined,
+    FEATURE({ body: '- **TREE-1** 树里所有会话的所有轮都是节点。\n\n验收测试：[TREE-1]' }),
+  )
 
 /** 在 feature 分支上改写用例文件并提交。 */
 const commitCaseFile = (root, content) => {
@@ -257,9 +399,14 @@ test('提交规则：已暂存的改动同样按用例比对', (t) => {
 })
 
 test('提交规则：路径型登记改别的文件不报错', (t) => {
-  const product = productFiles()
-  product['product/session-tree.md'] =
-    '# TREE 会话树\n\n- **TREE-1** 树里所有会话的所有轮都是节点。\n\n验收测试：`packages/web/src/lib/sample.test.ts`\n'
+  const product = productFiles(
+    undefined,
+    undefined,
+    FEATURE({
+      body:
+        '- **TREE-1** 树里所有会话的所有轮都是节点。\n\n验收测试：`packages/web/src/lib/sample.test.ts`',
+    }),
+  )
   const files = {
     [CASE_FILE]: caseFile(),
     'packages/web/src/lib/other.test.ts': "test('别的文件用例', () => {})\n",
