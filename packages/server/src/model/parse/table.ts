@@ -41,10 +41,11 @@ export interface TransposeShape {
 type NameStyle = 'id' | 'display';
 
 function fieldValue(key: (typeof TABLE_FIELDS)[number], cell: string | undefined): { value?: number; problem?: string } {
-  if (key === 'maxOutputTokens') {
+  if (key === 'maxOutputTokens' || key === 'contextWindow') {
+    const label = key === 'maxOutputTokens' ? '单次输出上限' : '上下文长度';
     const token = tokenCountOf(cell);
     return token.value === undefined
-      ? { problem: `单次输出上限${token.reason ? `：${token.reason}` : '取不出数值'}` }
+      ? { problem: `${label}${token.reason ? `：${token.reason}` : '取不出数值'}` }
       : { value: token.value };
   }
   const value = priceOf(cell);
@@ -126,7 +127,7 @@ export function transposeRows(grid: string[][], shape: TransposeShape, style: Na
         continue;
       }
       const entry = values.get(model) ?? { model };
-      if (key === 'maxOutputTokens') entry.maxOutputTokens = parsed.value;
+      if (key === 'maxOutputTokens' || key === 'contextWindow') entry[key] = parsed.value;
       else if (key === 'cacheWrite') entry.cacheWrite5m = parsed.value;
       else entry[key] = parsed.value;
       values.set(model, entry);

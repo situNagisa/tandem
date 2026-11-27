@@ -69,6 +69,7 @@ function toEntry(entry: PartialEntry): ModelPriceEntry {
   if (entry.cacheWrite5m !== undefined) out.cacheWrite5m = entry.cacheWrite5m;
   if (entry.cacheWrite1h !== undefined) out.cacheWrite1h = entry.cacheWrite1h;
   if (entry.maxOutputTokens !== undefined) out.maxOutputTokens = entry.maxOutputTokens;
+  if (entry.contextWindow !== undefined) out.contextWindow = entry.contextWindow;
   if (entry.longPrompt) out.longPrompt = entry.longPrompt;
   return out;
 }

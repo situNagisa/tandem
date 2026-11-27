@@ -43,9 +43,9 @@ function entryProblem(raw: unknown): string | undefined {
     }
     if (typeof entry[key] !== 'number' || !Number.isFinite(entry[key])) return `${key} 不是数字`;
   }
-  if (entry.maxOutputTokens !== undefined) {
-    if (!Number.isInteger(entry.maxOutputTokens) || (entry.maxOutputTokens as number) <= 0) {
-      return 'maxOutputTokens 不是正整数';
+  for (const key of ['maxOutputTokens', 'contextWindow'] as const) {
+    if (entry[key] !== undefined) {
+      if (!Number.isInteger(entry[key]) || (entry[key] as number) <= 0) return `${key} 不是正整数`;
     }
   }
   const long = entry.longPrompt;

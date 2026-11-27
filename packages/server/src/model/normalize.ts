@@ -3,10 +3,11 @@ import type { ModelPriceEntry, ModelPriceVendor, UnitPrice } from '@tandem/proto
 import { normalizeRules } from './rules.js';
 
 export function withoutModel(entry: ModelPriceEntry): UnitPrice {
-  const { model, longPrompt, maxOutputTokens, ...rates } = entry;
+  const { model, longPrompt, maxOutputTokens, contextWindow, ...rates } = entry;
   void model;
   void longPrompt;
   void maxOutputTokens;
+  void contextWindow;
   return rates;
 }
 
@@ -26,6 +27,8 @@ export function normalizeEntry(raw: unknown): ModelPriceEntry | undefined {
   if (item.cacheWrite1h !== undefined && Number.isFinite(cacheWrite1h)) out.cacheWrite1h = cacheWrite1h;
   const maxOutput = Number(item.maxOutputTokens);
   if (Number.isInteger(maxOutput) && maxOutput > 0) out.maxOutputTokens = maxOutput;
+  const context = Number(item.contextWindow);
+  if (Number.isInteger(context) && context > 0) out.contextWindow = context;
   const long = item.longPrompt as { threshold?: unknown; rates?: Record<string, unknown> } | undefined;
   const threshold = Number(long?.threshold);
   if (long?.rates && Number.isFinite(threshold)) {

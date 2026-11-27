@@ -16,6 +16,14 @@ export {
   missingOutputLimitMessage,
   type OutputLimit,
 } from './output-limit.js';
+export {
+  contextWindowFor,
+  effectiveContextWindowFor,
+  officialContextWindowFor,
+  missingContextWindowMessage,
+  NARROW_CONTEXT_WINDOW,
+  type ContextWindow,
+} from './context-window.js';
 export { refreshVendorPrices, fetchVendorModels } from './refresh.js';
 export type { Price, PriceRates } from './types.js';
 

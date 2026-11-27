@@ -1,6 +1,6 @@
 // 官方模型表的字段集合，以及比较字段值用的稳定序列化。
 export const PRICE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h'] as const;
-export const FIELD_KEYS = [...PRICE_FIELDS, 'maxOutputTokens'] as const;
+export const FIELD_KEYS = [...PRICE_FIELDS, 'maxOutputTokens', 'contextWindow'] as const;
 
 export interface TableEntryFields {
   model: string;
@@ -10,6 +10,7 @@ export interface TableEntryFields {
   cacheWrite5m?: number;
   cacheWrite1h?: number;
   maxOutputTokens?: number;
+  contextWindow?: number;
   longPrompt?: { threshold: number; rates: import('@tandem/protocol').UnitPrice };
 }
 

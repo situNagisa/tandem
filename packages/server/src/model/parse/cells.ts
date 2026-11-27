@@ -12,6 +12,7 @@ export const TABLE_FIELDS = [
   'cacheWrite',
   'cacheWrite1h',
   'maxOutputTokens',
+  'contextWindow',
 ] as const;
 
 export function priceOf(cell: string | undefined): number | undefined {
@@ -107,13 +108,13 @@ export function entryFromCells(
     const cell = cells[index];
     // 这一行没有这一列（表格本身少一列）：这个字段不提供，不算取不出。
     if (cell === undefined) continue;
-    if (key === 'maxOutputTokens') {
+    if (key === 'maxOutputTokens' || key === 'contextWindow') {
       const token = tokenCountOf(cell);
       if (token.value === undefined) {
-        problems.push(`单次输出上限${token.reason ? `：${token.reason}` : '取不出数值'}`);
+        problems.push(`${key === 'maxOutputTokens' ? '单次输出上限' : '上下文长度'}${token.reason ? `：${token.reason}` : '取不出数值'}`);
         continue;
       }
-      entry.maxOutputTokens = token.value;
+      entry[key] = token.value;
       continue;
     }
     const value = priceOf(cell);

@@ -40,10 +40,11 @@ export function parseJson(text: string, rulePath: string): RuleRows {
       if (!Number.isFinite(value) || value < 0) problems.push(`${key} 不是非负数`);
       else entry[key] = value;
     }
-    if (raw.maxOutputTokens !== undefined) {
-      const value = Number(raw.maxOutputTokens);
-      if (!Number.isInteger(value) || value <= 0) problems.push('maxOutputTokens 不是正整数');
-      else entry.maxOutputTokens = value;
+    for (const key of ['maxOutputTokens', 'contextWindow'] as const) {
+      if (raw[key] === undefined) continue;
+      const value = Number(raw[key]);
+      if (!Number.isInteger(value) || value <= 0) problems.push(`${key} 不是正整数`);
+      else entry[key] = value;
     }
     const long = raw.longPrompt as { threshold?: unknown; rates?: unknown } | undefined;
     if (long && typeof long === 'object') {
