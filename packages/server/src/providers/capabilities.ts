@@ -407,3 +407,15 @@ export const ANTHROPIC_THINKING_BUDGETS: Partial<Record<ReasoningEffort, number>
   high: 16384,
   max: 32000,
 };
+
+/**
+ * adaptive thinking 型号的输出上限：思考计入 max_tokens（官方文档「Thinking」与「Effort」）：
+ * max_tokens 必须同时容纳思考与回答，xhigh/max 建议从 64k 起。
+ */
+export const ANTHROPIC_ADAPTIVE_MAX_TOKENS: Partial<Record<ReasoningEffort, number>> = {
+  low: 16384,
+  medium: 32768,
+  high: 65536,
+  xhigh: 65536,
+  max: 65536,
+};

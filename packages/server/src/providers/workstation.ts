@@ -10,6 +10,7 @@ export async function streamViaWorkstation(req: StreamRequest): Promise<StreamRe
   const inputBuf = new Map<number, string>();
   const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   let stopReason: string | undefined;
+  let maxTokens: number | undefined;
   let error: string | undefined;
 
   try {
@@ -63,6 +64,7 @@ export async function streamViaWorkstation(req: StreamRequest): Promise<StreamRe
             usage.cacheReadTokens = event.usage.cacheReadTokens ?? 0;
             usage.cacheWriteTokens = event.usage.cacheWriteTokens ?? 0;
             if (event.stopReason) stopReason = event.stopReason;
+            if (event.maxTokens) maxTokens = event.maxTokens;
             break;
           case 'error':
             error = event.message;
@@ -85,7 +87,7 @@ export async function streamViaWorkstation(req: StreamRequest): Promise<StreamRe
 
   finishToolInputs(req.blocks, inputBuf);
   if (error) throw new Error(error);
-  return { usage, ...(stopReason ? { stopReason } : {}) };
+  return { usage, ...(stopReason ? { stopReason } : {}), ...(maxTokens ? { maxTokens } : {}) };
 }
 
 function finishToolInputs(blocks: ContentBlock[], inputBuf: Map<number, string>): void {

@@ -8,10 +8,19 @@ import { postWithBodyFallbacks, summarizeUpstreamRejection } from '../upstream/r
 import { applyAnthropicUsage } from '../upstream/usage.js';
 import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
-import { ANTHROPIC_THINKING_BUDGETS, adaptiveCanDisable, builtinCapabilities, claudeThinkingMode, longContextFor, overrideFor } from './capabilities.js';
+import { ANTHROPIC_ADAPTIVE_MAX_TOKENS, ANTHROPIC_THINKING_BUDGETS, adaptiveCanDisable, builtinCapabilities, claudeThinkingMode, longContextFor, overrideFor } from './capabilities.js';
 import type { StreamRequest, StreamResult } from './types.js';
 
 type AnyBlock = Record<string, any>;
+
+/** 从上游「max_tokens 超限」的 400 文本里取允许的最大值：第一个合理且小于当前值的整数，取不到就用当前值的一半。 */
+function allowedMaxTokens(text: string, current: number): number {
+  const numbers = [...text.matchAll(/\d[\d,_]*/g)]
+    .map((match) => Number(match[0].replace(/[,_]/g, '')))
+    .filter((value) => Number.isFinite(value) && value >= 1024);
+  const allowed = numbers.find((value) => value < current);
+  return allowed ?? Math.max(1, Math.floor(current / 2));
+}
 
 /** 能力表（账号覆盖 > 内置）明确支持该档位时才启用 thinking；未知能力的模型保守关闭。 */
 function supportsThinking(model: string, profile: StreamRequest['profile'], effort: StreamRequest['effort']): boolean {
@@ -92,10 +101,17 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
   const thinking = supportsThinking(req.model, req.profile, req.effort);
   const budget = thinking ? THINKING_BUDGETS[req.effort!] : undefined;
   const adaptive = thinking && claudeThinkingMode(req.model) === 'adaptive';
+  // adaptive 型号没有 budget_tokens；思考计入 max_tokens，按思考强度留足输出空间。
+  // 手动 budget 型号仍要求 max_tokens 大于 budget。
+  const maxTokens = !thinking
+    ? req.maxTokens
+    : adaptive
+      ? Math.max(req.maxTokens, ANTHROPIC_ADAPTIVE_MAX_TOKENS[req.effort!] ?? 0)
+      : Math.max(req.maxTokens, (budget ?? 0) + 4096);
   const body: AnyBlock = {
     // 发给上游的是映射表里的上游 id；能力判断仍用模型名（MODEL-12/13）。
     model: upstreamModelFor(req.profile, req.model),
-    max_tokens: budget ? Math.max(req.maxTokens, budget + 4096) : req.maxTokens,
+    max_tokens: maxTokens,
     system: [
       {
         type: 'text',
@@ -138,6 +154,8 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
 
   const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   const inputBuf = new Map<number, string>();
+  let stopReason: string | undefined;
+  let effectiveMaxTokens = maxTokens;
 
   const send = async (payload: AnyBlock) => {
     const sent = await postWithBodyFallbacks<AnyBlock>({
@@ -177,6 +195,18 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
           onDropped: (rejected) =>
             req.onEffortDropped?.(summarizeUpstreamRejection(rejected, [req.profile.apiKey, req.profile.baseUrl])),
         },
+        // 输出上限超过中转/上游的型号上限：按错误里给出的允许值（解析不到就减半）重试一次。
+        {
+          applies: (res, body) =>
+            res.status === 400 &&
+            typeof body.max_tokens === 'number' &&
+            body.max_tokens > 1 &&
+            /max_tokens|output tokens|maximum.*output/i.test(res.text),
+          drop: (body, rejected) => ({
+            ...body,
+            max_tokens: allowedMaxTokens(rejected.text, Number(body.max_tokens)),
+          }),
+        },
       ],
     });
     if (!sent.res.ok) {
@@ -191,7 +221,7 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
     }
     const limit = parseRateLimitHeaders('anthropic', sent.res.headers);
     if (limit) req.onRateLimit?.(limit);
-    return sent.res;
+    return sent;
   };
 
   const finishToolInputs = () => {
@@ -211,7 +241,9 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
   };
 
   try {
-    const res = await send(body);
+    const sent = await send(body);
+    const res = sent.res;
+    effectiveMaxTokens = typeof sent.body.max_tokens === 'number' ? sent.body.max_tokens : maxTokens;
     for await (const ev of readSse(res, idle.reset)) {
       if (ev.data === '[DONE]') break;
       let json: AnyBlock;
@@ -283,6 +315,9 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
         }
         case 'message_delta': {
           applyAnthropicUsage(json.usage, usage);
+          if (typeof json.delta?.stop_reason === 'string' && json.delta.stop_reason) {
+            stopReason = json.delta.stop_reason;
+          }
           break;
         }
         case 'error': {
@@ -303,7 +338,7 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
     finishToolInputs();
   }
 
-  return { usage };
+  return { usage, maxTokens: effectiveMaxTokens, ...(stopReason ? { stopReason } : {}) };
 }
 
 /** 验证 key：发一条极小请求。 */

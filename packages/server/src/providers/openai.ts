@@ -302,7 +302,7 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     finishToolInputs();
   }
 
-  return { usage, stopReason };
+  return { usage, stopReason, maxTokens: req.maxTokens };
 }
 
 /** 验证 key：发一条极小请求。 */

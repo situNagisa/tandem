@@ -57,7 +57,8 @@ export function retryableStatus(status: number): boolean {
 /** 上游不支持某个参数时的降级：命中条件后去掉/改写参数重试一次。 */
 export interface BodyFallback<B> {
   applies(res: { status: number; text: string }, body: B): boolean;
-  drop(body: B): B;
+  /** rejected 是触发本降级的拒绝响应（有的降级要从错误文本里取出上限值）。 */
+  drop(body: B, rejected: { status: number; text: string }): B;
   /** 降级后最终拿到成功响应时回调，参数为触发该降级的上游拒绝响应（如上报 effort_dropped）。 */
   onDropped?(rejected: { status: number; text: string }): void;
 }
@@ -83,7 +84,7 @@ export async function postWithBodyFallbacks<B extends AnyRecord>(opts: {
     if (index < 0) return { res, body, text };
     const [fallback] = pending.splice(index, 1);
     dropped.push({ fallback: fallback!, rejected });
-    body = fallback!.drop(body);
+    body = fallback!.drop(body, rejected);
   }
 }
 

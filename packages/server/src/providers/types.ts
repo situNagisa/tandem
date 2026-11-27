@@ -70,4 +70,6 @@ export interface ProviderRateLimit {
 export interface StreamResult {
   usage: Usage;
   stopReason?: string;
+  /** 本次请求实际发送的 max_tokens（provider 可能按型号与思考强度调高）。 */
+  maxTokens?: number;
 }

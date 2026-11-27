@@ -268,6 +268,7 @@ export async function streamAccountModel(
         type: 'done',
         usage: response.usage satisfies Usage,
         ...(response.stopReason ? { stopReason: response.stopReason } : {}),
+        ...(response.maxTokens ? { maxTokens: response.maxTokens } : {}),
         ...(key ? { keyId: key.id } : {}),
         costUsd,
       });

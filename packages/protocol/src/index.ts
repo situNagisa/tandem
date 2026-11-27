@@ -1511,7 +1511,7 @@ export type WorkspaceModelProxyEvent =
   | { type: 'tool_input'; index: number; partialJson: string }
   | { type: 'rate_limit'; info: Record<string, unknown>; keyId?: string }
   | { type: 'effort_dropped'; detail?: string }
-  | { type: 'done'; usage: Usage; stopReason?: string; keyId?: string; costUsd?: number }
+  | { type: 'done'; usage: Usage; stopReason?: string; maxTokens?: number; keyId?: string; costUsd?: number }
   | { type: 'error'; message: string };
 
 // GET    /api/workstation/status                    -> WorkstationPublicStatus（公开）
