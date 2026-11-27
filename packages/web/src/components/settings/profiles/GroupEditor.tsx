@@ -19,7 +19,7 @@ import { cn } from '../../../lib/cn'
 import { formatTokens } from '../../../lib/format'
 import { nodeContains } from '../../../lib/overlay'
 import { selectLatestModels } from '../../../lib/modelSelection'
-import type { HostConfig } from '../../../lib/types'
+import type { HostConfig, ModelOutputLimit } from '../../../lib/types'
 import { Button, IconButton } from '../../ui/Button'
 import { MenuSelect } from '../../ui/Menu'
 import { ModelMapList, type ModelMapRow } from './ModelMapList'
@@ -114,12 +114,8 @@ export function GroupEditor({
   const [price, setPrice] = useState<PriceMap>(existing?.price ?? {})
   /** 分组的模型能力覆盖：当前只为单次输出上限写入 maxOutputTokens（MODEL-18）。 */
   const [caps, setCaps] = useState<Record<string, ModelCapabilities>>(existing?.modelCapabilities ?? {})
-  /** 拉取列表时上游上报的输出上限（上游 id → max_tokens），保存时随分组下发。 */
-  const [fetchedLimits, setFetchedLimits] = useState<Record<string, number>>({})
   /** 每个已选模型当前生效的输出上限与来源，用作输入框占位符。 */
-  const [effectiveLimits, setEffectiveLimits] = useState<
-    Record<string, { value: number; source: string }>
-  >({})
+  const [effectiveLimits, setEffectiveLimits] = useState<Record<string, ModelOutputLimit>>({})
   const [longContext, setLongContext] = useState<'auto' | '1m' | '200k'>(
     existing?.longContext === undefined ? 'auto' : existing.longContext ? '1m' : '200k',
   )
@@ -188,8 +184,8 @@ export function GroupEditor({
       selectedSignature.split('\u0000').map(async (name) => {
         try {
           const info = await api.modelCapabilities(host, profileId, existing?.id, name)
-          return info.maxOutputTokens
-            ? ([name, { value: info.maxOutputTokens, source: info.maxOutputTokensSource ?? 'default' }] as const)
+          return info.maxOutputTokens && info.maxOutputTokensSource
+            ? ([name, { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource }] as const)
             : null
         } catch {
           return null
@@ -197,7 +193,7 @@ export function GroupEditor({
       }),
     ).then((rows) => {
       if (cancelled) return
-      const next: Record<string, { value: number; source: string }> = {}
+      const next: Record<string, ModelOutputLimit> = {}
       for (const row of rows) if (row) next[row[0]] = row[1]
       setEffectiveLimits(next)
     })
@@ -261,15 +257,6 @@ export function GroupEditor({
             }),
       })
       if (!res.ok) throw new Error(res.error || '无法获取模型列表')
-      // 只记上游真正返回的 max_tokens。分组/账号覆盖合并进来的值来源是 override，
-      // 若当成上报值存下来，用户之后清空覆盖仍会按旧覆盖值发送（MODEL-17/18）。
-      const limits: Record<string, number> = {}
-      for (const item of res.models ?? []) {
-        if (item.maxOutputTokens && item.maxOutputTokensSource === 'provider') {
-          limits[item.id] = item.maxOutputTokens
-        }
-      }
-      setFetchedLimits((prev) => ({ ...prev, ...limits }))
       const fetched = (res.models ?? [])
         .slice()
         .sort((a, b) => (a.displayName ?? a.id).localeCompare(b.displayName ?? b.id, 'zh-Hans-CN'))
@@ -349,13 +336,6 @@ export function GroupEditor({
       if (!claim(row.name, row.upstream)) return
       modelMap[row.name] = row.upstream
     }
-    // 上游上报的输出上限：按「模型名 → 上游 id」取，映射项也取上游 id 的值。
-    const reportedLimits: Record<string, number> = {}
-    for (const name of selectedNames) {
-      const upstream = modelMap[name] ?? name
-      const value = fetchedLimits[upstream] ?? existing?.reportedLimits?.[name]
-      if (value) reportedLimits[name] = value
-    }
     onSave({
       id: existing?.id,
       name: name.trim(),
@@ -369,7 +349,6 @@ export function GroupEditor({
       ...(Number.isFinite(Number(multiplier)) ? { multiplier: Number(multiplier) } : {}),
       ...(Object.keys(price).length ? { price } : {}),
       ...(Object.keys(caps).length ? { modelCapabilities: caps } : {}),
-      ...(Object.keys(reportedLimits).length ? { reportedLimits } : {}),
       modelMap,
       ...(longContext === 'auto' ? {} : { longContext: longContext === '1m' }),
       ...(fallbackIds.length
@@ -554,9 +533,6 @@ export function GroupEditor({
                   >
                     {model}
                   </span>
-                  {!value && effective?.source === 'default' ? (
-                    <span className="text-[12px] text-muted">默认</span>
-                  ) : null}
                   <input
                     type="number"
                     min={1}
@@ -564,7 +540,8 @@ export function GroupEditor({
                     value={value ?? ''}
                     onChange={(e) => setOutputLimit(model, e.target.value)}
                     aria-label={`${model} 的输出上限`}
-                    placeholder={effective ? formatTokens(effective.value) : ''}
+                    data-group-output-limit={model}
+                    placeholder={effective?.source === 'official' ? formatTokens(effective.maxOutputTokens) : '未知'}
                     className="h-6 w-20 rounded border border-border bg-surface px-1 text-right font-mono text-[13px] outline-none focus:border-border-strong"
                   />
                 </div>

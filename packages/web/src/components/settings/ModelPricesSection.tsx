@@ -9,6 +9,8 @@ import type {
 } from '@tandem/protocol'
 import { cn } from '../../lib/cn'
 import { api } from '../../lib/api'
+import { formatTokens } from '../../lib/format'
+import { parseRulesText, rulesText } from '../../lib/modelPrices'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
 import { Button } from '../ui/Button'
@@ -57,11 +59,9 @@ function rateCellClass(extra?: string) {
   return cn('whitespace-nowrap px-2 py-1.5 text-right font-mono tabular-nums', extra)
 }
 
-function ruleText(vendor: ModelPriceVendor): string {
-  const rule = vendor.rule
-  if (!rule) return 'models'
-  if (rule.type === 'json') return rule.path || 'models'
-  return JSON.stringify(rule)
+/** 最大输出单元格：token 数按全站格式显示，没有值显示「—」。 */
+function tokenText(value: number | undefined): string {
+  return value === undefined ? '—' : formatTokens(value)
 }
 
 function changeLabel(change: ModelPriceChange): string {
@@ -69,35 +69,37 @@ function changeLabel(change: ModelPriceChange): string {
 }
 
 /** 预览单元格：变化项显示「旧 → 新」，未变化项显示当前值并弱化。 */
-function RateDiff({
+function ValueDiff({
   before,
   after,
   changed,
   normal,
+  format = money,
 }: {
   before?: number
   after?: number
   changed: boolean
   normal: boolean
+  format?: (value: number | undefined) => string
 }) {
   if (!changed || before === after) {
     if (before === undefined && after === undefined) return <span className="text-muted">—</span>
-    return <span className={normal ? 'text-text' : 'text-muted'}>{money(after ?? before)}</span>
+    return <span className={normal ? 'text-text' : 'text-muted'}>{format(after ?? before)}</span>
   }
-  if (before === undefined) return <span className="text-text">{money(after)}</span>
+  if (before === undefined) return <span className="text-text">{format(after)}</span>
   return (
     <span className="inline-flex items-baseline justify-end gap-1">
-      <s className="text-muted">{money(before)}</s>
+      <s className="text-muted">{format(before)}</s>
       <span className="text-xs text-muted">→</span>
-      <span className={after === undefined ? 'text-muted' : 'text-text'}>{money(after)}</span>
+      <span className={after === undefined ? 'text-muted' : 'text-text'}>{format(after)}</span>
     </span>
   )
 }
 
 /**
- * 设置 →「模型价格」：顶部厂商标签切换，选中厂商以表格列出官方价（输入/输出/缓存写/缓存读、
- * 分段价、来源链接、更新时间），每个厂商可配置定价页地址与解析规则；刷新先返回差异表格，
- * 确认后才写入（MODEL-5/6）。
+ * 设置 →「模型价格」：顶部厂商标签切换，选中厂商以表格列出官方单价（输入/输出/缓存写/缓存读、
+ * 分段价）与最大输出、来源链接、更新时间，每个厂商可配置定价页地址与解析规则；刷新先返回
+ * 差异表格与未解析的行，确认后才写入（MODEL-5/6）。
  */
 export function ModelPricesSection() {
   const hosts = useAppStore((s) => s.hosts)
@@ -166,15 +168,23 @@ export function ModelPricesSection() {
   const openEditor = (item: ModelPriceVendor) => {
     setEditing(item.id)
     setSourceDraft(item.source)
-    setRuleDraft(ruleText(item))
+    setRuleDraft(rulesText(item.rules))
   }
 
   const saveConfig = async (item: ModelPriceVendor) => {
     if (!host || saving) return
+    const parsed = parseRulesText(ruleDraft)
+    if ('error' in parsed) {
+      setVendorError((prev) => ({ ...prev, [item.id]: parsed.error }))
+      return
+    }
     setSaving(true)
     setVendorError((prev) => ({ ...prev, [item.id]: '' }))
     try {
-      const saved = await api.savePriceVendor(host, item.id, { source: sourceDraft, rule: ruleDraft })
+      const saved = await api.savePriceVendor(host, item.id, {
+        source: sourceDraft,
+        rules: parsed.rules,
+      })
       setTable((prev) =>
         prev
           ? {
@@ -201,8 +211,8 @@ export function ModelPricesSection() {
     setVendorError((prev) => ({ ...prev, [item.id]: '' }))
     try {
       const result = await api.refreshPriceVendor(host, item.id)
-      if (result.preview.changes.length === 0) {
-        toast('与当前价格一致，没有需要写入的变更', 'success')
+      if (result.preview.changes.length === 0 && result.preview.skipped.length === 0) {
+        toast('与当前数据一致，没有需要写入的变更', 'success')
         return
       }
       setPreview(result.preview)
@@ -230,7 +240,7 @@ export function ModelPricesSection() {
           : prev,
       )
       setPreview(null)
-      toast('官方价已更新', 'success')
+      toast('官方数据已更新', 'success')
     } catch (err) {
       setPreview(null)
       setVendorError((prev) => ({
@@ -261,6 +271,11 @@ export function ModelPricesSection() {
   return (
     <div className="space-y-3" data-setting-id="prices.vendors">
       <Card className="px-3 py-2.5">
+        {table?.notice ? (
+          <SettingNote tone="warning" icon={<TriangleAlert size={13} />}>
+            <span data-price-notice>{table.notice}</span>
+          </SettingNote>
+        ) : null}
         <p className="text-[13px] leading-5 text-text-soft">
           计价只认这张官方价格表，以及分组里为某个模型设置的自定义单价；调价不改已记账的花费。
         </p>
@@ -327,15 +342,16 @@ export function ModelPricesSection() {
                 htmlFor={`price-rule-${vendor.id}`}
                 stacked
                 wide
-                hint='JSON 路径写 models；HTML 表格写 {"type":"html-table","table":"table#pricing","columns":{"model":0,"input":1,"output":2,"cacheWrite":3,"cacheRead":4}}'
+                hint='JSON 数组，每条规则写明 url 与取字段的方式：{"type":"json","url":"…","path":"models"} 或 {"type":"html-table","url":"…","table":"table#pricing","columns":{"model":0,"input":1,"output":2,"maxOutputTokens":3}}'
               >
                 <textarea
                   id={`price-rule-${vendor.id}`}
+                  data-price-rules={vendor.id}
                   value={ruleDraft}
                   onChange={(e) => setRuleDraft(e.target.value)}
-                  placeholder="解析规则：models 或 HTML 表格 JSON"
+                  placeholder={'[{"type":"json","url":"https://…","path":"models"}]'}
                   spellCheck={false}
-                  rows={2}
+                  rows={8}
                   className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-[12px] text-text outline-none focus:border-border-strong"
                 />
               </SettingRow>
@@ -359,14 +375,15 @@ export function ModelPricesSection() {
 
           <div className="mt-2 flex items-baseline justify-between gap-2 text-[12px] text-muted">
             <span>{vendor.models.length} 个型号</span>
-            <span>美元 / 百万 token</span>
+            <span>单价：美元 / 百万 token</span>
           </div>
 
           <div className="mt-1 overflow-x-auto" data-price-models>
-            <table className="w-full min-w-[560px] border-collapse text-[12.5px]">
+            <table className="w-full min-w-[640px] border-collapse text-[12.5px]">
               <thead>
                 <tr className="border-b border-border text-[12px] text-muted">
                   <th className="px-2 py-1.5 text-left font-medium">模型</th>
+                  <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
                   {modelColumns.map((column) => (
                     <th key={column.key} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
                       {column.label}
@@ -388,6 +405,12 @@ export function ModelPricesSection() {
                             {entry.model}
                           </span>
                         </td>
+                        <td
+                          data-price-max-output={entry.model}
+                          className={rateCellClass(entry.maxOutputTokens === undefined ? 'text-muted' : 'text-text-soft')}
+                        >
+                          {tokenText(entry.maxOutputTokens)}
+                        </td>
                         {modelColumns.map((column) => (
                           <td key={column.key} className={rateCellClass('text-text-soft')}>
                             <RateValue label={column.label} value={entry[column.key]} />
@@ -397,6 +420,7 @@ export function ModelPricesSection() {
                       {entry.longPrompt ? (
                         <tr className="border-b border-border/60 bg-bg/30 last:border-0">
                           <td className="py-1 pl-5 pr-2 text-[12px] text-muted">&gt; {threshold} 提示</td>
+                          <td />
                           {modelColumns.map((column) => (
                             <td key={column.key} className={rateCellClass('py-1 text-[12px] text-muted')}>
                               <RateValue label={column.label} value={entry.longPrompt?.rates[column.key]} muted />
@@ -439,12 +463,14 @@ export function ModelPricesSection() {
               <span className="flex-1" />
               <span className="whitespace-nowrap">{preview.changes.length} 项变化</span>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] border-collapse text-[12.5px]">
+            {preview.changes.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-[12.5px]">
                 <thead>
                   <tr className="border-b border-border text-[12px] text-muted">
                     <th className="px-2 py-1.5 text-left font-medium">模型</th>
                     <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">变化</th>
+                    <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
                     {previewColumns.map((column) => (
                       <th key={column.key} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
                         {column.label}
@@ -481,9 +507,21 @@ export function ModelPricesSection() {
                           >
                             {changeLabel(change)}
                           </td>
+                          <td
+                            data-price-preview-max-output={change.model}
+                            className={rateCellClass()}
+                          >
+                            <ValueDiff
+                              before={before?.maxOutputTokens}
+                              after={after?.maxOutputTokens}
+                              changed={normal || change.fields.includes('maxOutputTokens')}
+                              normal={normal}
+                              format={tokenText}
+                            />
+                          </td>
                           {previewColumns.map((column) => (
                             <td key={column.key} className={rateCellClass()}>
-                              <RateDiff
+                              <ValueDiff
                                 before={before?.[column.key]}
                                 after={after?.[column.key]}
                                 changed={normal || change.fields.includes(column.key)}
@@ -498,9 +536,10 @@ export function ModelPricesSection() {
                               &gt; {Math.round(longThreshold / 1000)}K 提示
                             </td>
                             <td />
+                            <td />
                             {previewColumns.map((column) => (
                               <td key={column.key} className={rateCellClass('py-1 text-[12px]')}>
-                                <RateDiff
+                                <ValueDiff
                                   before={before?.longPrompt?.rates[column.key]}
                                   after={after?.longPrompt?.rates[column.key]}
                                   changed={normal || change.fields.includes('longPrompt')}
@@ -515,7 +554,30 @@ export function ModelPricesSection() {
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            ) : null}
+            {preview.skipped.length > 0 ? (
+              <div className="rounded-lg border border-border bg-bg/40 p-2.5" data-price-skipped-list>
+                <p className="text-[12px] leading-4 text-muted">未解析的 {preview.skipped.length} 行</p>
+                <div className="mt-1 space-y-1">
+                  {preview.skipped.map((row, index) => (
+                    <div
+                      key={`${row.rule}:${index}`}
+                      data-price-skipped={row.rule}
+                      className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] leading-4"
+                    >
+                      <span className="shrink-0 font-mono tabular-nums text-muted">
+                        第 {row.rule} 条规则
+                      </span>
+                      <span className="min-w-0 truncate font-mono text-text-soft" data-tip={row.text}>
+                        {row.text}
+                      </span>
+                      <span className="text-danger">{row.reason}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </Modal>

@@ -18,7 +18,7 @@ import { profileModelGroups } from '../../lib/profileModels'
 import { formatCost } from '../../lib/format'
 import { MODES } from './ComposerMenus'
 
-import type { HostConfig, SessionTarget } from '../../lib/types'
+import type { HostConfig, ModelOutputLimit, SessionTarget } from '../../lib/types'
 
 type StoreState = ReturnType<typeof useAppStore.getState>
 
@@ -95,19 +95,14 @@ export function useComposerModelControls({
   const [modelEffortNote, setModelEffortNote] = useState<string | undefined>(undefined)
   const [modelLongContext, setModelLongContext] = useState<LongContextCapability | undefined>(undefined)
   const [modelContextNote, setModelContextNote] = useState<string | undefined>(undefined)
-  const [modelOutputLimit, setModelOutputLimit] = useState<
-    { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' } | undefined
-  >(undefined)
+  const [modelOutputLimit, setModelOutputLimit] = useState<ModelOutputLimit | undefined>(undefined)
   const supportedEfforts = modelEfforts ?? offlineEffortsFor(currentKind)
   const capabilitiesKey = `${currentProfileId}:${currentGroupId ?? ''}:${currentModel}`
   // 分组/账号能力覆盖变化时重拉能力：保存分组后模型菜单与会话信息立刻显示新的输出上限（MODEL-19）。
   const overrideSignature = useMemo(() => {
     const profile = profiles.find((item) => item.id === currentProfileId)
     const group = profile?.groups?.find((item) => item.id === currentGroupId)
-    return JSON.stringify([
-      group?.modelCapabilities ?? profile?.modelCapabilities ?? null,
-      group?.reportedLimits ?? null,
-    ])
+    return JSON.stringify([group?.modelCapabilities ?? profile?.modelCapabilities ?? null])
   }, [profiles, currentProfileId, currentGroupId])
 
   const [priceCache, setPriceCache] = useState<
@@ -142,8 +137,8 @@ export function useComposerModelControls({
         setModelLongContext(info.longContext)
         setModelContextNote(info.contextNote)
         setModelOutputLimit(
-          info.maxOutputTokens
-            ? { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource ?? 'default' }
+          info.maxOutputTokens && info.maxOutputTokensSource
+            ? { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource }
             : undefined,
         )
       })

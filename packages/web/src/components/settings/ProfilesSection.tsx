@@ -425,7 +425,6 @@ export function ProfilesSection() {
         : {}),
       modelMap: g.modelMap ?? {},
       ...(g.modelCapabilities ? { modelCapabilities: g.modelCapabilities } : {}),
-      ...(g.reportedLimits ? { reportedLimits: g.reportedLimits } : {}),
     }))
     const input: ProfileInput = {
       name,
@@ -506,7 +505,6 @@ export function ProfilesSection() {
           : {}),
         modelMap: draft.modelMap ?? {},
         ...(draft.modelCapabilities ? { modelCapabilities: draft.modelCapabilities } : {}),
-        ...(draft.reportedLimits ? { reportedLimits: draft.reportedLimits } : {}),
         ...(apiKeys ? { apiKeys } : {}),
       }
     })
