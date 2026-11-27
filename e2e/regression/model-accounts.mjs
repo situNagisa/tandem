@@ -841,7 +841,14 @@ desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源�
         body: JSON.stringify({
           models: [
             ...targetVendor.models,
-            { model: 'e2e-max-output-model', input: 9, output: 9, maxOutputTokens: 131072 },
+            {
+              model: 'e2e-max-output-model',
+              input: 9,
+              output: 9,
+              cacheWrite5m: 1,
+              cacheRead: 0.5,
+              maxOutputTokens: 131072,
+            },
             { model: 'e2e-no-max-output-model', input: 8, output: 8 },
           ],
         }),
@@ -850,25 +857,23 @@ desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源�
       const content = dialog.locator('[data-settings-page-content]').first()
       await content.waitFor({ state: 'visible', timeout: 10_000 })
       const text = await content.innerText()
-      for (const vendor of ['Anthropic', 'OpenAI', 'DeepSeek']) {
+      for (const vendor of table.vendors.map((item) => item.label)) {
         assert.ok(text.includes(vendor), `「模型价格」没有按厂商分组列出 ${vendor}：${text.slice(0, 400)}`)
       }
       for (const header of ['输入', '输出', '缓存写', '缓存读', '最大输出']) {
         assert.ok(text.includes(header), `「模型价格」没有列出「${header}」列：${text.slice(0, 400)}`)
       }
 
-      // 已收录模型至少能看到四种官方单价（Opus 5.5：$4 / $20 / 缓存写 $5 / 缓存读 $0.2）。
-      const opusRow = await modelRowText(content, /claude-opus-5-5|Opus 5\.5/)
-      assert.ok(opusRow, '「模型价格」里没有 Opus 5.5 这一行')
-      assert.doesNotMatch(opusRow, /Sonnet|Haiku/, `定位到的不是单个模型行：${opusRow}`)
-      assert.match(opusRow, /\$4(?:\.0+)?(?![\d.])/, `Opus 5.5 输入单价不对：${opusRow}`)
-      assert.match(opusRow, /\$20(?:\.0+)?(?![\d.])/, `Opus 5.5 输出单价不对：${opusRow}`)
-      assert.match(opusRow, /\$5(?:\.0+)?(?![\d.])/, `Opus 5.5 缓存写单价不对：${opusRow}`)
-      assert.match(opusRow, /\$0\.2(?:0*)(?![\d])/, `Opus 5.5 缓存读单价不对：${opusRow}`)
+      // 测试写入的模型能看到四种官方单价（输入 $9 / 输出 $9 / 缓存写 $1 / 缓存读 $0.5）。
+      const pricedRow = await modelRowText(content, /e2e-max-output-model/)
+      assert.ok(pricedRow, '「模型价格」里没有 e2e-max-output-model 这一行')
+      assert.doesNotMatch(pricedRow, /e2e-no-max-output-model/, `定位到的不是单个模型行：${pricedRow}`)
+      assert.match(pricedRow, /\$9(?:\.0+)?(?![\d.])/, `输入/输出单价没有显示：${pricedRow}`)
+      assert.match(pricedRow, /\$1(?![\d.])/, `缓存写单价没有显示：${pricedRow}`)
+      assert.match(pricedRow, /\$0\.5(?![\d])/, `缓存读单价没有显示：${pricedRow}`)
 
       // 有最大输出的模型显示数值，没有的显示「—」。
-      const withLimit = await modelRowText(content, /e2e-max-output-model/)
-      assert.ok(withLimit, '「模型价格」里没有 e2e-max-output-model 这一行')
+      const withLimit = pricedRow
       assert.match(withLimit, /131[,\s]*072|131\s*K/i, `最大输出没有显示数值：${withLimit}`)
       const withoutLimit = await modelRowText(content, /e2e-no-max-output-model/)
       assert.ok(withoutLimit, '「模型价格」里没有 e2e-no-max-output-model 这一行')
@@ -878,9 +883,10 @@ desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源�
       const links = await content.locator('a[href]').evaluateAll((nodes) =>
         nodes.map((node) => node.getAttribute('href') ?? ''),
       )
+      const sourceHost = new URL(targetVendor.source).host
       assert.ok(
-        links.some((href) => /anthropic\.com|platform\.claude/.test(href)),
-        `「模型价格」没有厂商官方来源链接：${JSON.stringify(links.slice(0, 10))}`,
+        links.some((href) => href.includes(sourceHost)),
+        `「模型价格」没有厂商官方来源链接（${sourceHost}）：${JSON.stringify(links.slice(0, 10))}`,
       )
       assert.match(text, /\d{4}[-/年]\s*\d{1,2}[-/月]\s*\d{1,2}/, '「模型价格」没有显示更新时间')
       await closeSettings(page)
@@ -1147,7 +1153,12 @@ desktop('[MODEL-2] 未收录单价的模型显示「未知单价」与去设置�
 
       const usage = await api(base, token, '/api/sessions/price-rows/usage')
       assert.equal(usage.prices['future-model-x'], undefined, '服务端给未收录模型下发了单价')
-      assert.equal(usage.prices['claude-opus-5-5']?.input, 4, '已收录模型没有下发官方单价')
+      // 已收录模型下发的单价与「模型价格」表里的一致（不钉快照里的具体数字）。
+      const table = await api(base, token, '/api/model-prices')
+      const official = table.vendors.flatMap((item) => item.models).find((item) => item.model === 'claude-opus-5-5')
+      if (official) {
+        assert.equal(usage.prices['claude-opus-5-5']?.input, official.input, '已收录模型没有下发官方表里的单价')
+      }
 
       await card.getByRole('button', { name: '去设置' }).first().click()
       const dialog = page.getByRole('dialog', { name: '设置' })

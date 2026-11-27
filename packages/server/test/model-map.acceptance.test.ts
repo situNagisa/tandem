@@ -2,14 +2,15 @@
 // 只通过公开入口断言：ProfileStore / effectiveProfile / streamChat（provider 构造上游请求体）/
 // resolvePriceForModel / builtinCapabilities / applyModelCapabilities / UsageStore / sessionUsageBreakdown。
 //
-// 待实现者提供（现在都不存在，[MODEL-9] / [MODEL-10] / [MODEL-11] / [MODEL-13] 会失败）：
+// 当前行为（product/features/model-map.md：MODEL-9…MODEL-13）：
 // - StoredProfileGroup.modelMap?: Record<string, string>（模型名 → 上游 id），
 //   ProfileGroupInput.modelMap?: Record<string, string>；effectiveProfile(profile, groupId)
 //   把它合并进返回的 profile.modelMap。键按现有 normalizeModels 约定 trim、去空，大小写保持。
 // - anthropic / openai 两个 provider 构造请求体时把 model 换成 modelMap 里的上游 id；未命中原样发出。
 // [MODEL-12] 守住「映射只影响请求体，不影响计价与模型能力」：两者都按模型名查。
+// 官方价由测试自己写入临时 TANDEM_HOME 的 model-prices.json（version 2），不依赖内置快照的内容。
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -20,12 +21,53 @@ import type { Host } from '../src/host.js';
 import { ProfileStore, effectiveProfile } from '../src/config.js';
 import { streamChat } from '../src/providers/index.js';
 import { applyModelCapabilities, builtinCapabilities } from '../src/providers/capabilities.js';
+import { loadModelPrices } from '../src/model/index.js';
 import { UsageStore, resolvePriceForModel } from '../src/usage.js';
 import { sessionUsageBreakdown } from '../src/host/usage.js';
 import type { SessionRecord, StoredProfile, StoredProfileGroup } from '../src/types.js';
 
 const DISPLAY = 'deepseek-chat';
 const UPSTREAM = 'claude-sonnet-5-5';
+
+/**
+ * 写一份测试自备的官方模型表（version 2）并载入：不依赖内置快照里有哪些型号与价格。
+ * deepseek-chat：$0.27 / $1.1；上游 id 自己有 $2 / $10 的官方价。
+ */
+function loadPriceTable(): string {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-model-map-prices-'));
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify(
+      {
+        version: 2,
+        vendors: [
+          {
+            id: 'test-vendor',
+            label: '测试厂商',
+            source: 'https://example.test/pricing',
+            updatedAt: '2026-11-27',
+            rules: [
+              {
+                type: 'html-table',
+                url: 'https://example.test/pricing',
+                table: 'table',
+                columns: { model: 0, input: 1, output: 2, maxOutputTokens: 3 },
+              },
+            ],
+            models: [
+              { model: DISPLAY, input: 0.27, output: 1.1, maxOutputTokens: 64_000 },
+              { model: UPSTREAM, input: 2, output: 10, maxOutputTokens: 128_000 },
+            ],
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+  );
+  loadModelPrices(home);
+  return home;
+}
 
 /** 一个分组把模型名 deepseek-chat 映射到上游 claude-sonnet-5-5 的账号。 */
 function mappingProfile(baseUrl: string, groupPatch: Record<string, unknown> = {}): StoredProfile {
@@ -196,7 +238,9 @@ test('[MODEL-9] 分组保存模型映射表：模型名 → 上游 id，读回�
   });
 });
 
-test('[MODEL-12] 计价与模型能力按模型名（deepseek-chat）判，不按上游 id（claude-sonnet-5-5）', async () => {
+test('[MODEL-12] 计价与模型能力按模型名（deepseek-chat）判，不按上游 id（claude-sonnet-5-5）', async (t) => {
+  const tableHome = loadPriceTable();
+  t.after(() => rmSync(tableHome, { recursive: true, force: true }));
   // 官方价按模型名：deepseek-chat $0.27 / $1.1（不是上游 Sonnet 5.5 的 $2 / $10），再乘分组倍率 0.5。
   const plain = effectiveProfile(mappingProfile('http://127.0.0.1:1', { multiplier: 0.5 }), 'g-map');
   const official = resolvePriceForModel(plain, DISPLAY);
@@ -248,7 +292,9 @@ test('[MODEL-12] 计价与模型能力按模型名（deepseek-chat）判，不�
   });
 });
 
-test('[MODEL-13] 发送请求按映射表替换 model 字段；用量记模型名；未收录模型原样发出', async () => {
+test('[MODEL-13] 发送请求按映射表替换 model 字段；用量记模型名；未收录模型原样发出', async (t) => {
+  const tableHome = loadPriceTable();
+  t.after(() => rmSync(tableHome, { recursive: true, force: true }));
   await withUpstream(async (baseUrl, captured) => {
     const profile = effectiveProfile(mappingProfile(baseUrl), 'g-map');
     const result = await request(profile, DISPLAY);
