@@ -13,6 +13,7 @@
     "9f16675": "规格 CONV-26 经产品所有者确认（轮只由服务端的一个函数给出）：send-while-running.acceptance 里经内部函数 isTurnStart / turnNumbers 取轮的地方改为经会话快照的 turns 取轮，断言含义不变；由验收测试作者修改，协调者逐处核对后提交。",
     "c05b35f": "线与轮验收测试作者修正用例自身的四处问题（实现者指出、协调者逐条核对）：连续压缩的第二条原线应等于压缩前的当前线加触发的那条消息；保留轮数按现有行为（含触发的这一轮）；夹具 id 笔误；插队场景拆成并入当前轮与作为新一轮两段，后者的 message_start 带 turn。",
     "652c440": "协调者在验收用例写好之后给 SessionTurnMark 加了 stats（契约 7.2a），[CONV-26] message_start 用例里对 turn 的整体全等断言因此必然失败；改为只比对它原本要验的三个字段（轮号、消息 id、首行），断言含义不变。",
-    "b7a872d": "CONV-26：isUserTurnMessage 等判定轮的函数从协议包搬进服务端 conversation/，send-while-running.acceptance 的一行 import 随之改路径；断言未动；协调者核对。"
+    "b7a872d": "CONV-26：isUserTurnMessage 等判定轮的函数从协议包搬进服务端 conversation/，send-while-running.acceptance 的一行 import 随之改路径；断言未动；协调者核对。",
+    "757aea1": "线与轮验收测试作者在已登记文件里新增一条用例（连续压缩两次后重启、连续撤销两次，TREE-30）：现有用例未改；协调者确认。"
   }
 }
