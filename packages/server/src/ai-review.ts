@@ -14,7 +14,7 @@ import type {
   ReasoningEffort,
   Usage,
 } from '@tandem/protocol';
-import { runTurn } from './agent/loop.js';
+import { runTurn } from './agent/index.js';
 import { getChanges, getFileDiff, repoRootOf } from './changes.js';
 import { effectiveProfile } from './config.js';
 import { bodyOfMemory } from './memory.js';

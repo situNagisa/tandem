@@ -14,7 +14,7 @@ import type {
 import { isSystemInjectionText } from '@tandem/protocol';
 import type { ToolDefinition } from './types.js';
 import { builtinCapabilities, contextNoteOf, contextWindowWithChoice, overrideFor } from './providers/capabilities.js';
-import { subagentListing } from './agent/prompt.js';
+import { subagentListing } from './agent/index.js';
 import { turnsOf } from './conversation/index.js';
 import { estimateMessagesTokens, estimateTokens } from './util/tokens.js';
 

@@ -34,6 +34,31 @@
         "packages/web/src/components/session/",
         "packages/web/src/lib/"
       ]
+    },
+    {
+      "path": "packages/server/src/agent",
+      "entry": "index.ts",
+      "imports": [
+        "@tandem/protocol",
+        "packages/server/src/context-settings.ts",
+        "packages/server/src/context.ts",
+        "packages/server/src/conversation/",
+        "packages/server/src/handoff.ts",
+        "packages/server/src/host.ts",
+        "packages/server/src/host/",
+        "packages/server/src/key-rotation.ts",
+        "packages/server/src/model/",
+        "packages/server/src/model-routing.ts",
+        "packages/server/src/prompts/",
+        "packages/server/src/providers/",
+        "packages/server/src/redact.ts",
+        "packages/server/src/routing-settings.ts",
+        "packages/server/src/run-state.ts",
+        "packages/server/src/tools/",
+        "packages/server/src/types.ts",
+        "packages/server/src/usage.ts",
+        "packages/server/src/util/"
+      ]
     }
   ],
   "docs": [
@@ -236,6 +261,27 @@
         }
       ],
       "note": "轮次图、顶栏「第 N / M 轮」、手机端大纲、会话图高亮与消息列表都读这个模块，按轮的 id 比对。",
+      "enforced": true
+    },
+    {
+      "id": "turn-loop",
+      "name": "一回合的模型/工具循环（请求模型、执行工具、回填 tool_result）",
+      "home": [
+        "packages/server/src/agent/"
+      ],
+      "features": [
+        {
+          "what": "同处既请求模型又执行工具（工具循环）",
+          "pattern": "executeTool\\s*\\(",
+          "also": "streamChat\\s*\\("
+        },
+        {
+          "what": "以工具调用轮数上限循环请求模型",
+          "pattern": "\\bMAX_ITERATIONS\\b",
+          "also": "streamChat\\s*\\("
+        }
+      ],
+      "note": "标题、压缩、评审、Wiki、评测这类单次请求只调用 streamChat 或 completeText，不执行工具，不算循环。",
       "enforced": true
     }
   ]

@@ -1,11 +1,11 @@
 // 一轮的收尾：运行状态复位、运行意图清除、状态/未读/回合结束事件、待送达消息与 git 环境刷新；
 // 以及 runTurn 返回给调用方的结果。
 import type { ContentBlock } from '@tandem/protocol';
-import type { TurnContext, TurnResult } from './context.js';
+import type { TurnResult, TurnRun } from './context.js';
 import { noteTurnEnd } from '../../model-routing.js';
 import { finishRun } from '../../run-state.js';
 
-export function endTurn(ctx: TurnContext): void {
+export function endTurn(ctx: TurnRun): void {
   const { host, rec, rt } = ctx;
   if (ctx.errorText) ctx.errorText = ctx.redact(ctx.errorText);
   rt.running = false;
@@ -36,7 +36,7 @@ export function endTurn(ctx: TurnContext): void {
   void host.refreshEnv(rec.id);
 }
 
-export function turnResult(ctx: TurnContext): TurnResult {
+export function turnResult(ctx: TurnRun): TurnResult {
   const lastText = lastAssistantText(ctx.rec);
   return {
     reason: ctx.reason,
@@ -47,7 +47,7 @@ export function turnResult(ctx: TurnContext): TurnResult {
 }
 
 /** 最近一条包含文本的 assistant 消息内容（用于 Task 结果）。 */
-function lastAssistantText(rec: TurnContext['rec']): string | undefined {
+function lastAssistantText(rec: TurnRun['rec']): string | undefined {
   for (let i = rec.messages.length - 1; i >= 0; i--) {
     const message = rec.messages[i]!;
     if (message.role !== 'assistant') continue;

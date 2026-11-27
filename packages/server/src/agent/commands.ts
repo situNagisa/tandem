@@ -59,8 +59,8 @@ function scanCommandDir(dir: string, source: 'project' | 'user'): SlashCommand[]
     try {
       const content = readFileSync(file, 'utf8');
       commands.push({ name: rel, description: parseDescription(content), source });
-    } catch {
-      // 忽略不可读文件
+    } catch (err) {
+      console.warn(`[tandem] 跳过不可读的命令文件 ${file}:`, (err as Error).message);
     }
   }
   return commands.sort((a, b) => a.name.localeCompare(b.name));
@@ -95,7 +95,8 @@ export function findCommandBody(name: string, cwd: string): string | undefined {
     if (existsSync(file)) {
       try {
         return stripFrontmatter(readFileSync(file, 'utf8'));
-      } catch {
+      } catch (err) {
+        console.warn(`[tandem] 读取命令文件失败 ${file}:`, (err as Error).message);
         return undefined;
       }
     }

@@ -39,7 +39,7 @@ import type {
   Todo,
   TurnRouteOverride,
 } from '@tandem/protocol';
-import { ProfileStore, loadHostConfig, tandemHome } from './config.js';
+import { ProfileStore, loadHostConfig, tandemHome, withHostDefaults } from './config.js';
 import { BrowserManager } from './browser.js';
 import { PreviewManager } from './preview.js';
 import { DeviceManager } from './devices/manager.js';
@@ -91,7 +91,7 @@ import { WikiManager } from './wiki.js';
 import { SecretsStore } from './secrets.js';
 import { AccountsStore } from './accounts/store.js';
 import { canSeeSession } from './access.js';
-import type { ParsedCommand } from './agent/commands.js';
+import type { ParsedCommand } from './agent/index.js';
 import { readVersion, type PermissionEntry } from './host/helpers.js';
 import { WorkstationProfileClient } from './workstation/client.js';
 import type { WorkstationModelBridge } from './workstation/bridge.js';
@@ -305,7 +305,7 @@ export class Host {
     this.home = home;
     this.modelBridge = options.modelBridge;
     this.remote = options.remote === true;
-    this.config = config ?? loadHostConfig(home);
+    this.config = withHostDefaults(config ?? loadHostConfig(home));
     this.hub.setSessionVisibility((access, sessionId) => canSeeSession(access, this.store.get(sessionId)));
     this.profiles = new ProfileStore(home);
     this.store = new SessionStore(home);

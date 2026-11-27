@@ -1,8 +1,8 @@
 // 斜杠命令、技能列表与会话内本地消息（提示/通知/快照）。
 import { randomUUID } from 'node:crypto';
 import type { Message, ModelRouteDecision, SkillInfo, SlashCommand } from '@tandem/protocol';
-import { BUILTIN_NAMES, findCommandBody, listCommands as loadCommands } from '../agent/commands.js';
-import type { ParsedCommand } from '../agent/commands.js';
+import { BUILTIN_NAMES, findCommandBody, listCommands as loadCommands } from '../agent/index.js';
+import type { ParsedCommand } from '../agent/index.js';
 import { bodyOfMemory } from '../memory.js';
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';

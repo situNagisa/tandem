@@ -1,6 +1,6 @@
 // 非流式一次性小请求：用于自动生成会话标题等短任务。
 import { randomUUID } from 'node:crypto';
-import { joinEndpoint, providerDefaultBaseUrl, upstreamModelFor } from '../config.js';
+import { DEFAULT_IDLE_TIMEOUT_SEC, joinEndpoint, providerDefaultBaseUrl, upstreamModelFor } from '../config.js';
 import { tandemGatewayBase } from './openai.js';
 import type { Message, StoredProfile } from '../types.js';
 import { providerHttpError } from './http-error.js';
@@ -45,7 +45,7 @@ export async function completeText(req: CompleteRequest): Promise<string> {
         messages: [message],
         tools: [],
         maxTokens,
-        idleTimeoutSec: 180,
+        idleTimeoutSec: DEFAULT_IDLE_TIMEOUT_SEC,
       },
       (event) => {
         if (event.type === 'text') text += event.text;

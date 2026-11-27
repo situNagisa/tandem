@@ -126,7 +126,7 @@ async function summarize(
       tools: [],
       blocks,
       signal: options.signal ?? new AbortController().signal,
-      idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
+      idleTimeoutSec: host.config.idleTimeoutSec,
       maxOutputTokens: COMPACT_MAX_TOKENS,
       onBlockStart: () => {},
       onText: () => {},

@@ -18,6 +18,7 @@ import { compactLine } from '../../host/compaction.js';
 import { broadcastMessageStart } from '../../host/commands.js';
 import { setAssistantMessage } from '../../run-state.js';
 import { routePlanPrompts } from '../../model-routing.js';
+import { requestHistory } from './steer.js';
 import { errorMessage } from '../../util/text.js';
 
 export type StreamResult = Awaited<ReturnType<typeof streamChat>>;
@@ -199,9 +200,4 @@ function measureRequest(
 function withRoutePlan(ctx: TurnContext, text: string): string {
   const plan = ctx.routePlan;
   return plan?.mode === 'division' ? `${text}\n\n${routePlanPrompts(plan).join('\n\n')}` : text;
-}
-
-/** 合并请求用的历史：待送达的插队消息不进请求（送达后才带上）。 */
-function requestHistory(messages: Message[]): Message[] {
-  return messages.filter((message) => message.delivery !== 'pending-steer');
 }

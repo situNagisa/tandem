@@ -4,6 +4,7 @@ import type { ContentBlock, Message } from '@tandem/protocol';
 import type { TurnContext } from './context.js';
 import { executorTaskPrompt } from '../../model-routing.js';
 import { broadcastMessageEnd, broadcastMessageStart } from '../../host/commands.js';
+import { CHEAP_TASK_DESCRIPTION } from './notices.js';
 
 export async function runCheapDirect(ctx: TurnContext): Promise<void> {
   const { host, rec, abort } = ctx;
@@ -21,7 +22,7 @@ export async function runCheapDirect(ctx: TurnContext): Promise<void> {
   const sub = await host.runSubagent(
     rec,
     {
-      description: taskText.slice(0, 40) || '便宜直做',
+      description: taskText !== '' ? taskText.slice(0, 40) : CHEAP_TASK_DESCRIPTION,
       prompt,
       role: 'executor',
       domain: plan.domain,

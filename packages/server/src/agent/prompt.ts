@@ -9,6 +9,7 @@ import {
   type ReadonlyPromptDef,
 } from '../prompts/registry.js';
 import { estimateTokens } from '../util/tokens.js';
+import { BUILTIN_PROMPT_SOURCE, UNKNOWN_ARCH } from './turn/notices.js';
 
 function readInstructionFile(file: string): string | undefined {
   try {
@@ -16,7 +17,8 @@ function readInstructionFile(file: string): string | undefined {
     const text = readFileSync(file, 'utf8');
     if (!text.trim()) return undefined;
     return text.length > 20_000 ? `${text.slice(0, 20_000)}\n…[已截断]` : text;
-  } catch {
+  } catch (err) {
+    console.warn(`[tandem] 读取指令文件失败 ${file}:`, (err as Error).message);
     return undefined;
   }
 }
@@ -82,7 +84,9 @@ function textOf(options: PromptOptions, key: string): string {
 }
 
 function sourceOf(options: PromptOptions, key: string): InjectionSource {
-  return options.prompts?.[key]?.source ?? 'builtin';
+  const source = options.prompts?.[key]?.source;
+  // 没有自定义覆盖时用的是内置提示词，来源标为内置。
+  return source !== undefined ? source : BUILTIN_PROMPT_SOURCE;
 }
 
 /** 构建系统提示的各个注入段落。 */
@@ -95,7 +99,7 @@ export function buildSystemPromptParts(
   const env = readonlyText('environment')
     .replace(/\{\{cwd\}\}/g, cwd)
     .replace(/\{\{platform\}\}/g, machine.platform)
-    .replace(/\{\{arch\}\}/g, machine.arch ?? '未知')
+    .replace(/\{\{arch\}\}/g, machine.arch !== undefined ? machine.arch : UNKNOWN_ARCH)
     .replace(/\{\{date\}\}/g, date)
     .replace(/\{\{git\}\}/g, machine.git ? '是' : '否');
 

@@ -10,9 +10,9 @@ import type {
   TurnRouteOverride,
   Usage,
 } from '@tandem/protocol';
-import { BUILTIN_NAMES, findCommandBody, parseSlashCommand } from '../agent/commands.js';
+import { BUILTIN_NAMES, findCommandBody, parseSlashCommand } from '../agent/index.js';
 import { isCommandLikeContent } from '@tandem/protocol';
-import { runTurn, type TurnResult } from '../agent/loop.js';
+import { runTurn, type TurnResult } from '../agent/index.js';
 import { estimateTokens } from '../util/tokens.js';
 import { planTurnRoute, routePlanInjection, routePlanText } from '../model-routing.js';
 import { completeText } from '../providers/index.js';

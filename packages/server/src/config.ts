@@ -25,12 +25,23 @@ import type {
 import { normalizeContextSettings } from './context-settings.js';
 import { normalizeDelegation, normalizeRoutingSettings } from './routing-settings.js';
 
+/** 上游请求的空闲超时（秒）：Host 配置缺省用它，工作站代理与内部单次请求也引用它。 */
+export const DEFAULT_IDLE_TIMEOUT_SEC = 180;
+
 export function tandemHome(): string {
   const fromEnv = process.env.TANDEM_HOME?.trim();
   return fromEnv ? path.resolve(fromEnv) : path.join(os.homedir(), '.tandem');
 }
 
 /** 是否用户的默认数据目录；测试/多实例目录不应占用默认端口。 */
+/** 补全 Host 配置里必须有值的字段：外部调用方可能只给 hostId 与 token。 */
+export function withHostDefaults(config: HostConfig): HostConfig {
+  return {
+    ...config,
+    idleTimeoutSec: config.idleTimeoutSec ?? DEFAULT_IDLE_TIMEOUT_SEC,
+  };
+}
+
 export function isDefaultHome(home: string): boolean {
   return path.resolve(home) === path.join(os.homedir(), '.tandem');
 }
@@ -75,7 +86,7 @@ export function loadHostConfig(home = tandemHome()): HostConfig {
     idleTimeoutSec:
       typeof existing?.idleTimeoutSec === 'number' && Number.isFinite(existing.idleTimeoutSec) && existing.idleTimeoutSec > 0
         ? existing.idleTimeoutSec
-        : 180,
+        : DEFAULT_IDLE_TIMEOUT_SEC,
     resumeOnRestart: existing?.resumeOnRestart === 'pause' ? 'pause' : 'auto',
     defaultDelegation: normalizeDelegation(existing?.defaultDelegation) ?? 'less',
     ...(existing?.voice && typeof existing.voice === 'object' ? { voice: existing.voice } : {}),

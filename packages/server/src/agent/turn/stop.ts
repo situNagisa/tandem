@@ -4,6 +4,7 @@ import type { ContentBlock, Message } from '@tandem/protocol';
 import type { TurnContext } from './context.js';
 import { looksLikeInvalidJson, noteInvalidOutput } from '../../model-routing.js';
 import { broadcastMessageEnd, broadcastMessageStart } from '../../host/commands.js';
+import { STOP_HOOK_NO_REASON } from './notices.js';
 
 export async function completeWithoutTools(
   ctx: TurnContext,
@@ -47,7 +48,7 @@ async function runStopHook(ctx: TurnContext): Promise<'continue' | 'pass'> {
         type: 'text',
         text: ctx.redact(
           `[Stop Hook 反馈] 用户配置的 Hook 要求继续处理：\n${
-            stop.feedback.join('\n\n') || '（Hook 未提供具体原因）'
+            stop.feedback.join('\n\n') !== '' ? stop.feedback.join('\n\n') : STOP_HOOK_NO_REASON
           }`,
         ),
       },

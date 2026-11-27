@@ -2,11 +2,18 @@
 // 产出与每个 tool_use 配对的 tool_result。
 import type { ContentBlock, HookEntry } from '@tandem/protocol';
 import type { Host } from '../../host.js';
-import type { SessionRecord } from '../../types.js';
+import type { SessionRecord, ToolContext, ToolResult } from '../../types.js';
 import { executeTool } from '../../tools/index.js';
 import { isReadOnlySubagentInput } from '../../tools/task.js';
 import { truncateMiddle } from '../../util/text.js';
 import { toolFinished, toolStarted } from '../../run-state.js';
+import {
+  AUTH_DENIED_TEXT,
+  EMPTY_TOOL_OUTPUT,
+  HOOK_BLOCKED_NO_REASON,
+  PLAN_APPROVED_TEXT,
+  PLAN_REVISE_TEXT,
+} from './notices.js';
 
 /** 这些工具之间没有副作用，可以并行执行。 */
 const PARALLEL_TOOLS = new Set(['Read', 'Glob', 'Grep']);
@@ -74,11 +81,14 @@ async function runOneTool(ctx: ToolRunContext, tool: ToolUse, signal: AbortSigna
     signal,
   });
   if (pre.blocked) {
+    const feedback = pre.feedback.join('\n');
     return [
       {
         type: 'tool_result',
         toolUseId: tool.id,
-        content: redact(`Hook 阻止了该工具调用：\n${pre.feedback.join('\n') || '（Hook 未提供原因）'}`),
+        content: redact(
+          `Hook 阻止了该工具调用：\n${feedback !== '' ? feedback : HOOK_BLOCKED_NO_REASON}`,
+        ),
         isError: true,
       },
     ];
@@ -91,13 +101,16 @@ async function runOneTool(ctx: ToolRunContext, tool: ToolUse, signal: AbortSigna
         ? (tool.input as Record<string, unknown>).plan
         : '';
     const decision = await host.requestPlanApproval(rec, planArg, tool.id, signal);
+    const reason = decision.reason;
     return [
       {
         type: 'tool_result',
         toolUseId: tool.id,
         content: decision.allowed
-          ? decision.reason ?? '计划已获批准，请开始执行。'
-          : `计划未获批准：${decision.reason ?? '用户要求继续完善计划'}`,
+          ? reason !== undefined
+            ? reason
+            : PLAN_APPROVED_TEXT
+          : `计划未获批准：${reason !== undefined ? reason : PLAN_REVISE_TEXT}`,
         ...(decision.allowed ? {} : { isError: true }),
       },
     ];
@@ -109,7 +122,7 @@ async function runOneTool(ctx: ToolRunContext, tool: ToolUse, signal: AbortSigna
       {
         type: 'tool_result',
         toolUseId: tool.id,
-        content: redact(auth.reason ?? '操作被拒绝'),
+        content: redact(auth.reason !== undefined ? auth.reason : AUTH_DENIED_TEXT),
         isError: true,
       },
     ];
@@ -131,10 +144,15 @@ type ToolCallOutcome =
   | { interrupted: true }
   | { interrupted: false; res: Awaited<ReturnType<typeof executeTool>> };
 
-/** 执行已经通过审批的工具（MCP 工具走对应服务器，其余走本地实现）。 */
-async function callTool(ctx: ToolRunContext, tool: ToolUse, signal: AbortSignal): Promise<ToolCallOutcome> {
-  const { host, rec, redact } = ctx;
-  const toolCtx = {
+/** 工具的运行环境：正常执行与 Host 重启后的只读重放共用这一份。 */
+export function toolContextFor(
+  host: Host,
+  rec: SessionRecord,
+  tool: ToolUse,
+  signal: AbortSignal,
+  redact: (text: string) => string,
+): ToolContext {
+  return {
     cwd: rec.cwd,
     session: rec,
     env: host.env,
@@ -169,13 +187,31 @@ async function callTool(ctx: ToolRunContext, tool: ToolUse, signal: AbortSignal)
     snapshot: (absPath: string, before: Buffer | undefined) => host.snapshotForCheckpoint(rec, absPath, before),
     redact,
   };
-  const def = host.toolDefinition(tool.name, rec.cwd);
+}
+
+/** 执行工具：MCP 工具走对应服务器；定义缺失的 mcp__ 工具按错误结果返回，不落回本地实现。 */
+export async function runToolCall(
+  host: Host,
+  rec: SessionRecord,
+  tool: ToolUse,
+  toolCtx: ToolContext,
+  signal: AbortSignal,
+): Promise<ToolResult> {
+  if (tool.name.startsWith('mcp__')) {
+    const mcp = host.toolDefinition(tool.name, rec.cwd)?.mcp;
+    if (!mcp) {
+      return { content: `MCP 工具 ${tool.name} 没有可用的服务器定义（会话 ${rec.id}）`, isError: true };
+    }
+    return host.mcp.callTool(mcp.server, mcp.tool, tool.input, signal);
+  }
+  return executeTool(tool.name, tool.input, toolCtx);
+}
+
+/** 执行已经通过审批的工具；被中断时工具抛 AbortError，按「用户中断」处理。 */
+async function callTool(ctx: ToolRunContext, tool: ToolUse, signal: AbortSignal): Promise<ToolCallOutcome> {
+  const toolCtx = toolContextFor(ctx.host, ctx.rec, tool, signal, ctx.redact);
   try {
-    const res =
-      def?.mcp && tool.name.startsWith('mcp__')
-        ? await host.mcp.callTool(def.mcp.server, def.mcp.tool, tool.input, signal)
-        : await executeTool(tool.name, tool.input, toolCtx);
-    return { interrupted: false, res };
+    return { interrupted: false, res: await runToolCall(ctx.host, ctx.rec, tool, toolCtx, signal) };
   } catch (err) {
     // 被中断时工具可能直接抛 AbortError：补一条「用户中断」结果，保持历史有效
     if (signal.aborted) return { interrupted: true };
@@ -192,7 +228,7 @@ async function recordToolResult(
   signal: AbortSignal,
 ): Promise<ContentBlock[]> {
   const { host, rec, hookEntries, redact } = ctx;
-  let content = redact(truncateMiddle(res.content || '(无输出)'));
+  let content = redact(truncateMiddle(res.content !== '' ? res.content : EMPTY_TOOL_OUTPUT));
   const post = await host.runHooks(rec, hookEntries, 'PostToolUse', {
     toolName: tool.name,
     toolInput: tool.input,

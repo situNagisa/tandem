@@ -24,7 +24,7 @@ export interface TurnResult {
 }
 
 export interface TurnOptions {
-  /** 子代理会话里不再暴露 Task，防止递归。 */
+  /** 子代理会话里不暴露 Task，防止递归。 */
   allowTask?: boolean;
   /** Host 重启后的续跑：补完悬空 tool_use（重新请求审批/只读重放）后继续。 */
   resume?: { pendingPermissions: PermissionRequest[] };
@@ -34,7 +34,7 @@ export interface TurnOptions {
   routePlan?: RoutePlan;
 }
 
-export interface TurnContext {
+export interface TurnRun {
   host: Host;
   rec: SessionRecord;
   rt: SessionRuntime;
@@ -47,12 +47,8 @@ export interface TurnContext {
   routePlan?: RoutePlan;
   mainRole?: RouteRole;
   turnMessageId?: string;
-  tools: ToolDefinition[];
-  hookEntries: HookEntry[];
   /** 本项目 + 全局 secrets 的打码函数：工具输出、Hook 反馈、模型请求都经过它。 */
   redact: (text: string) => string;
-  /** 本轮的 SessionStart 与 UserPromptSubmit hook 附加上下文。 */
-  promptHookContext: string;
 
   // 本轮累计量
   reason: 'done' | 'interrupted' | 'error';
@@ -73,12 +69,16 @@ export interface TurnContext {
   stopHookAttempts: number;
 }
 
-/** 建立一轮的上下文：运行时状态、运行意图、工具与 Hook、SessionStart 与附加上下文。 */
-export async function beginTurn(
-  host: Host,
-  rec: SessionRecord,
-  options: TurnOptions,
-): Promise<TurnContext> {
+/** 本轮使用的工具、Hook 与打码函数；由 prepareTurn 在 try 内补齐。 */
+export interface TurnContext extends TurnRun {
+  tools: ToolDefinition[];
+  hookEntries: HookEntry[];
+  /** 本轮的 SessionStart 与 UserPromptSubmit hook 附加上下文。 */
+  promptHookContext: string;
+}
+
+/** 进入一轮：运行时状态与本轮累计量。运行意图、工具与 Hook、SessionStart 在 prepareTurn 里做。 */
+export function startTurn(host: Host, rec: SessionRecord, options: TurnOptions): TurnRun {
   const rt = host.ensureRuntime(rec.id);
   const entryStatus = rec.status;
   rt.running = true;
@@ -92,8 +92,39 @@ export async function beginTurn(
   const routingSettings = rec.autoRoute ? routingSettingsOf(host) : undefined;
   const routePlan = options.routePlan;
   const mainRole: RouteRole | undefined = routePlan?.mode === 'division' ? 'planner' : undefined;
-  // 运行意图落盘：Host 崩溃/重启后据此续跑；trigger 为当前轮的用户消息
   const turnMessageId = options.turnMessageId ?? turnsOf(rec.messages).at(-1)?.id;
+  const redact = host.secrets.redactorFor(rec.cwd);
+  return {
+    host,
+    rec,
+    rt,
+    options,
+    abort,
+    entryStatus,
+    allowTask,
+    routingSettings,
+    routePlan,
+    mainRole,
+    turnMessageId,
+    redact,
+    reason: 'done',
+    loopCompleted: false,
+    effortDropped: undefined,
+    effortNoticeShown: false,
+    limitCorrected: undefined,
+    autoCompacts: 0,
+    handoffs: 0,
+    turnHadToolFailure: false,
+    judgedDifficulty: undefined,
+    judgeAttempted: false,
+    stopHookAttempts: 0,
+  };
+}
+
+/** 一轮的准备：运行意图落盘、工具与 Hook、SessionStart 与附加上下文（在收尾范围内执行）。 */
+export async function prepareTurn(run: TurnRun): Promise<TurnContext> {
+  const { host, rec, rt, options, abort, allowTask, turnMessageId, redact } = run;
+  // 运行意图落盘：Host 崩溃/重启后据此续跑；trigger 为当前轮的用户消息
   startRun(host, rec, turnMessageId);
   rt.turnMessageId = turnMessageId;
 
@@ -101,7 +132,6 @@ export async function beginTurn(
   await host.mcp.prepare(rec.cwd).catch(() => {});
   const tools = host.toolDefinitions(rec, allowTask);
   const hookEntries = host.hooks.entriesForRun(rec.cwd);
-  const redact = host.secrets.redactorFor(rec.cwd);
 
   // SessionStart：每个会话首次运行时执行一次，stdout/JSON 作为附加上下文
   let sessionStartContext = '';
@@ -118,32 +148,5 @@ export async function beginTurn(
   );
   delete rt.pendingHookContext;
 
-  return {
-    host,
-    rec,
-    rt,
-    options,
-    abort,
-    entryStatus,
-    allowTask,
-    routingSettings,
-    routePlan,
-    mainRole,
-    turnMessageId,
-    tools,
-    hookEntries,
-    redact,
-    promptHookContext,
-    reason: 'done',
-    loopCompleted: false,
-    effortDropped: undefined,
-    effortNoticeShown: false,
-    limitCorrected: undefined,
-    autoCompacts: 0,
-    handoffs: 0,
-    turnHadToolFailure: false,
-    judgedDifficulty: undefined,
-    judgeAttempted: false,
-    stopHookAttempts: 0,
-  };
+  return Object.assign(run, { tools, hookEntries, promptHookContext }) as TurnContext;
 }

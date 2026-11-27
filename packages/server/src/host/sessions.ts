@@ -23,7 +23,7 @@ import type {
 import { effectiveProfile, saveHostSettings } from '../config.js';
 import { normalizeContextSettings } from '../context-settings.js';
 import { contextWindowForModel } from '../context.js';
-import { recoverAfterRestart as recoverRuns, resumeSession } from '../agent/resume.js';
+import { recoverAfterRestart as recoverRuns, resumeSession } from '../agent/index.js';
 import { createWorktree, gitRepoRoot, removeWorktree, worktreeCleanliness } from '../worktree.js';
 import { errorMessage } from '../util/text.js';
 import { expandHome } from '../util/path.js';

@@ -12,6 +12,7 @@ import { routingSettingsOf, recordRouteSavings } from '../../model-routing.js';
 import { broadcastMessageEnd, broadcastMessageStart } from '../../host/commands.js';
 import { deliverSteerMessages } from '../../host/turns.js';
 import { noteMessageCompleted } from '../../run-state.js';
+import { pendingSteerIndex } from './steer.js';
 import { requestTiming } from '../timing.js';
 
 /** 请求结束后的落账与下发；`continue` 表示本轮继续下一步，`break` 表示结束本轮。 */
@@ -31,7 +32,13 @@ export async function settleResponse(
   // 助手消息里可能只剩没有签名的思考块：发给上游时会被跳过，前后两条用户消息按既有
   // 逻辑合并成一条（模型同时看到未得到回答的上一条和新消息），不加任何占位。
   const truncated = !!result && truncatedByLimit(result.stopReason);
-  const truncatedMaxTokens = truncated ? (result!.maxTokens ?? target.outputLimit.maxOutputTokens) : 0;
+  // 上游报告了这次的实际上限就用它；没报告的按请求里带的输出上限解释（截断就发生在那里）。
+  const reportedMax = result?.maxTokens;
+  const truncatedMaxTokens = truncated
+    ? reportedMax !== undefined
+      ? reportedMax
+      : target.outputLimit.maxOutputTokens
+    : 0;
   const truncatedPartial = truncated
     ? assistant.content.some((b) => (b.type === 'text' && b.text.trim()) || b.type === 'tool_use')
     : false;
@@ -48,7 +55,7 @@ export async function settleResponse(
       assistant.content.some((b) => b.type === 'tool_use') ? 'tools' : 'model',
     );
   }
-  // 「立即插队」中断了这一步：上游可能把已发出的片段当成完整响应，也不再执行它的工具调用；
+  // 「立即插队」中断了这一步：上游可能把已发出的片段当成完整响应，它的工具调用不执行；
   // 已产生的内容保留，送达插队消息后在同一轮里继续（CONV-13）
   if (step.cancelled() && !abort.signal.aborted) {
     closeOrphanedSteer(ctx, assistant);
@@ -209,7 +216,7 @@ function closeOrphanedSteer(ctx: TurnContext, assistant: Message): void {
       isError: true,
     })),
   );
-  const pendingIndex = ctx.rec.messages.findIndex((message) => message.delivery === 'pending-steer');
+  const pendingIndex = pendingSteerIndex(ctx.rec);
   if (pendingIndex >= 0) ctx.rec.messages.splice(pendingIndex, 0, orphanMessage);
   else ctx.rec.messages.push(orphanMessage);
   broadcastMessageStart(ctx.host, ctx.rec, orphanMessage);

@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ContentBlock, Usage, WorkspaceModelProxyEvent, WorkspaceModelProxyInput } from '@tandem/protocol';
-import { effectiveProfile, writePrivateFile } from '../config.js';
+import { DEFAULT_IDLE_TIMEOUT_SEC, effectiveProfile, writePrivateFile } from '../config.js';
 import { streamChat } from '../providers/index.js';
 import type { ProviderRateLimit } from '../providers/types.js';
 import {
@@ -249,7 +249,7 @@ export async function streamAccountModel(
         })),
         blocks,
         signal,
-        idleTimeoutSec: input.idleTimeoutSec ?? 180,
+        idleTimeoutSec: input.idleTimeoutSec ?? DEFAULT_IDLE_TIMEOUT_SEC,
         maxOutputTokens: input.maxOutputTokens ?? input.maxTokens,
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.longContext ? { longContext: true } : {}),
