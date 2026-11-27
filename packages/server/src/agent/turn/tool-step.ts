@@ -12,6 +12,7 @@ import { deliverSteerMessages } from '../../host/turns.js';
 import { noteMessageCompleted } from '../../run-state.js';
 import { toolTiming } from '../timing.js';
 import { hasPendingSteer, pendingSteerIndex } from './steer.js';
+import { TOOL_NOT_EXECUTED } from './notices.js';
 
 export async function runToolStep(
   ctx: TurnContext,
@@ -72,16 +73,19 @@ function pairToolResults(
       .filter((block): block is Extract<ContentBlock, { type: 'tool_result' }> => block.type === 'tool_result')
       .map((block) => [block.toolUseId, block]),
   );
-  return toolUses.map(
-    (tool) =>
-      deletedTaskResults.get(tool.id) ??
-      executedById.get(tool.id) ?? {
-        type: 'tool_result',
-        toolUseId: tool.id,
-        content: '工具未执行',
-        isError: true,
-      },
-  );
+  return toolUses.map((tool) => pairedResult(tool, deletedTaskResults, executedById));
+}
+
+function pairedResult(
+  tool: ToolUse,
+  deletedTaskResults: Map<string, ContentBlock>,
+  executedById: Map<string, ContentBlock>,
+): ContentBlock {
+  const deleted = deletedTaskResults.get(tool.id);
+  if (deleted !== undefined) return deleted;
+  const executed = executedById.get(tool.id);
+  if (executed !== undefined) return executed;
+  return { type: 'tool_result', toolUseId: tool.id, content: TOOL_NOT_EXECUTED, isError: true };
 }
 
 function appendToolMessage(

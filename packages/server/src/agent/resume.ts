@@ -7,6 +7,12 @@ import type { SessionRecord } from '../types.js';
 import { runTurn } from './loop.js';
 import { toolContextFor, runToolCall } from './turn/tools.js';
 import { isPendingSteer } from './turn/steer.js';
+import {
+  EMPTY_TOOL_OUTPUT,
+  HOOK_BLOCKED_NO_REASON,
+  PLAN_REVISE_TEXT,
+  RESTART_DENIED_TEXT,
+} from './turn/notices.js';
 import { errorMessage, truncateMiddle } from '../util/text.js';
 import { noteMessageCompleted, setAssistantMessage } from '../run-state.js';
 import { broadcastMessageEnd, broadcastMessageStart } from '../host/commands.js';
@@ -189,7 +195,10 @@ export async function replayUnfinishedTools(
         results.push({
           type: 'tool_result',
           toolUseId: tool.id,
-          content: decision.reason?.trim() || 'Host 重启后审批被拒绝',
+          content:
+            decision.reason !== undefined && decision.reason.trim() !== ''
+              ? decision.reason.trim()
+              : RESTART_DENIED_TEXT,
           isError: true,
         });
         continue;
@@ -243,7 +252,7 @@ function handleRestoredPlan(
       {
         type: 'tool_result',
         toolUseId,
-        content: `计划未获批准：${reason ?? '用户要求继续完善计划'}`,
+        content: `计划未获批准：${reason !== undefined ? reason : PLAN_REVISE_TEXT}`,
         isError: true,
       },
     ];
@@ -287,7 +296,11 @@ async function runRecoveredTool(
       {
         type: 'tool_result',
         toolUseId: tool.id,
-        content: redact(`Hook 阻止了该工具调用：\n${pre.feedback.join('\n') || '（Hook 未提供原因）'}`),
+        content: redact(
+          `Hook 阻止了该工具调用：\n${
+            pre.feedback.join('\n') !== '' ? pre.feedback.join('\n') : HOOK_BLOCKED_NO_REASON
+          }`,
+        ),
         isError: true,
       },
     ];
@@ -298,7 +311,7 @@ async function runRecoveredTool(
   let images: ContentBlock[] | undefined;
   try {
     const res = await runToolCall(host, rec, tool, toolCtx, signal);
-    content = redact(truncateMiddle(res.content || '(无输出)'));
+    content = redact(truncateMiddle(res.content !== '' ? res.content : EMPTY_TOOL_OUTPUT));
     isError = !!res.isError;
     images = res.images;
   } catch (err) {
