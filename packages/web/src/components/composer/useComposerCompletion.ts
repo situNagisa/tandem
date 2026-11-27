@@ -155,8 +155,9 @@ export function useComposerCompletion({
       })
       return
     }
-    const insertion = `${item.value}${item.isDir ? '/' : ''} `
-    registerToken(insertion.trim())
+    const insertion =
+      item.kind === 'slash' ? `/${item.value} ` : `${item.value}${item.isDir ? '/' : ''} `
+    if (item.kind === 'file') registerToken(insertion.trim())
     const next = before + insertion + after
     setText(next)
     setCompletion(null)
