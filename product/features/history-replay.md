@@ -19,3 +19,5 @@
 - **CONV-25** 对话历史里的每个工具调用都有与它配对的结果，包括被中断、被截断、执行失败的。
 
 自由：各上游的转换细节、内部存储格式。
+
+验收测试：packages/server/test/history-replay.acceptance.test.ts

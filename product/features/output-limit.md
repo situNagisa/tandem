@@ -16,3 +16,5 @@
 - **CONV-21** 被截断的回复里的工具调用不执行；该工具调用得到「输出被截断，未执行」的结果，对话历史保持有效，用户之后再发的消息能正常处理。
 
 自由：输出上限的显示位置与样式、默认值的来源标注方式、错误行的措辞与样式。
+
+验收测试：packages/server/test/output-limit.acceptance.test.ts、[MODEL-18]、[MODEL-19]、[MODEL-20]、[CONV-20]、[CONV-21]
