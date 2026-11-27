@@ -209,6 +209,10 @@ function normalizeRecord(raw: SessionRecord): SessionRecord {
   } else {
     delete rec.pendingQueue;
   }
+  // 「立即发送」取出的那一条：单独落盘，恢复时仍优先发出。
+  const priority = normalizeQueuedList(raw.pendingPriority === undefined ? [] : [raw.pendingPriority]);
+  if (priority[0]) rec.pendingPriority = priority[0];
+  else delete rec.pendingPriority;
   if (raw.resumePaused === true) rec.resumePaused = true;
   else delete rec.resumePaused;
   return rec;

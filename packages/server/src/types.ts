@@ -151,6 +151,8 @@ export interface SessionRecord extends Session {
   runState?: RunState;
   /** 运行中收到的排队消息（落盘）：不在对话里，本轮结束后各自成一轮发出。 */
   pendingQueue?: QueuedUserInput[];
+  /** 「立即发送」取出的排队消息（落盘）：重启后仍优先于其它排队消息发出。 */
+  pendingPriority?: QueuedUserInput;
   /** Host 重启后按设置暂停，等待用户确认继续（随 SessionSummary 下发）。 */
   resumePaused?: boolean;
   /** 评测运行创建的内部会话：从会话列表隐藏，运行结束后删除。 */
@@ -245,8 +247,6 @@ export interface SessionRuntime {
   stepAbort?: AbortController;
   /** 「立即插队」已请求：下一步开始前先送达待送达的插队消息。 */
   steerRequested?: boolean;
-  /** 上一轮结束时刻：紧接着按下的 Enter 仍按插队处理（用户按下时模型还在收尾）。 */
-  lastTurnEndAt?: number;
   pending: Map<string, PendingPermission>;
   deleted: boolean;
   /** 本轮检查点：Write/Edit 执行前把文件原内容快照进去。 */

@@ -12,6 +12,7 @@ import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
 import { streamChat } from '../providers/index.js';
 import { maxOutputTokensFor } from '../providers/capabilities.js';
+import { upstreamModelFor } from '../config.js';
 import { truncatedByLimit } from '../providers/output-limit.js';
 import { executeTool } from '../tools/index.js';
 import { isReadOnlySubagentInput } from '../tools/task.js';
@@ -395,7 +396,7 @@ export async function runTurn(
         });
         if (compacted) {
           autoCompacts += 1;
-          rec.messages = compacted.messages;
+          rec.messages = preservePendingSteers(rec, compacted.messages);
           host.observeBudgets(rec);
           host.store.markDirty(rec.id, true);
           host.broadcastSnapshot(rec);
@@ -476,7 +477,10 @@ export async function runTurn(
                         candidate.profile.kind,
                         model,
                         candidate.profile.modelCapabilities,
-                        candidate.profile.reportedLimits?.[model],
+                        // 上报值按上游 id 存（拉取列表里的 id）；有映射时模型名查不到就查上游 id。
+                        candidate.profile.reportedLimits?.[model] ??
+                          candidate.profile.reportedLimits?.[upstreamModelFor(candidate.profile, model)],
+                        upstreamModelFor(candidate.profile, model),
                       ).maxOutputTokens,
                       effort: rec.effort,
                       ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
@@ -588,7 +592,7 @@ export async function runTurn(
             }).catch(() => undefined);
             if (!compacted) throw err;
             autoCompacts += 1;
-            rec.messages = [...compacted.messages, ...tail];
+            rec.messages = preservePendingSteers(rec, [...compacted.messages, ...tail]);
             assistant.content.length = 0;
             host.observeBudgets(rec);
             host.store.markDirty(rec.id, true);
@@ -1140,7 +1144,6 @@ export async function runTurn(
   } finally {
     if (errorText) errorText = redact(errorText);
     rt.running = false;
-    rt.lastTurnEndAt = Date.now();
     rt.abort = undefined;
     rt.stepAbort = undefined;
     rt.steerRequested = false;
@@ -1184,6 +1187,16 @@ function hasPendingSteer(rec: SessionRecord): boolean {
 /** 合并请求用的历史：待送达的插队消息不进请求（送达后才带上）。 */
 function requestHistory(messages: Message[]): Message[] {
   return messages.filter((message) => message.delivery !== 'pending-steer');
+}
+
+/**
+ * 压缩只作用于参与请求的历史；待送达的插队消息不参与压缩，
+ * 压缩结果落回时原样接回末尾（保持发送顺序与 delivery 标记）。
+ */
+function preservePendingSteers(rec: SessionRecord, rebuilt: Message[]): Message[] {
+  const pending = rec.messages.filter((message) => message.delivery === 'pending-steer');
+  if (pending.length === 0) return rebuilt;
+  return [...rebuilt.filter((message) => message.delivery !== 'pending-steer'), ...pending];
 }
 
 /** 本轮已执行的工具调用数（自动路由的工具深度信号）。 */

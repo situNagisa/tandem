@@ -44,6 +44,25 @@ export async function recoverAfterRestart(host: Host): Promise<void> {
       console.warn(`[tandem] 恢复会话 ${rec.id} 失败:`, errorMessage(err));
     });
   }
+
+  // 没有未完成回合、但有待送达消息的会话：排队消息与插队消息属于会话本身，
+  // 启动后按顺序发出（先「立即发送」，再插队，最后排队）；单个会话失败不影响其它会话。
+  const pending = host.store
+    .list()
+    .filter((rec) => !rec.wikiRun && !rec.runState)
+    .filter(
+      (rec) =>
+        !!rec.pendingPriority ||
+        (rec.pendingQueue?.length ?? 0) > 0 ||
+        rec.messages.some((message) => message.role === 'user' && message.delivery === 'pending-steer'),
+    );
+  for (const rec of pending) {
+    try {
+      await host.drainQueue(rec.id);
+    } catch (err) {
+      console.warn(`[tandem] 恢复会话 ${rec.id} 的待送达消息失败:`, errorMessage(err));
+    }
+  }
 }
 
 /** 恢复一个中断的会话；也用于用户手动点击「继续运行」。 */

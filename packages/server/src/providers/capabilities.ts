@@ -343,6 +343,8 @@ export function applyModelCapabilities(
   kind: ProviderKind,
   overrides?: Record<string, ModelCapabilities>,
   provider?: ModelCapabilities,
+  /** 映射后的上游 id：官方表按它兜底查（见 maxOutputTokensFor）。 */
+  upstreamModel?: string,
 ): ModelInfo {
   const builtin = builtinCapabilities(kind, info.id);
   const override = overrideFor(overrides, info.id);
@@ -371,7 +373,7 @@ export function applyModelCapabilities(
   const contextNote = override?.contextNote ?? provider?.contextNote ?? builtin.contextNote;
   if (contextNote !== undefined) info.contextNote = contextNote;
   // 单次输出上限：覆盖 > provider 上报 > 官方表 > 默认值；与思考档位无关（MODEL-17/20）。
-  const limit = maxOutputTokensFor(kind, info.id, overrides, info.maxOutputTokens);
+  const limit = maxOutputTokensFor(kind, info.id, overrides, info.maxOutputTokens, upstreamModel);
   info.maxOutputTokens = limit.maxOutputTokens;
   info.maxOutputTokensSource = limit.source;
   return info;
@@ -455,6 +457,11 @@ export function maxOutputTokensFor(
   model: string,
   overrides?: Record<string, ModelCapabilities>,
   providerMax?: number,
+  /**
+   * 映射后的上游 id（见 MODEL-13）。中转后的真实型号由上游决定能力，例如会话里的
+   * deepseek-v4-pro 实际跑的是 claude-opus-4-8，官方上限要按上游 id 查。
+   */
+  upstreamModel?: string,
 ): { maxOutputTokens: number; source: MaxOutputTokensSource } {
   const override = overrideFor(overrides, model)?.maxOutputTokens;
   if (typeof override === 'number' && Number.isInteger(override) && override > 0) {
@@ -463,7 +470,7 @@ export function maxOutputTokensFor(
   if (typeof providerMax === 'number' && Number.isInteger(providerMax) && providerMax > 0) {
     return { maxOutputTokens: providerMax, source: 'provider' };
   }
-  const official = officialMaxOutputTokens(model);
+  const official = officialMaxOutputTokens(model) ?? (upstreamModel ? officialMaxOutputTokens(upstreamModel) : undefined);
   if (official !== undefined) return { maxOutputTokens: official, source: 'official' };
   return { maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS, source: 'default' };
 }
