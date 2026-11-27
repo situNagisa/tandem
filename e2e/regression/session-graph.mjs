@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'session-graph'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [59, 132, 133, 133.5, 134, 135, 136, 137, 138, 139, 140, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201]
+export const order = [59, 132, 133, 133.5, 134, 135, 136, 137, 138, 139, 140, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202]
 
 export function register(checks, ctx) {
   const {
@@ -2003,5 +2003,46 @@ desktop('反馈2236#02：会话图方向按钮切换最新在上/下，刷新、
         { timeout: 5_000 },
       )
       await page.evaluate(() => localStorage.removeItem('tandem.graphDirection.v1'))
+    })
+
+desktop('会话图卡片滚动后能看到并点到更早的轮', async (page) => {
+      await openSession(page, 'long')
+      if (!(await page.locator('[data-group]').count())) {
+        await page.getByRole('button', { name: '切换信息面板' }).first().click()
+      }
+      const card = page.locator('[data-group="graph"]').first()
+      await card.waitFor({ state: 'visible', timeout: 15_000 })
+      const scroller = card.locator('[data-graph-height]').first()
+      await scroller.waitFor({ state: 'attached', timeout: 15_000 })
+      // 40 轮的会话图高度封顶 12 行、内部可滚动；默认最新在上，最早的第 1 轮在最下面。
+      const scrollState = await scroller.evaluate((el) => ({
+        client: el.clientHeight,
+        scroll: el.scrollHeight,
+      }))
+      assert.ok(scrollState.scroll > scrollState.client, '长会话的会话图卡片不能滚动')
+
+      await scroller.evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+      })
+      const first = card.locator('[data-graph-turn-id="u1"]')
+      await first.waitFor({ state: 'attached', timeout: 5_000 })
+      const [nodeBox, cardBox] = await Promise.all([first.boundingBox(), scroller.boundingBox()])
+      assert.ok(nodeBox && cardBox, '第 1 轮节点没有布局')
+      assert.ok(
+        nodeBox.y >= cardBox.y - 1 && nodeBox.y + nodeBox.height <= cardBox.y + cardBox.height + 1,
+        `第 1 轮节点不在卡片可视范围内：节点 ${nodeBox.y}~${nodeBox.y + nodeBox.height}，卡片 ${cardBox.y}~${cardBox.y + cardBox.height}`,
+      )
+
+      await first.click()
+      await page.waitForFunction(
+        () => {
+          const el = document.querySelector('[data-message-id="u1"]')
+          if (!el) return false
+          const rect = el.getBoundingClientRect()
+          return rect.bottom > 0 && rect.top < window.innerHeight
+        },
+        null,
+        { timeout: 12_000 },
+      )
     })
 }
