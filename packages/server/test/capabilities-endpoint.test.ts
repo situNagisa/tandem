@@ -1,8 +1,10 @@
 // 能力接口（GET /api/models/capabilities）的来源：
-// - 思考档位、上下文窗口等：上游模型列表里有这个模型就用列表项（模型列表已按当前分组覆盖解析过），
+// - 思考档位：上游模型列表里有这个模型就用列表项（模型列表已按当前分组覆盖解析过），
 //   找不到或列表不可用时用内置能力表；分组的覆盖优先于两者。
-// - 单次输出上限（maxOutputTokens / maxOutputTokensSource / officialMaxOutputTokens）：只来自分组设置
-//   或官方模型表（packages/server/src/model/ 的唯一入口），上游列表项里的 max_tokens 不影响。
+// - 上下文长度（contextWindow / contextWindowSource / officialContextWindow / longContext）：只来自分组
+//   设置或官方模型表（packages/server/src/model/ 的唯一入口），上游列表项里的上下文字段不影响。
+// - 单次输出上限（maxOutputTokens / maxOutputTokensSource / officialMaxOutputTokens）：同样只来自分组设置
+//   或官方模型表，上游列表项里的 max_tokens 不影响。
 //
 // 只通过公开入口断言：Host + REST（app.inject）、本地回环假上游、临时 TANDEM_HOME。
 import assert from 'node:assert/strict';
@@ -22,6 +24,7 @@ type FixtureModel = {
   input: number;
   output: number;
   maxOutputTokens?: number;
+  contextWindow?: number;
 };
 
 /** 写一份 version 2 的官方模型表（单厂商），Host 构造时载入。 */
@@ -150,9 +153,9 @@ async function capabilities(fixture: Fixture, model: string): Promise<ModelInfo>
 
 const OPUS = 'claude-opus-5-5';
 
-// ---------- 列表里有这个模型：用列表项 ----------
+// ---------- 上下文长度只来自官方模型表或分组设置 ----------
 
-test('模型列表里有这个模型：上下文窗口与显示名用列表项（上游声明的值）', async () => {
+test('模型列表里的上下文字段不影响上下文长度，显示名仍用列表项', async () => {
   await withFixture(
     {
       label: 'listed',
@@ -172,41 +175,60 @@ test('模型列表里有这个模型：上下文窗口与显示名用列表项�
     async (fixture) => {
       const info = await capabilities(fixture, OPUS);
       assert.equal(info.displayName, 'Opus 5.5（上游声明）', '显示名没有用上游列表项的值');
-      assert.equal(info.contextWindow, 500_000, '上下文窗口没有用上游声明的值');
-      assert.equal(info.longContext?.default, false, '声明窗口不足 1M 时不应默认按 1M 计');
+      assert.equal(Object.hasOwn(info, 'contextWindow'), false, '上游列表的上下文字段不应成为来源');
+      assert.equal(Object.hasOwn(info, 'longContext'), false);
     },
   );
 });
 
-test('模型列表里有这个模型：分组覆盖优先于列表项与内置表', async () => {
+test('官方模型表里有这个模型：上下文长度与来源取官方值', async () => {
+  await withFixture(
+    {
+      label: 'official',
+      model: OPUS,
+      models: [{ model: OPUS, input: 1, output: 2, contextWindow: 400_000 }],
+    },
+    async (fixture) => {
+      const info = await capabilities(fixture, OPUS);
+      assert.equal(info.contextWindow, 400_000);
+      assert.equal(info.contextWindowSource, 'official');
+      assert.equal(info.officialContextWindow, 400_000);
+      assert.deepEqual(info.longContext, {});
+    },
+  );
+});
+
+test('分组覆盖优先于官方模型表', async () => {
   await withFixture(
     {
       label: 'override',
       model: OPUS,
-      modelsList: {
-        data: [{ id: OPUS, type: 'model', max_input_tokens: 500_000 }],
-        has_more: false,
-      },
+      models: [{ model: OPUS, input: 1, output: 2, contextWindow: 400_000 }],
       groupCapabilities: { [OPUS]: { contextWindow: 300_000 } },
     },
     async (fixture) => {
       const info = await capabilities(fixture, OPUS);
-      assert.equal(info.contextWindow, 300_000, '分组设置没有覆盖列表项声明的窗口');
+      assert.equal(info.contextWindow, 300_000, '分组设置没有覆盖官方值');
+      assert.equal(info.contextWindowSource, 'group');
+      assert.equal(info.officialContextWindow, 400_000);
     },
   );
 });
 
-// ---------- 列表不可用：用内置能力 ----------
+// ---------- 列表不可用：用官方模型表与内置思考档位 ----------
 
-test('模型列表不可用：返回内置能力', async () => {
-  await withFixture({ label: 'builtin', model: OPUS }, async (fixture) => {
-    const builtin = builtinCapabilities('anthropic', OPUS);
-    const info = await capabilities(fixture, OPUS);
-    assert.equal(info.contextWindow, builtin.contextWindow, '列表不可用时没有用内置上下文窗口');
-    assert.deepEqual(info.efforts, builtin.efforts, '列表不可用时没有用内置思考档位');
-    assert.equal(info.defaultEffort, builtin.defaultEffort);
-    assert.equal(info.displayName, undefined, '列表不可用时不应有列表项的显示名');
-  });
+test('模型列表不可用：上下文长度用官方模型表，思考档位用内置能力', async () => {
+  await withFixture(
+    { label: 'builtin', model: OPUS, models: [{ model: OPUS, input: 1, output: 2, contextWindow: 200_000 }] },
+    async (fixture) => {
+      const builtin = builtinCapabilities('anthropic', OPUS);
+      const info = await capabilities(fixture, OPUS);
+      assert.equal(info.contextWindow, 200_000, '列表不可用时没有用官方模型表的上下文长度');
+      assert.deepEqual(info.efforts, builtin.efforts, '列表不可用时没有用内置思考档位');
+      assert.equal(info.defaultEffort, builtin.defaultEffort);
+      assert.equal(info.displayName, undefined, '列表不可用时不应有列表项的显示名');
+    },
+  );
 });
 
 // ---------- 输出上限只来自分组设置或官方模型表 ----------

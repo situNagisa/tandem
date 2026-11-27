@@ -36,6 +36,9 @@ function fakeHost(
     baseUrl: 'http://127.0.0.1:1',
     models: ['strong', 'cheap', 'kimi', 'mid'],
     defaultModel: 'strong',
+    modelCapabilities: Object.fromEntries(
+      ['strong', 'cheap', 'kimi', 'mid'].map((model) => [model, { contextWindow: 200_000 }]),
+    ),
     price,
     createdAt: 0,
   };

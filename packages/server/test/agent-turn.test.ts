@@ -122,6 +122,7 @@ async function withFixture(
       apiKey: 'sk-account',
       models: [MODEL],
       defaultModel: MODEL,
+      modelCapabilities: { [MODEL]: { contextWindow: 200_000 } },
     } as unknown as ProfileInput);
     await run(host, baseUrl, captured, cwd);
   } finally {

@@ -153,6 +153,7 @@ test('默认规则解析 Anthropic 文档的 Markdown 价格表：缓存写 5m/1
         cacheWrite1h: 8,
         cacheRead: 0.2,
         maxOutputTokens: 128_000,
+        contextWindow: 1_000_000,
       });
       const haiku = preview.models.find((entry) => entry.model === 'claude-haiku-5-5');
       assert.equal(haiku?.input, 0.1);
@@ -176,6 +177,7 @@ test('默认规则解析 DeepSeek 转置表格：型号为列、取 PEAK 档', (
         output: 3.96,
         cacheRead: 0.044,
         maxOutputTokens: 384_000,
+        contextWindow: 1_000_000,
       });
       assert.deepEqual(preview.models.find((entry) => entry.model === 'deepseek-flash'), {
         model: 'deepseek-flash',
@@ -183,6 +185,7 @@ test('默认规则解析 DeepSeek 转置表格：型号为列、取 PEAK 档', (
         output: 1.2,
         cacheRead: 0.006,
         maxOutputTokens: 384_000,
+        contextWindow: 1_000_000,
       });
     });
   }));
@@ -198,6 +201,7 @@ test('默认规则解析 GLM 的 HTML 表格', () =>
         input: 1.4,
         output: 4.4,
         cacheRead: 0.26,
+        contextWindow: 1_000_000,
       });
     });
   }));

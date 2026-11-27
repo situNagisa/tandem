@@ -2,10 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ANTHROPIC_THINKING_BUDGETS,
-  CONTEXT_1M_BETA,
   applyModelCapabilities,
   builtinCapabilities,
-  contextWindowWithChoice,
   openaiReasoningEffort,
   resolveEfforts,
 } from '../src/providers/capabilities.js';
@@ -107,45 +105,43 @@ test('未知模型不猜思考档位；账号覆盖与 provider 返回优先', (
   assert.deepEqual(provider.effortLabels, { low: '低 · low' });
 });
 
-test('Claude 长上下文按型号：原生 1M、4.6 需 beta、4.5 仅 200K', () => {
-  const native = builtinCapabilities('anthropic', 'claude-sonnet-5-5');
+test('上下文长度只来自官方模型表或分组设置，超过 200K 才有只用 200K 的选择', () => {
+  const native = applyModelCapabilities({ id: 'claude-sonnet-5-5' }, 'anthropic');
   assert.equal(native.contextWindow, 1_000_000);
-  assert.deepEqual(native.longContext, { default: true });
-  assert.equal(contextWindowWithChoice(native.contextWindow!, native.longContext, undefined), 1_000_000);
-  assert.equal(contextWindowWithChoice(native.contextWindow!, native.longContext, false), 200_000);
+  assert.equal(native.contextWindowSource, 'official');
+  assert.equal(native.officialContextWindow, 1_000_000);
+  assert.deepEqual(native.longContext, {}, '超过 200K 但没有分段价');
 
-  const beta = builtinCapabilities('anthropic', 'claude-sonnet-4-6');
-  assert.equal(beta.contextWindow, 200_000, '4.6 默认 200K，需手动切 1M');
-  assert.deepEqual(beta.longContext, { default: false, beta: CONTEXT_1M_BETA });
-  assert.equal(contextWindowWithChoice(beta.contextWindow!, beta.longContext, true), 1_000_000);
-  assert.equal(contextWindowWithChoice(beta.contextWindow!, beta.longContext, undefined), 200_000);
-  assert.deepEqual(builtinCapabilities('anthropic', 'claude-opus-4-6').longContext, {
-    default: false,
-    beta: CONTEXT_1M_BETA,
-  });
+  const small = applyModelCapabilities({ id: 'claude-sonnet-4-5' }, 'anthropic');
+  assert.equal(small.contextWindow, 200_000);
+  assert.equal(small.longContext, undefined, '不超过 200K 没有这个选择');
 
-  assert.equal(builtinCapabilities('anthropic', 'claude-sonnet-4-5').longContext, undefined, 'Sonnet 4.5 的 1M beta 已退役');
-  assert.equal(builtinCapabilities('anthropic', 'claude-sonnet-4-5').contextWindow, 200_000);
-  assert.equal(builtinCapabilities('anthropic', 'claude-opus-4-5').longContext, undefined);
+  const haiku = applyModelCapabilities({ id: 'claude-haiku-5-5' }, 'anthropic');
+  assert.deepEqual(haiku.longContext, { threshold: 100_000 }, '阈值来自分段价');
 
-  const haiku = builtinCapabilities('anthropic', 'claude-haiku-5-5');
-  assert.equal(haiku.longContext?.default, true);
-  assert.match(haiku.contextNote ?? '', /100K/, 'Haiku 5.5 超过 100K 的提示价更高');
-  assert.equal(builtinCapabilities('anthropic', 'claude-fable-5').longContext?.default, true);
-  assert.equal(builtinCapabilities('anthropic', 'claude-opus-4-7').longContext?.default, true);
+  const grouped = applyModelCapabilities(
+    { id: 'claude-sonnet-4-5' },
+    'anthropic',
+    { 'claude-sonnet-4-5': { contextWindow: 500_000 } },
+  );
+  assert.equal(grouped.contextWindow, 500_000);
+  assert.equal(grouped.contextWindowSource, 'group');
+  assert.equal(grouped.officialContextWindow, 200_000, '分组设置时官方值仍下发');
 
-  // provider 明确给出更小窗口时按该窗口作默认，但仍可手动切 1M
-  const relay = applyModelCapabilities({ id: 'claude-opus-5-5', contextWindow: 200_000 }, 'anthropic');
-  assert.equal(relay.longContext?.default, false);
-  assert.equal(contextWindowWithChoice(relay.contextWindow!, relay.longContext, true), 1_000_000);
-});
+  const prefixed = applyModelCapabilities(
+    { id: 'claude-sonnet-4-5' },
+    'anthropic',
+    { 'claude-sonnet': { contextWindow: 900_000 } },
+  );
+  assert.equal(prefixed.contextWindow, 200_000, '只认完全相同的模型名');
+  assert.equal(prefixed.contextWindowSource, 'official');
 
-test('OpenAI 兼容协议访问 Claude 时 1M 只是本地预算并注明由中转决定', () => {
-  const caps = builtinCapabilities('openai-compatible', 'claude-sonnet-5-5');
-  assert.equal(caps.longContext?.default, false, '中转可能只收 200K，默认保守');
-  assert.equal(caps.contextWindow, 200_000);
-  assert.equal(contextWindowWithChoice(caps.contextWindow!, caps.longContext, true), 1_000_000);
-  assert.match(caps.contextNote ?? '', /中转决定/);
-  assert.equal(caps.longContext?.beta, undefined, 'OpenAI 兼容协议不加 Anthropic beta 头');
-  assert.equal(builtinCapabilities('openai-compatible', 'claude-sonnet-4-6').longContext?.beta, undefined, '4.6 经 OpenAI 兼容协议也不发 beta');
+  const unknown = applyModelCapabilities({ id: 'my-gateway-model' }, 'openai-compatible');
+  assert.equal(Object.hasOwn(unknown, 'contextWindow'), false);
+  assert.equal(Object.hasOwn(unknown, 'contextWindowSource'), false);
+  assert.equal(Object.hasOwn(unknown, 'longContext'), false);
+
+  // 上游列表里的上下文字段不是来源。
+  const listed = applyModelCapabilities({ id: 'my-gateway-model', contextWindow: 123_456 }, 'openai-compatible');
+  assert.equal(Object.hasOwn(listed, 'contextWindow'), false);
 });

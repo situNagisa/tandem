@@ -19,6 +19,7 @@ test('上下文分类：自定义 agents 从系统提示里拆出，单独成项
     tools: [],
     messages: [],
     cwd: '/tmp',
+    capabilityOverrides: { 'gpt-4o': { contextWindow: 128_000 } },
     agents,
   });
   const legacy = estimateBreakdown({
@@ -27,6 +28,7 @@ test('上下文分类：自定义 agents 从系统提示里拆出，单独成项
     tools: [],
     messages: [],
     cwd: '/tmp',
+    capabilityOverrides: { 'gpt-4o': { contextWindow: 128_000 } },
   });
   const agentPart = withAgents.parts.find((part) => part.kind === 'agents');
   assert.equal(agentPart?.tokens, estimateTokens(listing));
@@ -106,6 +108,7 @@ test('最占空间按用户轮次聚合：该轮总量 + 轮内最大项（反�
     tools: [],
     messages,
     cwd: '/tmp',
+    capabilityOverrides: { 'gpt-4o': { contextWindow: 128_000 } },
   });
   assert.equal(result.topTurns?.length, 2);
   const [first, second] = result.topTurns!;
@@ -174,43 +177,41 @@ test('「最占空间」不把外部会话注入当成用户轮（反馈16#05 / 
     tools: [],
     messages,
     cwd: '/tmp',
+    capabilityOverrides: { 'gpt-4o': { contextWindow: 128_000 } },
   });
   assert.equal(result.topTurns?.length, 2);
   assert.deepEqual(result.topTurns?.map((turn) => turn.messageId), ['u1', 'u2']);
   assert.equal(result.topTurns?.some((turn) => /You are Codex|multi_agent_role|AGENTS\.md/.test(turn.preview)), false);
 });
 
-test('上下文分母与压缩阈值随会话 200K/1M 选择变化', async () => {
-  const { contextWindowForModel, estimateBreakdown } = await import('../src/context.js');
-  assert.equal(contextWindowForModel('claude-sonnet-5-5', 'anthropic'), 1_000_000);
-  assert.equal(contextWindowForModel('claude-sonnet-5-5', 'anthropic', undefined, false), 200_000);
-  assert.equal(contextWindowForModel('claude-sonnet-4-6', 'anthropic'), 200_000);
-  assert.equal(contextWindowForModel('claude-sonnet-4-6', 'anthropic', undefined, true), 1_000_000);
-  assert.equal(contextWindowForModel('claude-sonnet-4-5', 'anthropic', undefined, true), 200_000);
-  assert.equal(contextWindowForModel('gpt-5.2', 'openai', undefined, true), 400_000);
-
+test('上下文分母随来源值与会话的只用 200K 选择变化', async () => {
+  const { estimateBreakdown } = await import('../src/context.js');
   const base = { model: 'claude-sonnet-5-5', system: 'sys', tools: [], messages: [], cwd: '/tmp' };
-  const large = estimateBreakdown({ ...base, providerKind: 'anthropic' as const });
-  const small = estimateBreakdown({ ...base, providerKind: 'anthropic' as const, longContext: false });
+  const large = estimateBreakdown(base);
+  const small = estimateBreakdown({ ...base, longContext: false });
   assert.equal(large.contextWindow, 1_000_000);
   assert.equal(small.contextWindow, 200_000);
   assert.equal(
     small.parts.find((part) => part.kind === 'free')!.tokens,
     Math.max(0, 200_000 - small.usedTokens),
   );
+  // 不超过 200K 的模型选了也没有变化。
+  assert.equal(
+    estimateBreakdown({ ...base, model: 'claude-sonnet-4-5', longContext: false }).contextWindow,
+    200_000,
+  );
+  // 没有来源时报错，错误里带模型名。
+  assert.throws(
+    () => estimateBreakdown({ ...base, model: 'no-such-model' }),
+    /no-such-model/,
+  );
 });
 
-test('Haiku 5.5 的上下文提示随上下文快照下发', async () => {
-  const { estimateBreakdown } = await import('../src/context.js');
-  const value = estimateBreakdown({
-    model: 'claude-haiku-5-5',
-    system: 'sys',
-    tools: [],
-    messages: [],
-    cwd: '/tmp',
-    providerKind: 'anthropic',
-  });
-  assert.match(value.contextNote ?? '', /100K/);
+test('Haiku 5.5 的分段价阈值随模型能力下发', async () => {
+  const { applyModelCapabilities } = await import('../src/providers/capabilities.js');
+  const info = applyModelCapabilities({ id: 'claude-haiku-5-5' }, 'anthropic');
+  assert.equal(info.contextWindow, 1_000_000);
+  assert.equal(info.longContext?.threshold, 100_000);
 });
 
 test('只有引用条目的用户消息算一轮开头（CONV-5）', async () => {

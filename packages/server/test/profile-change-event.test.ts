@@ -63,7 +63,7 @@ function writeTable(home: string): void {
           source: 'https://example.test/pricing',
           updatedAt: '2026-11-27',
           rules: [{ type: 'json', url: 'https://example.test/pricing', path: 'models' }],
-          models: [{ model: MODEL, input: 1, output: 2, maxOutputTokens: 50_000 }],
+          models: [{ model: MODEL, input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
         },
       ],
     }),
