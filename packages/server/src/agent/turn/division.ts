@@ -10,6 +10,7 @@ import type {
 import type { TurnContext } from './context.js';
 import type { ToolUse } from './tools.js';
 import { estimateDivisionPlanCost, noteLearnedPreference, routingSettingsOf } from '../../model-routing.js';
+import { divisionConfirmOf } from '../../routing-settings.js';
 import { broadcastMessageEnd, broadcastMessageStart } from '../../host/commands.js';
 
 export interface DivisionOutcome {
@@ -32,9 +33,7 @@ export async function confirmDivisionPlan(
   const taskUses = toolUses.filter((tool) => tool.name === 'Task');
   if (taskUses.length === 0) return unchanged;
 
-  const division = routingSettingsOf(ctx.host)?.division;
-  const confirm = division?.confirm ?? 'expensive';
-  const threshold = division?.confirmOverUsd ?? 0.05;
+  const { confirm, confirmOverUsd: threshold } = divisionConfirmOf(routingSettingsOf(ctx.host)?.division);
   const prompts = taskUses.map((tool) => {
     const input = tool.input as Record<string, unknown> | undefined;
     return typeof input?.prompt === 'string' ? input.prompt : '';

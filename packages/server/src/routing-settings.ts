@@ -1,6 +1,7 @@
 // 自动路由设置的归一化（纯函数；config 与路由共用，避免循环依赖）。
 import type {
   DelegationStrategy,
+  DivisionConfirm,
   DivisionRoutingSettings,
   DomainRoute,
   ModelRoutingSettings,
@@ -41,6 +42,24 @@ export function normalizeRouteOverride(value: unknown): TurnRouteOverride | unde
   return {
     ...(delegation ? { delegation } : {}),
     ...(routeBias ? { routeBias } : {}),
+  };
+}
+
+/** 分工确认的策略缺省值：只有预计花费超过门槛时才弹卡。 */
+export const DEFAULT_DIVISION_CONFIRM: DivisionConfirm = 'expensive';
+/** 分工确认的价格门槛缺省值（美元）。 */
+export const DEFAULT_CONFIRM_OVER_USD = 0.05;
+
+export interface DivisionConfirmSettings {
+  confirm: DivisionConfirm;
+  confirmOverUsd: number;
+}
+
+/** 分工确认的读出口：设置里没写时用缺省值，调用方直接读这两个字段。 */
+export function divisionConfirmOf(division: DivisionRoutingSettings | undefined): DivisionConfirmSettings {
+  return {
+    confirm: division?.confirm !== undefined ? division.confirm : DEFAULT_DIVISION_CONFIRM,
+    confirmOverUsd: division?.confirmOverUsd !== undefined ? division.confirmOverUsd : DEFAULT_CONFIRM_OVER_USD,
   };
 }
 
