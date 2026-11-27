@@ -716,20 +716,14 @@ export async function runTurn(
         host.refreshQuota(rec);
       }
 
-      // 回复被输出上限截断（CONV-20）：本轮按出错结束。全是思考、没有回答时补一段说明，
-      // 让这一轮 assistant 消息非空——思考块不回传给模型，空消息会被丢掉，
-      // 前后两条用户消息会被合并成一条（[CONV-20] 依赖此边界）。
+      // 回复被输出上限截断（CONV-20）：本轮按出错结束，说明只走下方标准错误行。
+      // 助手消息里可能只剩没有签名的思考块：发给上游时会被跳过，前后两条用户消息按既有
+      // 逻辑合并成一条（模型同时看到未得到回答的上一条和新消息），不加任何占位。
       const truncated = !!result && truncatedByLimit(result.stopReason);
       const truncatedMaxTokens = truncated ? (result!.maxTokens ?? MAX_TOKENS) : 0;
       const truncatedPartial = truncated
         ? assistant.content.some((b) => (b.type === 'text' && b.text.trim()) || b.type === 'tool_use')
         : false;
-      if (truncated && !truncatedPartial) {
-        assistant.content.push({
-          type: 'text',
-          text: `回复到达输出上限（${truncatedMaxTokens} tokens）被截断：本次输出全部是思考，没有产生回答`,
-        });
-      }
 
       // 无论成功失败都下发最终消息（失败时可能是部分内容）；成功时带上本次用量
       host.hub.broadcastSession(rec.id, {

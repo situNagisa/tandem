@@ -27,6 +27,28 @@ export function lastAnthropicUserText(body) {
   return ''
 }
 
+/**
+ * 最近一条用户输入的**最后一个文本块**，用于触发假上游分支。
+ * 被截断的回合里助手消息可能只剩无签名思考块，发给上游时会被跳过，前后两条用户消息
+ * 合并成一条（content 里有两个文本块）；只看最后一个文本块才能命中「这一次」输入。
+ */
+export function latestAnthropicUserInput(body) {
+  const messages = body?.messages ?? []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role !== 'user') continue
+    const blocks = Array.isArray(message.content)
+      ? message.content
+      : [{ type: 'text', text: message.content ?? '' }]
+    const texts = blocks
+      .filter((block) => block?.type === 'text')
+      .map((block) => block.text ?? '')
+      .filter((text) => text)
+    if (texts.length) return texts[texts.length - 1]
+  }
+  return ''
+}
+
 /** 自动标题等旁路请求（不计入本轮输出上限 / 重试次数的断言）。 */
 export function isTitleRequest(body) {
   const system = typeof body?.system === 'string' ? body.system : JSON.stringify(body?.system ?? '')
@@ -127,21 +149,9 @@ export function createMockProvider() {
       anthropicRequests.push(body)
       const blocksOf = (message) =>
         Array.isArray(message?.content) ? message.content : [{ type: 'text', text: message?.content ?? '' }]
-      const textOf = (message) =>
-        blocksOf(message)
-          .filter((block) => block?.type === 'text')
-          .map((block) => block.text ?? '')
-          .join('\n')
-      const lastUserText = (() => {
-        const messages = body.messages ?? []
-        for (let index = messages.length - 1; index >= 0; index -= 1) {
-          const message = messages[index]
-          if (message?.role !== 'user') continue
-          const text = textOf(message)
-          if (text) return text
-        }
-        return ''
-      })()
+      // 用最近一条用户输入的最后一个文本块触发分支：上一条被截断的消息与这一条可能
+      // 被合并成同一个用户消息，取整段文字会误触发上一条的分支。
+      const triggerText = latestAnthropicUserInput(body)
       const systemText =
         typeof body.system === 'string'
           ? body.system
@@ -190,7 +200,7 @@ export function createMockProvider() {
         return
       }
 
-      if (lastUserText.includes('[#truncate-thinking]')) {
+      if (triggerText.includes('[#truncate-thinking]')) {
         send([
           { type: 'message_start', message: { usage: { input_tokens: 20, output_tokens: 0 } } },
           { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
@@ -209,7 +219,7 @@ export function createMockProvider() {
         ])
         return
       }
-      if (lastUserText.includes('[#truncate-text]')) {
+      if (triggerText.includes('[#truncate-text]')) {
         send([
           { type: 'message_start', message: { usage: { input_tokens: 20, output_tokens: 0 } } },
           { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
@@ -229,7 +239,7 @@ export function createMockProvider() {
         ])
         return
       }
-      if (lastUserText.includes('[#truncate-tool]')) {
+      if (triggerText.includes('[#truncate-tool]')) {
         const partial = `{"command":"touch ${truncateToolMarker}","descript`
         send([
           { type: 'message_start', message: { usage: { input_tokens: 20, output_tokens: 0 } } },
@@ -252,7 +262,7 @@ export function createMockProvider() {
         ])
         return
       }
-      if (lastUserText.includes('[#reject-max-tokens]') && Number(body.max_tokens) > 64000) {
+      if (triggerText.includes('[#reject-max-tokens]') && Number(body.max_tokens) > 64000) {
         res.writeHead(400, { 'content-type': 'application/json' })
         res.end(
           JSON.stringify({
@@ -265,7 +275,7 @@ export function createMockProvider() {
         )
         return
       }
-      if (lastUserText.includes('[#reject-max-tokens]')) {
+      if (triggerText.includes('[#reject-max-tokens]')) {
         reply('已按上游上限重试成功。', 8)
         return
       }

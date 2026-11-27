@@ -379,6 +379,13 @@ export function createSessionCore(
         loading: false,
         error: undefined,
         running: isBusyStatus(session.status),
+        // 错误行来自会话的错误状态（不是助手文本）：刷新/重开后按状态重建。
+        turnError:
+          session.status === 'error'
+            ? (base.turnError ?? '回合执行出错')
+            : session.status === 'running'
+              ? undefined
+              : base.turnError,
         stopping: false,
         streamingMessageId:
           session.status === 'running' && last?.role === 'assistant' ? last.id : undefined,
