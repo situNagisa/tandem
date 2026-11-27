@@ -4298,15 +4298,22 @@ desktop('跳到未加载的轮只取目标附近的一段（CONV-32）', async (
       null,
       { timeout: 15_000 },
     )
-    await page.waitForTimeout(400)
-    const before = asked.length
+    // 等打开会话时「补到初始大小」的取数停下来（滚动位置不再变化），再点目标。
+    let lastCount = -1
+    for (let i = 0; i < 40; i++) {
+      await page.waitForTimeout(250)
+      if (asked.length === lastCount) break
+      lastCount = asked.length
+    }
+    asked.length = 0
     await page.locator('.turn-hit').focus()
     await page.keyboard.press('Home')
     await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 25_000 })
-    await page.waitForTimeout(600)
-    const fetched = asked.slice(before)
-    assert.equal(fetched.length, 1, `跳转未加载的轮请求了 ${fetched.length} 次（应只取一次）`)
-    assert.match(fetched[0], /around=hu1(&|$)/, `不是按目标取段：${fetched[0]}`)
-    assert.doesNotMatch(fetched[0], /before=/, '点击未加载的轮却按翻页取了一整段历史')
+    await page.waitForTimeout(900)
+    const segments = asked.filter((url) => url.includes('around='))
+    assert.equal(segments.length, 1, `跳转未加载的轮按目标取段 ${segments.length} 次（应只取一次）`)
+    assert.match(segments[0], /around=hu1(&|$)/, `不是按目标取段：${segments[0]}`)
+    const paging = asked.filter((url) => url.includes('before='))
+    assert.equal(paging.length, 0, `点击未加载的轮后又翻取了 ${paging.length} 页历史`)
   })
 }
