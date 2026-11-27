@@ -21,4 +21,4 @@
 
 自由：动画曲线、占位的样子、高亮的样式、每次加载一段的大小。
 
-验收测试：packages/server/test/turns.acceptance.test.ts、[CONV-26]
+验收测试：packages/server/test/turns.acceptance.test.ts、[CONV-26]、[CONV-27]
