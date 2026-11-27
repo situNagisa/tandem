@@ -33,10 +33,10 @@ export function loadModelPrices(home: string): void {
   const file = priceFileFor(home);
   let notice: string | undefined;
   if (existsSync(file)) {
-    let data: { version?: unknown; vendors?: unknown } | undefined;
+    let data: { version?: unknown; vendors?: unknown; notice?: unknown } | undefined;
     let reason = '';
     try {
-      data = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; vendors?: unknown };
+      data = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; vendors?: unknown; notice?: unknown };
     } catch (err) {
       reason = `不是合法 JSON（${(err as Error).message}）`;
     }
@@ -54,7 +54,8 @@ export function loadModelPrices(home: string): void {
       }
     }
     if (!reason) {
-      current = { version: VERSION, vendors };
+      const savedNotice = typeof data?.notice === 'string' && data.notice.trim() ? data.notice : undefined;
+      current = { version: VERSION, vendors, ...(savedNotice ? { notice: savedNotice } : {}) };
       return;
     }
     const version = Number(data?.version);
@@ -62,7 +63,7 @@ export function loadModelPrices(home: string): void {
   }
   const vendors = structuredClone(DEFAULT_VENDORS);
   try {
-    saveVendors(vendors);
+    saveVendors(vendors, notice);
   } catch (err) {
     notice = `${notice ? `${notice} ` : ''}写盘失败（${(err as Error).message}），下次保存时重试。`;
   }
@@ -99,17 +100,20 @@ export function modelPriceTable(): ModelPriceTable {
   };
 }
 
-/** 写数据文件；失败时抛出，让接口把错误告诉用户（MODEL-21）。 */
-function saveVendors(vendors: ModelPriceVendor[]): void {
+/**
+ * 写数据文件；失败时抛出，让接口把错误告诉用户（MODEL-21）。
+ * 重建说明随文件一起写：同一进程再次加载同一个目录时还能读到它。
+ */
+function saveVendors(vendors: ModelPriceVendor[], notice?: string): void {
   if (!currentHome) throw new Error('价格表尚未加载（缺少数据目录）');
   const file = priceFileFor(currentHome);
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ version: VERSION, vendors }, null, 2), 'utf8');
+  writeFileSync(tmp, JSON.stringify({ version: VERSION, ...(notice ? { notice } : {}), vendors }, null, 2), 'utf8');
   renameSync(tmp, file);
 }
 
-/** 写入成功后清掉重建说明（MODEL-21）。 */
+/** 用户保存/写入成功：清掉重建说明（MODEL-21）。 */
 function commit(vendors: ModelPriceVendor[]): void {
   saveVendors(vendors);
   current = { version: VERSION, vendors };

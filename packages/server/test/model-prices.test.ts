@@ -291,3 +291,22 @@ test('数据文件里单条条目不合法：原文件改名保留、按快照�
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('重建说明随数据文件保存：同一目录连续加载两次 notice 仍在，保存一次后清空', () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-model-prices-notice-'));
+  try {
+    writeFileSync(path.join(home, 'model-prices.json'), '{ 读不出来');
+    loadModelPrices(home);
+    const first = modelPriceTable().notice;
+    assert.ok(first, '第一次加载没有记下重建说明');
+    loadModelPrices(home);
+    assert.equal(modelPriceTable().notice, first, '第二次加载把重建说明丢了');
+    const vendorId = modelPriceTable().vendors[0]!.id;
+    updateVendorConfig(vendorId, { source: 'https://example.test/pricing' });
+    assert.equal(modelPriceTable().notice, undefined, '保存后没有清空重建说明');
+    loadModelPrices(home);
+    assert.equal(modelPriceTable().notice, undefined, '清空后的说明又出现在下一次加载里');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
