@@ -68,7 +68,7 @@ async function requestBlocks(baseUrl: string, model: string, onEffortDropped: ()
   return blocks;
 }
 
-function request(baseUrl: string, model: string, onEffortDropped: () => void, blocks: unknown[] = [], effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' = 'medium') {
+function request(baseUrl: string, model: string, onEffortDropped: () => void, blocks: unknown[] = [], effort: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' = 'medium', maxOutputTokens?: number) {
   return streamChat({
     profile: profileAt(baseUrl),
     model,
@@ -81,6 +81,7 @@ function request(baseUrl: string, model: string, onEffortDropped: () => void, bl
     signal: new AbortController().signal,
     idleTimeoutSec: 30,
     maxTokens: 8192,
+    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
     effort,
     onEffortDropped,
     onRateLimit: () => {},
@@ -146,9 +147,11 @@ test('manual 型号仍发送 budget_tokens', async () => {
   await withServer(
     () => ({ status: 200, body: OK_STREAM }),
     async (baseUrl, captured) => {
-      await request(baseUrl, 'claude-sonnet-4-5', () => {});
+      // 输出上限取模型能力（Sonnet 4.5 为 64000），budget 8192 小于上限，不需要夹。
+      await request(baseUrl, 'claude-sonnet-4-5', () => {}, [], 'medium', 64_000);
       assert.deepEqual(captured[0]!.body.thinking, { type: 'enabled', budget_tokens: 8192 });
       assert.equal(captured[0]!.body.output_config, undefined);
+      assert.equal(captured[0]!.body.max_tokens, 64_000);
     },
   );
 });
@@ -168,14 +171,16 @@ test('上游提示 thinking.type.enabled 不支持：改用 adaptive 重试成�
   assert.equal(dropped, 0);
 });
 
-test('与思考无关的 400（如 max_tokens 超限）不被当成思考不支持而降级，原样报错', async () => {
+test('与思考无关的 400（如 max_tokens 超限）不被当成思考不支持而降级，按上限重试一次后报错', async () => {
   const maxTokensError = '{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 99999 > 64000, which is the maximum allowed"}}';
   let dropped = 0;
   await withServer(
     () => ({ status: 400, body: maxTokensError }),
     async (baseUrl, captured) => {
       await assert.rejects(request(baseUrl, 'claude-opus-5-5', () => dropped++), /max_tokens: 99999/);
-      assert.equal(captured.length, 1);
+      // 解析出允许值 64000，重试一次；仍然 400 就报错，不再继续。
+      assert.equal(captured.length, 2);
+      assert.equal(captured[1]!.body.max_tokens, 64000);
     },
   );
   assert.equal(dropped, 0);

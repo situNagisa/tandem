@@ -9,10 +9,15 @@ export function truncatedByLimit(stopReason: string | undefined): boolean {
 }
 
 /**
- * 从上游「max_tokens 超限」的 400 文本里取允许的最大值：第一个合理且小于当前值的整数，
- * 取不到就用当前值的一半。
+ * 上游拒绝某个输出上限时改用多少：优先取错误体里「max_tokens: N > M」的 M（上游允许的最大值），
+ * 解析不出就用当前值的一半。
  */
 export function allowedMaxTokens(text: string, current: number): number {
+  const explicit = /max_(?:completion_)?tokens[^\d>]{0,20}(\d[\d,_]*)\s*>\s*(\d[\d,_]*)/i.exec(text);
+  if (explicit) {
+    const allowed = Number(explicit[2]!.replace(/[,_]/g, ''));
+    if (Number.isInteger(allowed) && allowed > 0) return allowed;
+  }
   const numbers = [...text.matchAll(/\d[\d,_]*/g)]
     .map((match) => Number(match[0].replace(/[,_]/g, '')))
     .filter((value) => Number.isFinite(value) && value >= 1024);

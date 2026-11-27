@@ -139,14 +139,15 @@ test('OpenAI 兼容：中转包装后的 reasoning_effort 拒绝，去掉后重�
   assert.ok(details[0]!.includes("Unsupported parameter: 'reasoning_effort'"));
 });
 
-test('OpenAI 兼容：与思考无关的 400 不降级，原样报错', async () => {
+test('OpenAI 兼容：与思考无关的 400 不降级，按上限重试一次后报错', async () => {
   const unrelated = JSON.stringify({ error: { message: 'max_tokens is too large for this model' } });
   const details: string[] = [];
   await withServer(
     () => ({ status: 400, body: unrelated }),
     async (baseUrl, bodies) => {
       await assert.rejects(call(profile('openai-compatible', `${baseUrl}/v1`), 'gpt-6-luna', (d) => details.push(d)), /max_tokens is too large/);
-      assert.equal(bodies.length, 1);
+      // 输出上限超限按当前值减半重试一次；仍 400 就报错，不计为思考参数降级。
+      assert.equal(bodies.length, 2);
     },
   );
   assert.deepEqual(details, []);
