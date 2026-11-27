@@ -1,4 +1,4 @@
-// 价格表：厂商解析规则、单价条目与刷新预览。
+// 官方模型表：厂商解析规则、模型条目（单价、单次输出上限）与刷新预览。
 
 import type { UnitPrice } from './model.js'
 
@@ -20,39 +20,52 @@ export interface ModelPriceInfo {
   groupMultiplier?: number;
 }
 
-/** 官方价解析规则：JSON 数组、HTML 表格（可转置）、Markdown 表格，或页面脚本里内嵌的表格。 */
-/** 解析规则的列映射；`cacheWrite` 指缓存写 5m，`cacheWrite1h` 指缓存写 1h。 */
-export type ModelPriceColumns = Partial<
-  Record<'model' | 'input' | 'output' | 'cacheWrite' | 'cacheWrite1h' | 'cacheRead', number>
->;
+/** 官方模型表的一个字段：单价各项与单次输出上限。 */
+export type ModelTableField = 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'cacheWrite1h' | 'maxOutputTokens';
 
+/** 一行一个模型的表：每个字段所在的列号（从 0 起）；`cacheWrite` 指缓存写 5m，`cacheWrite1h` 指缓存写 1h。 */
+export type ModelPriceColumns = { model: number } & Partial<Record<ModelTableField, number>>;
+
+/** 一列一个模型的表：每个字段所在行的首列文字（包含即可）。 */
+export type ModelPriceRows = Partial<Record<ModelTableField, string>>;
+
+/** 表的两种形状。 */
+export type ModelPriceTableShape =
+  | { columns: ModelPriceColumns }
+  | {
+      transpose: true;
+      /** 模型名所在行的首列文字（包含即可）。 */
+      modelRow: string;
+      rows: ModelPriceRows;
+      /** 同一字段匹配到多行（如 PEAK / OFF-PEAK）时，取包含这段文字的那一行。 */
+      variant?: string;
+    };
+
+/**
+ * 官方数据的一条解析规则：从一个官方页面取若干字段。一个厂商可以有多条，结果按模型名合并。
+ * 规则只映射它提供的字段（模型名之外至少一个）。
+ */
 export type ModelPriceRule = {
-  /** 实际抓取地址；缺省用厂商的 source（界面上的来源链接）。 */
-  url?: string;
+  /** 抓取地址。 */
+  url: string;
   /** 读到这段文字就停止读取；用于 llms-full.txt 这类整站合并的大文件。 */
   until?: string;
 } & (
-  | { type: 'json'; path?: string }
   | {
+      /** JSON：`path` 指向一个数组，元素的键与 ModelPriceEntry 的字段同名。 */
+      type: 'json';
+      path: string;
+    }
+  | ({
       type: 'html-table';
-      table?: string;
-      /** 列映射；转置表（transpose）可省略。 */
-      columns?: ModelPriceColumns;
-      /** 表是转置的（型号为列、价格项为行）时为 true。 */
-      transpose?: boolean;
-      /** 转置表的型号名所在行（首列文字），默认 MODEL。 */
-      modelRow?: string;
-      /** 转置表里每个价格项对应的行文字（包含即可）。 */
-      rows?: Partial<Record<'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'cacheWrite1h', string>>;
-      /** 同一价格项有多行（如 PEAK / OFF-PEAK）时只取包含这段文字的行。 */
-      variant?: string;
-    }
-  | {
+      /** 表格的 CSS 选择器。 */
+      table: string;
+    } & ModelPriceTableShape)
+  | ({
       type: 'markdown-table';
-      /** 表头包含这段文字的那张 Markdown 表格；缺省取第一张。 */
-      header?: string;
-      columns: ModelPriceColumns;
-    }
+      /** 表头包含这段文字的那张 Markdown 表格。 */
+      header: string;
+    } & ModelPriceTableShape)
   | {
       /** 页面脚本里以 JSX `rows:[[…]]` 内嵌的表格（Mintlify DocTable）。 */
       type: 'script-table';
@@ -60,41 +73,55 @@ export type ModelPriceRule = {
     }
 );
 
-/** 厂商价格表里的一条模型单价（每百万 token 美元）。 */
+/** 官方模型表里的一个模型：单价（每百万 token 美元）与单次输出上限。 */
 export interface ModelPriceEntry extends UnitPrice {
   model: string;
   /** 分段价：单次请求提示 token 超过 threshold 时整条按 rates 计。 */
   longPrompt?: { threshold: number; rates: UnitPrice };
+  /** 官方的单次最大输出（token，思考与回答合计）；官方页面取不到时没有这个字段。 */
+  maxOutputTokens?: number;
 }
 
-/** 一个厂商的官方价获取方式与已收录单价。 */
+/** 一个厂商的官方数据获取方式与已收录的模型。 */
 export interface ModelPriceVendor {
   id: string;
   label: string;
-  /** 定价页地址，界面上作为来源链接。 */
+  /** 官方页面地址，界面上作为来源链接。 */
   source: string;
-  /** 一键刷新用的解析规则；缺省按 JSON `models` 数组解析。 */
-  rule?: ModelPriceRule;
+  /** 一键刷新用的解析规则，按顺序执行、按模型名合并；空数组表示这个厂商不能刷新。 */
+  rules: ModelPriceRule[];
   /** 最近一次写入/刷新日期（YYYY-MM-DD）。 */
   updatedAt?: string;
   models: ModelPriceEntry[];
 }
 
 export interface ModelPriceTable {
+  /** 数据文件的格式版本，现为 2。 */
   version: number;
-  /** 价格数据文件位置（工作站数据目录）。 */
+  /** 数据文件位置（工作站数据目录）。 */
   file?: string;
+  /** 数据文件被按内置快照重建时的说明（原文件的新名字与原因）；下一次成功保存后清空。 */
+  notice?: string;
   vendors: ModelPriceVendor[];
 }
 
-/** 刷新预览：新价格先给差异，用户确认后才写入。 */
+/** 刷新预览：新数据先给差异，用户确认后才写入。 */
 export interface ModelPriceChange {
   model: string;
   status: 'added' | 'changed' | 'removed' | 'same';
   before?: ModelPriceEntry;
   after?: ModelPriceEntry;
-  /** 发生变化的单价字段（input / output / cacheRead / cacheWrite5m …）。 */
+  /** 发生变化的字段（input / output / cacheRead / cacheWrite5m / maxOutputTokens …）。 */
   fields: string[];
+}
+
+/** 刷新时认得出模型名、但取不出数值的一行。 */
+export interface ModelPriceSkippedRow {
+  /** 第几条规则（从 1 起）。 */
+  rule: number;
+  /** 这一行的原文。 */
+  text: string;
+  reason: string;
 }
 
 export interface ModelPricePreview {
@@ -102,8 +129,9 @@ export interface ModelPricePreview {
   source: string;
   fetchedAt: number;
   changes: ModelPriceChange[];
-  /** 解析出的完整价格表，确认时原样写回。 */
+  /** 解析出的完整模型列表，确认时原样写回。 */
   models: ModelPriceEntry[];
+  skipped: ModelPriceSkippedRow[];
 }
 
 // GET /api/models/prices?profileId=&groupId= -> { prices: Record<model, ModelPriceInfo> }
