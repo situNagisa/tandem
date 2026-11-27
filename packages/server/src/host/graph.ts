@@ -185,22 +185,32 @@ export function sessionGraph(
   const fullNodes = new Map<string, ItemNode[]>();
   for (const rec of members) fullNodes.set(rec.id, nodesOf(rec.messages, pinnedOf(rec)));
 
+  const segmentMap = new Map<string, LineSegment[]>();
+  for (const rec of members) segmentMap.set(rec.id, segmentsOf(host, rec));
+
+  // 来源会话的全部节点（当前线 + 原线段）：分叉复制来的祖先轮次在这些项里出现。
+  const sourceNodes = new Map<string, Set<string>>();
+  for (const rec of members) {
+    const ids = new Set<string>();
+    for (const node of fullNodes.get(rec.id) ?? []) ids.add(node.id);
+    for (const segment of segmentMap.get(rec.id) ?? []) {
+      for (const node of segment.nodes) ids.add(node.id);
+    }
+    sourceNodes.set(rec.id, ids);
+  }
+
   // 分叉的独有轮次 = 自己的轮次去掉来源会话已有的轮次（复制时消息 id 保留）。
   const ownNodes = new Map<string, ItemNode[]>();
   for (const rec of members) {
     const full = fullNodes.get(rec.id) ?? [];
     const sourceId = rec.forkedFrom?.sessionId;
-    const source = sourceId ? fullNodes.get(sourceId) : undefined;
-    if (!source) {
+    const copied = sourceId ? sourceNodes.get(sourceId) : undefined;
+    if (!copied) {
       ownNodes.set(rec.id, full);
       continue;
     }
-    const copied = new Set(source.map((node) => node.id));
     ownNodes.set(rec.id, full.filter((node) => !copied.has(node.id)));
   }
-
-  const segmentMap = new Map<string, LineSegment[]>();
-  for (const rec of members) segmentMap.set(rec.id, segmentsOf(host, rec));
 
   const ownerOfTurn = new Map<string, string>();
   for (const rec of members) {

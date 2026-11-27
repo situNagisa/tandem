@@ -276,8 +276,10 @@ export async function sendToModel(
   rec.messages.push(message);
   // 每轮开始创建检查点：本轮 Write/Edit 执行前把原文件快照进去
   rt.checkpoint = host.checkpoints.create(rec.id, message.id);
-  // 这条消息开一轮时带上轮次标记；插队消息、摘要与系统注入不带。
-  const opened = turnMarks(rec.messages).find((mark) => mark.messageId === message.id);
+  // 这条消息开一轮时带上轮次标记；插队消息送达（delivery 有值）、摘要与系统注入不带。
+  const opened = message.delivery
+    ? undefined
+    : turnMarks(rec.messages).find((mark) => mark.messageId === message.id);
   host.hub.broadcastSession(rec.id, {
     type: 'message_start',
     sessionId: rec.id,
