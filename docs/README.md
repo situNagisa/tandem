@@ -9,6 +9,10 @@
 - [workstation.md](workstation.md)：工作站与主机上下文的模型。
 - [design.md](design.md)：界面原则 P01–P22，待并入 `product/`。
 
+## 进行中步骤的契约
+
+`contracts/<步骤>.md`：跨多个子代理的步骤，动手前由协调者写下模型、接口与行为，验收测试与实现都以它为准。步骤合入后删除，长期有效的内容并入 [architecture.md](architecture.md)。
+
 ## 尚未迁入 product 的功能说明
 
 - [composer.md](features/composer.md)：输入框的 Markdown 编辑与着色、输入 token 估算。

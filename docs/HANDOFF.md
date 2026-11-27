@@ -10,8 +10,8 @@
 
 ## 正在进行
 - 2026-11-27 **治理**（产品所有者委托协调者全权处理，目标：一个干净、读得懂、迭代后仍可维护的版本）：做法在 `product/principles.md`，步骤与进度在 `product/ROLLOUT.md`，接手先看表里第一个未完成的行。基线标签 `pre-governance-20261127`（等于用户手上 11-27 18:25 的调试包）。治理期间新功能暂停，用户碰到的问题按 ROLLOUT 的顺序并入。
-- 治理第 4 步（输出上限只来自官方模型表或分组设置）在本地集成分支 `step4` 上做：协议已改（7539a42）；接口与行为契约在未跟踪文件 `.claude/step4-contract.md`；验收测试、服务端、界面由三个子代理各在 `.claude/worktrees/` 下的工作区里做，做完并回 `step4`，全量检查通过后合入 main 并打包。
-- 治理第 7 步（线、轮与位置）规格已确认：`product/features/turn-jump.md`、`product/features/compaction-line.md`。压缩在同一个会话里开新线、会话 id 不变（协调者的工程决定）。排在第 4 步之后。
+- 治理第 4 步（输出上限只来自官方模型表或分组设置）在本地集成分支 `step4` 上做，契约见 `docs/contracts/step4-output-limit.md`：协议已改（7539a42）；验收测试、服务端、界面由三个子代理各在 `.claude/worktrees/` 下的工作区里做，做完并回 `step4`，全量检查通过后合入 main 并打包。
+- 治理第 7 步（线、轮与位置）规格已确认：`product/features/turn-jump.md`、`product/features/compaction-line.md`；契约见 `docs/contracts/step7-lines-turns.md`，在本地集成分支 `step7` 上做。压缩在同一个会话里开新线、会话 id 不变（协调者的工程决定）。
 - 2026-11-27 已修并合入 main、尚未打包：存储层落盘后磁盘与内存一致（压缩换前缀也落盘）；压缩提示能否撤销由原文备份决定；撤销失败显示服务端错误。用户手上是 11-27 18:25 的包。
 - 真实网关现状：`ai gateway` 账号的 aws 分组额度用尽、coding 分组无可用账号，实测只能用 deepseek-v4 分组（映射 deepseek-v4-pro → claude-opus-4-8、deepseek-flash → claude-sonnet-5），且只在 /tmp 的数据副本里用。
 - 启动方式：`npm start` 即工作站（8481，数据 ~/.tandem，本机主机在 ~/.tandem/local-host）。产品不做启动时的数据布局检测（用户明确要求）。
