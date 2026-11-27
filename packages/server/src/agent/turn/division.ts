@@ -32,16 +32,16 @@ export async function confirmDivisionPlan(
   const taskUses = toolUses.filter((tool) => tool.name === 'Task');
   if (taskUses.length === 0) return unchanged;
 
-  const estimated = estimateDivisionPlanCost(
-    ctx.host,
-    plan,
-    taskUses.map((tool) => {
-      const input = tool.input as Record<string, unknown> | undefined;
-      return typeof input?.prompt === 'string' ? input.prompt : '';
-    }),
-    ctx.host.routeBiasFor(ctx.rec),
-  );
-  if (!needsConfirmation(ctx, plan, estimated)) return unchanged;
+  const division = routingSettingsOf(ctx.host)?.division;
+  const confirm = division?.confirm ?? 'expensive';
+  const threshold = division?.confirmOverUsd ?? 0.05;
+  const prompts = taskUses.map((tool) => {
+    const input = tool.input as Record<string, unknown> | undefined;
+    return typeof input?.prompt === 'string' ? input.prompt : '';
+  });
+  const estimated = estimateDivisionPlanCost(ctx.host, plan, prompts, ctx.host.routeBiasFor(ctx.rec));
+  const need = confirm === 'always' || (confirm === 'expensive' && (plan.specialist || estimated > threshold));
+  if (!need) return unchanged;
 
   const request = buildPlanRequest(ctx.rec.id, plan, taskUses, estimated);
   showPlanCard(ctx, request, estimated);
@@ -58,14 +58,6 @@ export async function confirmDivisionPlan(
     activeToolUses: toolUses.filter((tool) => !deletedTaskResults.has(tool.id)),
     deletedTaskResults,
   };
-}
-
-/** 按分工设置的价格门槛决定要不要弹卡。 */
-function needsConfirmation(ctx: TurnContext, plan: RoutePlan, estimated: number): boolean {
-  const division = routingSettingsOf(ctx.host)?.division;
-  const confirm = division?.confirm ?? 'expensive';
-  const threshold = division?.confirmOverUsd ?? 0.05;
-  return confirm === 'always' || (confirm === 'expensive' && (plan.specialist || estimated > threshold));
 }
 
 function buildPlanRequest(
