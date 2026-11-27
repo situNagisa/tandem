@@ -1,6 +1,6 @@
 // 输出上限验收测试（product/features/output-limit.md：MODEL-17…20、CONV-21）。
 //
-// 当前契约（协调者第 4 步接口契约，第二/三/五节）：
+// 当前行为（product/features/output-limit.md：MODEL-17…20；MODEL-12）：
 // - 一个模型的单次输出上限只有两个来源，都按模型名查（MODEL-12）：分组里为它设置的值
 //   （ProfileGroupInput.modelCapabilities[模型名].maxOutputTokens，只认完全相同的模型名），
 //   或官方模型表里的 maxOutputTokens（<TANDEM_HOME>/model-prices.json，version 2）。

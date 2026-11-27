@@ -1,6 +1,6 @@
 // 官方模型表验收测试（product/features/pricing.md：MODEL-5、MODEL-6、MODEL-21、MODEL-22）。
 //
-// 当前契约（协调者第 4 步接口契约，第三/四/五节）：
+// 当前行为（product/features/pricing.md：MODEL-5、MODEL-6、MODEL-21、MODEL-22）：
 // - 数据文件 <TANDEM_HOME>/model-prices.json 为 { version: 2, notice?, vendors }；每个厂商带
 //   source、updatedAt 与 rules（ModelPriceRule[]，可以是空数组）；每条规则的 url 必填，列映射
 //   与转置表的 rows 都含 maxOutputTokens；模型条目带 maxOutputTokens?。

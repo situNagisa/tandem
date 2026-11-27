@@ -937,7 +937,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     {
       // MODEL-17…20 / CONV-20/21：输出上限。四个分组各自独立，避免用例之间互相改坏：
       // g-limit-a 编辑上限、g-limit-b 展示上限、g-limit-c 截断流程、g-limit-reject 上游拒绝。
-      // 契约第八节：用了官方模型表之外的模型名时在分组上显式写出输出上限；这里按用例需要的值写。
+      // MODEL-17：输出上限只来自官方模型表或分组设置；表里没有的模型名在分组上显式写出上限。
       id: 'p-limit',
       name: '输出上限账号',
       kind: 'anthropic',
