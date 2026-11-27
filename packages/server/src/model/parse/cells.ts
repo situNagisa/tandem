@@ -107,7 +107,7 @@ export function entryFromCells(
     }
     const value = priceOf(cell);
     if (value === undefined) {
-      problems.push(`${key} 取不出数值（原文：${cell ?? '缺列'}）`);
+      problems.push(`${key} 取不出数值（原文：${cell}）`);
       continue;
     }
     if (key === 'cacheWrite') entry.cacheWrite5m = value;

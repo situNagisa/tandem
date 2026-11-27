@@ -29,7 +29,7 @@ function fieldValue(key: (typeof TABLE_FIELDS)[number], cell: string | undefined
       : { value: token.value };
   }
   const value = priceOf(cell);
-  return value === undefined ? { problem: `${key} 取不出数值（原文：${cell ?? '缺列'}）` } : { value };
+  return value === undefined ? { problem: `${key} 取不出数值（原文：${String(cell)}）` } : { value };
 }
 
 /** 一行一个模型的表：逐个模型取列映射的字段；第一行是表头（Model / 模型）时跳过。 */
@@ -51,7 +51,7 @@ export function columnsRows(grid: string[][], columns: ModelPriceColumns): RuleR
 }
 
 /** 一列一个模型的表：型号行给出各列模型名，字段行按首列文字匹配后取各模型的单元格。 */
-export function transposeRows(grid: string[][], shape: TransposeShape, style: NameStyle = 'id'): RuleRows {
+export function transposeRows(grid: string[][], shape: TransposeShape, style: NameStyle): RuleRows {
   const nameOf = style === 'display' ? displayModelName : modelNameFromText;
   const marker = shape.modelRow.trim().toLowerCase();
   let headerIndex = -1;

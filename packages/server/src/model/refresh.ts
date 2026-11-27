@@ -23,7 +23,7 @@ export async function fetchVendorModels(vendor: ModelPriceVendor): Promise<Combi
       const parsed = parseRuleText(text, rule);
       outcomes.push({ rule: index + 1, rows: parsed.rows, skipped: parsed.skipped });
     } catch (err) {
-      const message = (err as Error).message || '解析失败';
+      const message = messageOf(err, '解析失败');
       throw new Error(`第 ${index + 1} 条规则：${message.replace(/^第 \d+ 条规则：/, '')}`);
     }
   }
@@ -61,7 +61,7 @@ async function fetchRuleText(rule: ModelPriceRule): Promise<string> {
     if (!res.ok) throw new Error(`请求失败：HTTP ${res.status}`);
     text = await readFetched(res, rule.until);
   } catch (err) {
-    const message = (err as Error).message || '网络错误';
+    const message = messageOf(err, '网络错误');
     if (/abort|timeout/i.test(message)) throw new Error('请求失败：超时');
     throw new Error(message.startsWith('请求失败') ? message : `请求失败：${message}`);
   }
@@ -79,6 +79,12 @@ function parseRuleText(text: string, rule: ModelPriceRule) {
   if (rule.type === 'markdown-table') return parseMarkdownTable(text, rule);
   if (rule.type === 'script-table') return parseScriptTable(text, rule);
   return parseHtmlTable(text, rule);
+}
+
+/** 异常的文字；没有文字时用给定的说明。 */
+function messageOf(err: unknown, fallback: string): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return text ? text : fallback;
 }
 
 /** 读到 `until` 就停止并取消读取；没有 `until` 时读完整响应。 */

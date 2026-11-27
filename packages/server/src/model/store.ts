@@ -38,7 +38,10 @@ export function loadModelPrices(home: string): void {
     } catch (err) {
       reason = `不是合法 JSON（${(err as Error).message}）`;
     }
-    if (!reason && data?.version !== VERSION) reason = `格式版本为 ${String(data?.version ?? '无')}，需要 ${VERSION}`;
+    if (!reason && data?.version !== VERSION) {
+      const version = data && 'version' in data ? String(data.version) : '没有';
+      reason = `格式版本为 ${version}，需要 ${VERSION}`;
+    }
     const vendors = reason
       ? []
       : (Array.isArray(data?.vendors) ? data!.vendors : [])
@@ -49,7 +52,8 @@ export function loadModelPrices(home: string): void {
       return;
     }
     if (!reason) reason = '没有可用的厂商数据';
-    notice = keepAside(file, reason);
+    const version = Number(data?.version);
+    notice = keepAside(file, reason, Number.isFinite(version) ? String(version) : 'unknown');
   }
   const vendors = structuredClone(DEFAULT_VENDORS);
   try {
@@ -61,9 +65,9 @@ export function loadModelPrices(home: string): void {
 }
 
 /** 把原数据文件改名保留，返回写进 notice 的说明。 */
-function keepAside(file: string, reason: string): string {
+function keepAside(file: string, reason: string, version: string): string {
   const name = path.basename(file).replace(/\.json$/i, '');
-  const label = /版本/.test(reason) ? `v${readVersionLabel(file)}` : 'unreadable';
+  const label = /版本/.test(reason) ? `v${version}` : 'unreadable';
   const target = path.join(path.dirname(file), `${name}.${label}-${stamp()}.json`);
   try {
     renameSync(file, target);
@@ -73,15 +77,6 @@ function keepAside(file: string, reason: string): string {
   }
 }
 
-function readVersionLabel(file: string): string {
-  try {
-    const data = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown };
-    const version = Number(data?.version);
-    return Number.isFinite(version) ? String(version) : 'unknown';
-  } catch {
-    return 'unknown';
-  }
-}
 
 function stamp(): string {
   const now = new Date();

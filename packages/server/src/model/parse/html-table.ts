@@ -10,7 +10,7 @@ export function parseHtmlTable(text: string, rule: HtmlTableRule): RuleRows {
   const table = findTable(text, rule.table);
   if (!table) throw new Error(`没有找到价格表格（${rule.table}）`);
   const grid = tableGrid(table);
-  return 'transpose' in rule ? transposeRows(grid, rule) : columnsRows(grid, rule.columns);
+  return 'transpose' in rule ? transposeRows(grid, rule, 'id') : columnsRows(grid, rule.columns);
 }
 
 /** 展开 colspan / rowspan 后的单元格网格；同一格的合并区域都填上该格文字。 */
@@ -23,8 +23,8 @@ export function tableGrid(table: string): string[][] {
     for (const cell of row[0].matchAll(/<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)) {
       while (occupied.has(`${rowIndex},${column}`)) column++;
       const attrs = cell[1] ?? '';
-      const colspan = Math.max(1, Number(attrs.match(/colspan=["']?(\d+)/i)?.[1] ?? 1));
-      const rowspan = Math.max(1, Number(attrs.match(/rowspan=["']?(\d+)/i)?.[1] ?? 1));
+      const colspan = spanOf(attrs, 'colspan');
+      const rowspan = spanOf(attrs, 'rowspan');
       const value = plainText(cell[2] ?? '');
       for (let dr = 0; dr < rowspan; dr++) {
         for (let dc = 0; dc < colspan; dc++) {
@@ -40,6 +40,13 @@ export function tableGrid(table: string): string[][] {
     rowIndex++;
   }
   return grid;
+}
+
+/** 合并格子的跨度；属性缺省时按 HTML 的默认值 1 处理。 */
+function spanOf(attrs: string, name: 'colspan' | 'rowspan'): number {
+  const match = attrs.match(new RegExp(`${name}=["']?(\\d+)`, 'i'));
+  const value = match ? Number(match[1]) : Number.NaN;
+  return Number.isInteger(value) && value > 0 ? value : 1;
 }
 
 /** 只接受 table 选择器：`table`、`table#id`、`#id`、`table.class`。 */

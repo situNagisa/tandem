@@ -792,7 +792,7 @@ export async function runTurn(
         }
         host.appendNotice(
           rec,
-          `上游限制单次输出为 ${limitCorrected} tokens，本次已按此值重试，并写入分组的输出上限。`,
+          `已按上游上限重试成功。本次实际使用 ${limitCorrected} tokens，并写入分组的输出上限。`,
         );
         limitCorrected = undefined;
       }
