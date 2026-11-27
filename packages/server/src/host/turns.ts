@@ -13,7 +13,7 @@ import type {
 import { BUILTIN_NAMES, findCommandBody, parseSlashCommand } from '../agent/commands.js';
 import { isCommandLikeContent } from '@tandem/protocol';
 import { runTurn, type TurnResult } from '../agent/loop.js';
-import { estimateTokens } from '../context.js';
+import { estimateTokens } from '../util/tokens.js';
 import { planTurnRoute, routePlanInjection, routePlanText } from '../model-routing.js';
 import { completeText } from '../providers/index.js';
 import { costOf, priceForModel } from '../usage.js';
