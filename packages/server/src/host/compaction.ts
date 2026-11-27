@@ -49,6 +49,9 @@ interface Selection {
   keepTurns: number;
 }
 
+/** 压缩摘要请求的单次输出上限（不查模型的上限，固定小请求）。 */
+const COMPACT_MAX_TOKENS = 4096;
+
 function selectCompacted(messages: Message[], options: CompactOptions): Selection {
   let keepTurns = Math.max(0, Math.round(options.keepTurns));
   let boundary = keepTurns === 0 ? messages.length : keepFromIndex(messages, keepTurns);
@@ -124,7 +127,7 @@ async function summarize(
       blocks,
       signal: options.signal ?? new AbortController().signal,
       idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
-      maxTokens: 4096,
+      maxOutputTokens: COMPACT_MAX_TOKENS,
       onBlockStart: () => {},
       onText: () => {},
       onToolInput: () => {},

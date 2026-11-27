@@ -213,6 +213,8 @@ async function main() {
         apiKey: 'smoke-key',
         models: ['smoke-model'],
         defaultModel: 'smoke-model',
+        // 表外模型名：显式给出单次输出上限（MODEL-17）。
+        modelCapabilities: { 'smoke-model': { maxOutputTokens: 64000 } },
       }),
     })
 

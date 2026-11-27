@@ -117,7 +117,10 @@ function createMockProvider() {
 
 function seed(configDir, repo, mockPort) {
   const now = Date.now()
-  const capabilities = { 'mock-1': { efforts: ['low', 'medium', 'high'] } }
+  const capabilities = {
+    'mock-1': { efforts: ['low', 'medium', 'high'], maxOutputTokens: 64000 },
+    'mock-2': { maxOutputTokens: 64000 },
+  }
   writeJson(path.join(configDir, 'profiles.json'), {
     profiles: [
       {

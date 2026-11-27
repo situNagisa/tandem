@@ -2,20 +2,76 @@
 // 只通过公开入口断言：resolvePriceForModel / priceForModel / costOfUsage / priceInfoFor /
 // UsageStore / effectiveProfile / sessionUsageBreakdown。
 //
-// 待实现者提供：StoredProfileGroup.price?: Record<string, PriceRates>（分组自定义单价），
-// 且 effectiveProfile(profile, groupId) 把它合并进返回的 profile.price（分组优先于账号）。
-// 本文件用 effectiveProfile + resolvePriceForModel 这条最自然的路径断言“分组自定义单价”；
-// 计价时官方价只乘分组倍率，不乘账号倍率（倍率只属于分组）。
+// 当前行为（product/features/pricing.md：MODEL-1…MODEL-7）：
+// - StoredProfileGroup.price?: Record<string, PriceRates>（分组自定义单价），effectiveProfile
+//   把它合并进返回的 profile.price（分组优先于账号）。
+// - 本文件用 effectiveProfile + resolvePriceForModel 这条最自然的路径断言「分组自定义单价」；
+//   计价时官方价只乘分组倍率，不乘账号倍率（倍率只属于分组）。
+// 官方价由测试自己写入临时 TANDEM_HOME 的 model-prices.json（version 2），不依赖内置快照的内容。
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import type { Host } from '../src/host.js';
 import { effectiveProfile } from '../src/config.js';
 import { sessionUsageBreakdown } from '../src/host/usage.js';
 import type { SessionRecord, StoredProfile } from '../src/types.js';
+import { loadModelPrices } from '../src/model/index.js';
 import { UsageStore, costOfUsage, priceForModel, resolvePriceForModel } from '../src/usage.js';
+
+/**
+ * 测试自备的官方模型表（version 2）：本文件用到的型号与价格全部写在这里。
+ * Haiku 5.5 带分段价：单次请求提示 token 超过 100K 后整条按高价档。
+ */
+const tableHome = mkdtempSync(path.join(os.tmpdir(), 'tandem-price-table-'));
+writeFileSync(
+  path.join(tableHome, 'model-prices.json'),
+  JSON.stringify(
+    {
+      version: 2,
+      vendors: [
+        {
+          id: 'test-vendor',
+          label: '测试厂商',
+          source: 'https://example.test/pricing',
+          updatedAt: '2026-11-27',
+          rules: [
+            {
+              type: 'html-table',
+              url: 'https://example.test/pricing',
+              table: 'table',
+              columns: { model: 0, input: 1, output: 2, maxOutputTokens: 3 },
+            },
+          ],
+          models: [
+            { model: 'claude-sonnet-4-5', input: 3, output: 15, cacheRead: 0.3, cacheWrite5m: 3.75 },
+            {
+              model: 'claude-opus-5-5',
+              input: 4,
+              output: 20,
+              cacheRead: 0.2,
+              cacheWrite5m: 5,
+              cacheWrite1h: 8,
+              maxOutputTokens: 128_000,
+            },
+            {
+              model: 'claude-haiku-5-5',
+              input: 0.1,
+              output: 0.5,
+              cacheRead: 0.05,
+              longPrompt: { threshold: 100_000, rates: { input: 0.5, output: 2.5, cacheRead: 0.05 } },
+            },
+          ],
+        },
+      ],
+    },
+    null,
+    2,
+  ),
+);
+loadModelPrices(tableHome);
+after(() => rmSync(tableHome, { recursive: true, force: true }));
 
 const profile = (overrides: Record<string, unknown> = {}): StoredProfile =>
   ({

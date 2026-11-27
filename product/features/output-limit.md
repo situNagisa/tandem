@@ -17,4 +17,4 @@
 
 自由：输出上限的显示位置与样式、来源的标注方式、错误行的措辞与样式。
 
-验收测试：packages/server/test/output-limit.acceptance.test.ts、[MODEL-18]、[MODEL-19]、[MODEL-20]、[CONV-20]、[CONV-21]
+验收测试：packages/server/test/output-limit.acceptance.test.ts、[MODEL-17]、[MODEL-18]、[MODEL-19]、[MODEL-20]、[CONV-20]、[CONV-21]

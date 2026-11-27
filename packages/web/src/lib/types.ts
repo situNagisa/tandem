@@ -58,6 +58,12 @@ export interface AccountSession {
 
 export type ConnectionState = 'connecting' | 'online' | 'offline'
 
+/** 当前模型的单次输出上限与来源：分组里的设置优先于官方模型表。 */
+export interface ModelOutputLimit {
+  maxOutputTokens: number
+  source: 'group' | 'official'
+}
+
 /** 外部会话的客户端视图：附带所属 Host，便于侧栏与路由直接使用。 */
 export interface ExternalSessionItem extends ExternalSession {
   hostId: string

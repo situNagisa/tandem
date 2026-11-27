@@ -181,6 +181,7 @@ sequenceDiagram
 | 改会话发送/循环 | `server/src/host.ts` 的 `send/handleUserContent/sendToModel` → `agent/loop.ts` |
 | 改 provider | `server/src/providers/<kind>.ts` + `providers/index.ts`；上游转发/SSE/usage 共用部分在 `src/upstream/`；协议类型在 `providers/types.ts` |
 | 改模型能力/思考强度 | `providers/capabilities.ts`、`providers/models.ts`、`agent/prompt.ts`、前端 `ui/` 的模型菜单 |
+| 改官方模型表 / 单价 / 输出上限 | 只在 `packages/server/src/model/`（已治理目录，入口 `index.ts`）：表的读写与数据文件、解析规则、刷新与合并、按模型名查官方价、单次输出上限的唯一入口。内置快照 `seed.generated.ts` 由 `node scripts/model-table-snapshot.mjs` 按同一套规则从官方页面生成，不手改。调用方（`agent/loop.ts`、`host/usage.ts`、`providers/*`、`routes/model-prices.ts`）只调用入口；上游报错里的最大值解析在 `providers/output-limit.ts`。协议在 `packages/protocol/src/model-prices.ts`；界面在 `settings/ModelPricesSection.tsx`、`settings/profiles/GroupEditor.tsx` |
 | 改权限规则 | `server/src/permissions.ts`（匹配）+ `host.ts` 的 `authorize` + `PermissionCard.tsx` |
 | 改 diff/改动审阅 | `server/src/changes.ts` + `web/src/lib/useChanges.ts` + `ChangeReviewPanel.tsx` |
 | 改轮次大纲/用量着色 | `web/src/components/chat/TurnRail.tsx`、`turnRailScene.ts`、`lib/turnUsage.ts`（用量按「用户发言→下一条用户发言」聚合；着色固定上下文占用）；固定视图用 Alt/Option 或大纲下方提示行切换 |

@@ -138,6 +138,7 @@ function seedHome(mockPort) {
           apiKey: 'board-key',
           models: ['mock-1'],
           defaultModel: 'mock-1',
+          modelCapabilities: { 'mock-1': { maxOutputTokens: 64000 } },
           // 1000 美元 / 百万 token：COST 2000 ≈ 2 美元，用来测单卡预算
           price: { 'mock-1': { input: 1000, output: 1000 } },
           createdAt: Date.now(),

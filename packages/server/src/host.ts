@@ -523,6 +523,12 @@ export class Host {
     return profileFor(this, profileId, groupId);
   }
 
+  /** 账号或分组的数据变了：丢掉能力缓存，让所有客户端重新取账号数据。 */
+  notifyProfilesChanged(): void {
+    this.capabilityCache.clear();
+    this.hub.broadcastAll({ type: 'profiles_changed' });
+  }
+
   groupFor(profileId: string, groupId?: string): StoredProfileGroup | undefined {
     return groupFor(this, profileId, groupId);
   }

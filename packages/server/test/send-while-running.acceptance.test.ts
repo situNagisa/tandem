@@ -350,6 +350,8 @@ async function makeEnv(baseUrl: string): Promise<Env> {
     apiKey: 'sk-swr',
     models: ['claude-swr'],
     defaultModel: 'claude-swr',
+    // MODEL-17：官方模型表里没有这个模型名，输出上限在账号上显式写出。
+    modelCapabilities: { 'claude-swr': { maxOutputTokens: 64_000 } },
   } as ProfileInput);
   const session = await host.createSession({
     cwd,

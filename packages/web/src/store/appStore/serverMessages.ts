@@ -824,6 +824,10 @@ export function createServerMessageHandler(
         }
         break
       }
+      case 'profiles_changed': {
+        void get().refreshProfiles(hostId)
+        break
+      }
       case 'error': {
         const host = getHost(hostId)
         toast(`${host?.name ?? 'Host'}：${msg.message}`, 'error')

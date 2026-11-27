@@ -12,8 +12,8 @@ export interface ProxyRunner {
       system: string;
       messages: Message[];
       tools: ToolDefinition[];
+      /** 本次请求的单次输出上限（主机按模型能力解析后下发）；代理协议里同时写进 maxTokens。 */
       maxTokens: number;
-      /** 本次请求的单次输出上限（主机按模型能力解析后下发）；缺省回落到 maxTokens。 */
       maxOutputTokens?: number;
       effort?: ReasoningEffort;
       /** 会话选了 1M：工作站按型号能力决定是否加 beta 头。 */
@@ -41,9 +41,8 @@ export interface StreamRequest {
   blocks: ContentBlock[];
   signal: AbortSignal;
   idleTimeoutSec: number;
-  maxTokens: number;
-  /** 本次请求的单次输出上限（模型能力）；缺省时回落到 maxTokens，不随思考档位改写。 */
-  maxOutputTokens?: number;
+  /** 本次请求的单次输出上限（MODEL-17/19）；所有思考档位使用同一个值（MODEL-20）。 */
+  maxOutputTokens: number;
   /** 思考强度；缺省或 off 时不向 provider 发送思考参数。 */
   effort?: ReasoningEffort;
   /** 会话选了 1M 上下文：Anthropic 协议对需要 beta 的型号加 anthropic-beta 头。 */

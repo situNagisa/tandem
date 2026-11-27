@@ -8,6 +8,7 @@ import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { formatTokens } from '../../lib/format'
 import { isDraftSession } from '../../lib/draftSession'
+import type { ModelOutputLimit } from '../../lib/types'
 import { Popover } from '../ui/Popover'
 import { Tip } from '../ui/Tooltip'
 
@@ -72,14 +73,9 @@ export function useContextBreakdown() {
   const overrideSignature = useMemo(() => {
     const profile = profiles?.find((item) => item.id === profileId)
     const group = profile?.groups?.find((item) => item.id === groupId)
-    return JSON.stringify([
-      group?.modelCapabilities ?? profile?.modelCapabilities ?? null,
-      group?.reportedLimits ?? null,
-    ])
+    return JSON.stringify([group?.modelCapabilities ?? profile?.modelCapabilities ?? null])
   }, [profiles, profileId, groupId])
-  const [outputLimit, setOutputLimit] = useState<
-    { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' } | undefined
-  >(undefined)
+  const [outputLimit, setOutputLimit] = useState<ModelOutputLimit | undefined>(undefined)
   const messageCount = messages?.length ?? 0
   const turns = turnMarks?.length ?? 0
   const cacheKey = hostId && sessionId ? `${hostId}:${sessionId}` : ''
@@ -88,8 +84,8 @@ export function useContextBreakdown() {
   )
 
   useEffect(() => {
+    setOutputLimit(undefined)
     if (!hostId || !profileId || !model || model === 'auto') {
-      setOutputLimit(undefined)
       return
     }
     const host = useAppStore.getState().hosts.find((h) => h.id === hostId)
@@ -100,13 +96,13 @@ export function useContextBreakdown() {
       .then((info) => {
         if (cancelled) return
         setOutputLimit(
-          info.maxOutputTokens
-            ? { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource ?? 'default' }
+          info.maxOutputTokens && info.maxOutputTokensSource
+            ? { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource }
             : undefined,
         )
       })
       .catch(() => {
-        // 能力接口不可用时不显示输出上限
+        // 能力接口不可用时不记录上限，卡片显示「未知」
       })
     return () => {
       cancelled = true

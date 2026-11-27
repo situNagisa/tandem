@@ -10,7 +10,11 @@ import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
 import { patternDanger } from '../approval.js';
 
+/** 审批规则草稿请求的单次输出上限：固定小请求（MODEL-17）。 */
+const RULES_DRAFT_MAX_TOKENS = 400;
+
 const DRAFT_SYSTEM = [
+
   '你是 Tandem 的权限规则生成器。把用户的一句话转换成一条结构化规则，只输出 JSON 对象，不要解释、不要代码块。',
   'JSON 形状：{"tool":"Bash","pattern":"git *","action":"allow","scope":"project","explanation":"一句话说明"}',
   'tool 取值：Bash / Read / Write / Edit / Glob / Grep / WebFetch / browser_navigate，或用 * 表示全部工具。',
@@ -84,7 +88,7 @@ export async function draftRule(
       model,
       system: DRAFT_SYSTEM,
       prompt: `当前项目路径：${rec.cwd}\n用户的话：${sentence}\n只输出一个 JSON 对象。`,
-      maxTokens: 400,
+      maxTokens: RULES_DRAFT_MAX_TOKENS,
       signal: controller.signal,
     });
     host.markKeySuccess(rec.profileId, rec.groupId, key?.keyId);

@@ -8,6 +8,9 @@ import { cp, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+
+/** 评测评审请求的单次输出上限：固定小请求（MODEL-17）。 */
+const REVIEW_MAX_TOKENS = 600;
 import type {
   ContentBlock,
   EvalCase,
@@ -745,7 +748,7 @@ export class EvalManager {
         proxy: this.host.profileProxyFor({}),
         model: reviewer.model,
         prompt,
-        maxTokens: 600,
+        maxTokens: REVIEW_MAX_TOKENS,
         signal: controller.signal,
       });
       const match = raw.match(/\{[\s\S]*\}/);

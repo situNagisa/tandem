@@ -75,6 +75,7 @@ import type {
   ModelPriceEntry,
   ModelPriceInfo,
   ModelPricePreview,
+  ModelPriceRule,
   ModelPriceTable,
   ModelPriceVendor,
   PermissionInsights,
@@ -768,7 +769,7 @@ export const api = {
     request<SessionUsageBreakdown>(h, `/api/sessions/${sessionId}/usage`),
 
   priceTable: (h: HostConfig) => request<ModelPriceTable>(h, '/api/model-prices'),
-  savePriceVendor: (h: HostConfig, id: string, input: { source?: string; rule?: unknown }) =>
+  savePriceVendor: (h: HostConfig, id: string, input: { source: string; rules: ModelPriceRule[] }) =>
     request<{ vendor: ModelPriceVendor }>(h, `/api/model-prices/vendors/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(input),

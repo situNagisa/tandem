@@ -103,6 +103,10 @@ async function main() {
   const repo = path.join(home, 'repo')
   const shots = path.join(home, 'shots')
   mkdirSync(shots, { recursive: true })
+  // MODEL-21：Host 启动前放一份读不出来的官方模型表；它会改名保留并按内置快照重建，
+  // [MODEL-21] 用例断言「模型价格」页顶部显示这条说明。
+  mkdirSync(wsHome, { recursive: true })
+  writeFileSync(path.join(wsHome, 'model-prices.json'), '{ 这份价格表读不出来')
   const seedToken = randomUUID()
   const hostId = randomUUID()
   let token = seedToken
@@ -524,7 +528,7 @@ async function main() {
       for (const vendor of priceSnapshot.vendors) {
         await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(vendor.id)}`, {
           method: 'PUT',
-          body: JSON.stringify({ source: vendor.source, rule: vendor.rule ?? null }),
+          body: JSON.stringify({ source: vendor.source, rules: vendor.rules ?? [] }),
         })
         await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(vendor.id)}/apply`, {
           method: 'POST',

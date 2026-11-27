@@ -9,8 +9,13 @@ import { applyOpenAiUsage } from '../upstream/usage.js';
 import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
 import type { StreamRequest, StreamResult } from './types.js';
+
 import { openaiReasoningEffort, reasoningReplayFor } from './capabilities.js';
-import { allowedMaxTokens, correctedLimitFor, correctedLimitKey, rememberCorrectedLimit } from './output-limit.js';
+import { correctionMaxTokens } from './output-limit.js';
+
+/** 连通性测试请求的输出上限（固定小请求，不查模型的上限）。 */
+const PING_MAX_TOKENS = 1;
+const PING_COMPLETION_MAX_TOKENS = 16;
 
 type AnyRecord = Record<string, any>;
 
@@ -135,12 +140,9 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     stream: true,
     stream_options: { include_usage: true },
   };
-  // 输出上限与思考档位无关（MODEL-20）：用模型能力解析出的单次输出上限，缺省才回落到 maxTokens。
-  const requestedMaxTokens = req.maxOutputTokens ?? req.maxTokens;
-  // 同一进程内被上游纠正过的值直接用，避免每次先挨一次 400。
-  const limitKey = correctedLimitKey(req.profile, req.groupId, req.model);
-  const remembered = correctedLimitFor(limitKey);
-  const maxTokens = remembered && remembered < requestedMaxTokens ? remembered : requestedMaxTokens;
+  // 输出上限与思考档位无关（MODEL-20）：用模型能力解析出的单次输出上限。
+  const requestedMaxTokens = req.maxOutputTokens;
+  const maxTokens = requestedMaxTokens;
   // 新版 OpenAI 推理模型使用 max_completion_tokens；兼容接口仍用 max_tokens
   const limitField =
     req.profile.kind === 'openai' && /^(o[1-9]|gpt-5|gpt-6)/i.test(req.model)
@@ -202,19 +204,19 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
             return next;
           },
         },
-        // 输出上限超过中转/上游的型号上限：按错误里给出的允许值（解析不到就减半）重试一次。
+        // 输出上限超过上游的型号上限：按错误里明确给出的最大值重试一次（MODEL-20）。
         {
-          applies: (res, body) =>
-            res.status === 400 &&
-            (typeof body.max_tokens === 'number' || typeof body.max_completion_tokens === 'number') &&
-            /max_tokens|max_completion_tokens|output tokens|maximum.*output/i.test(res.text),
+          applies: (res, body) => {
+            if (res.status !== 400) return false;
+            const allowed = correctionMaxTokens(res.text);
+            const current = typeof body.max_tokens === 'number' ? body.max_tokens : body.max_completion_tokens;
+            return allowed !== undefined && typeof current === 'number' && allowed < current;
+          },
           drop: (body, rejected) => {
             const next = { ...body };
-            if (typeof next.max_tokens === 'number') {
-              next.max_tokens = allowedMaxTokens(rejected.text, next.max_tokens);
-            } else {
-              next.max_completion_tokens = allowedMaxTokens(rejected.text, next.max_completion_tokens);
-            }
+            const allowed = correctionMaxTokens(rejected.text)!;
+            if (typeof next.max_tokens === 'number') next.max_tokens = allowed;
+            else next.max_completion_tokens = allowed;
             return next;
           },
         },
@@ -282,10 +284,7 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
     const res = sent.res;
     const sentLimit = sent.body[limitField];
     effectiveMaxTokens = typeof sentLimit === 'number' ? sentLimit : maxTokens;
-    if (effectiveMaxTokens !== maxTokens) {
-      rememberCorrectedLimit(limitKey, effectiveMaxTokens);
-      limitCorrected = effectiveMaxTokens;
-    }
+    if (effectiveMaxTokens !== maxTokens) limitCorrected = effectiveMaxTokens;
     for await (const ev of readSse(res, idle.reset)) {
       if (ev.data === '[DONE]') break;
       let json: AnyRecord;
@@ -398,8 +397,8 @@ export async function testOpenAI(
     body: JSON.stringify({
       model,
       ...(kind === 'openai' && /^(o[1-9]|gpt-5|gpt-6)/i.test(model)
-        ? { max_completion_tokens: 16 }
-        : { max_tokens: 1 }),
+        ? { max_completion_tokens: PING_COMPLETION_MAX_TOKENS }
+        : { max_tokens: PING_MAX_TOKENS }),
       messages: [{ role: 'user', content: 'ping' }],
     }),
     signal,

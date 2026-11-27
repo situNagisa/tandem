@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281, 282]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -545,6 +545,8 @@ desktop('分组倍率在模型菜单注明、不展示乘出来的单价（MODEL
               models: ['gpt-4o-mini'],
               defaultModel: 'gpt-4o-mini',
               multiplier: 0.8,
+              // MODEL-17：官方模型表里没有这个模型名的最大输出，分组上显式写出。
+              modelCapabilities: { 'gpt-4o-mini': { maxOutputTokens: 64000 } },
             },
           ],
         }),
@@ -814,42 +816,86 @@ fb2102('反馈1323#02：分组只显示一个 Key，无拖动/故障切换/轮�
       await closeSettings(page)
     })
 
+desktop('[MODEL-21] 数据文件被重建时，「模型价格」页顶部显示那条说明', async (page) => {
+      // 待实现者提供：页面顶部的说明元素 [data-model-prices-notice]，文字含原文件的新名字
+      // 与重建原因。夹具在 Host 启动前往数据目录写了一份读不出来的 model-prices.json。
+      const dialog = await openModelPrices(page)
+      const content = dialog.locator('[data-settings-page-content]').first()
+      await content.waitFor({ state: 'visible', timeout: 10_000 })
+      const notice = content.locator('[data-model-prices-notice]').first()
+      await notice.waitFor({ state: 'visible', timeout: 10_000 })
+      const text = await notice.innerText()
+      assert.match(text, /重建|model-prices\.(unreadable|v1)-/, `说明没有写明数据文件被重建：${text}`)
+      const table = await api(base, token, '/api/model-prices')
+      assert.equal(table.version, 2, '重建后的数据文件 version 不是 2')
+      assert.ok(table.notice, '接口没有下发 notice')
+      await closeSettings(page)
+    })
+
 desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源链接与更新时间', async (page) => {
+      // 用测试自己写入的模型断言「最大输出」列：一个有值、一个没有值。
+      const table = await api(base, token, '/api/model-prices')
+      const targetVendor = table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
+      await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+        method: 'POST',
+        body: JSON.stringify({
+          models: [
+            ...targetVendor.models,
+            {
+              model: 'e2e-max-output-model',
+              input: 9,
+              output: 9,
+              cacheWrite5m: 1,
+              cacheRead: 0.5,
+              maxOutputTokens: 131072,
+            },
+            { model: 'e2e-no-max-output-model', input: 8, output: 8 },
+          ],
+        }),
+      })
       const dialog = await openModelPrices(page)
       const content = dialog.locator('[data-settings-page-content]').first()
       await content.waitFor({ state: 'visible', timeout: 10_000 })
       const text = await content.innerText()
-      for (const vendor of ['Anthropic', 'OpenAI', 'DeepSeek']) {
+      for (const vendor of table.vendors.map((item) => item.label)) {
         assert.ok(text.includes(vendor), `「模型价格」没有按厂商分组列出 ${vendor}：${text.slice(0, 400)}`)
       }
-      for (const header of ['输入', '输出', '缓存写', '缓存读']) {
-        assert.ok(text.includes(header), `「模型价格」没有列出「${header}」单价列：${text.slice(0, 400)}`)
+      for (const header of ['输入', '输出', '缓存写', '缓存读', '最大输出']) {
+        assert.ok(text.includes(header), `「模型价格」没有列出「${header}」列：${text.slice(0, 400)}`)
       }
 
-      // 已收录模型至少能看到四种官方单价（Opus 5.5：$4 / $20 / 缓存写 $5 / 缓存读 $0.2）。
-      const opusRow = await modelRowText(content, /claude-opus-5-5|Opus 5\.5/)
-      assert.ok(opusRow, '「模型价格」里没有 Opus 5.5 这一行')
-      assert.doesNotMatch(opusRow, /Sonnet|Haiku/, `定位到的不是单个模型行：${opusRow}`)
-      assert.match(opusRow, /\$4(?:\.0+)?(?![\d.])/, `Opus 5.5 输入单价不对：${opusRow}`)
-      assert.match(opusRow, /\$20(?:\.0+)?(?![\d.])/, `Opus 5.5 输出单价不对：${opusRow}`)
-      assert.match(opusRow, /\$5(?:\.0+)?(?![\d.])/, `Opus 5.5 缓存写单价不对：${opusRow}`)
-      assert.match(opusRow, /\$0\.2(?:0*)(?![\d])/, `Opus 5.5 缓存读单价不对：${opusRow}`)
+      // 测试写入的模型能看到四种官方单价（输入 $9 / 输出 $9 / 缓存写 $1 / 缓存读 $0.5）。
+      const pricedRow = await modelRowText(content, /e2e-max-output-model/)
+      assert.ok(pricedRow, '「模型价格」里没有 e2e-max-output-model 这一行')
+      assert.doesNotMatch(pricedRow, /e2e-no-max-output-model/, `定位到的不是单个模型行：${pricedRow}`)
+      assert.match(pricedRow, /\$9(?:\.0+)?(?![\d.])/, `输入/输出单价没有显示：${pricedRow}`)
+      assert.match(pricedRow, /\$1(?![\d.])/, `缓存写单价没有显示：${pricedRow}`)
+      assert.match(pricedRow, /\$0\.5(?![\d])/, `缓存读单价没有显示：${pricedRow}`)
+
+      // 有最大输出的模型显示数值，没有的显示「—」。
+      const withLimit = pricedRow
+      assert.match(withLimit, /131[,\s]*072|131\s*K/i, `最大输出没有显示数值：${withLimit}`)
+      const withoutLimit = await modelRowText(content, /e2e-no-max-output-model/)
+      assert.ok(withoutLimit, '「模型价格」里没有 e2e-no-max-output-model 这一行')
+      assert.match(withoutLimit, /—/, `没有最大输出的模型没有显示「—」：${withoutLimit}`)
 
       // 来源链接与更新时间必须看得见、可核对。
       const links = await content.locator('a[href]').evaluateAll((nodes) =>
         nodes.map((node) => node.getAttribute('href') ?? ''),
       )
+      const sourceHost = new URL(targetVendor.source).host
       assert.ok(
-        links.some((href) => /anthropic\.com|platform\.claude/.test(href)),
-        `「模型价格」没有厂商官方来源链接：${JSON.stringify(links.slice(0, 10))}`,
+        links.some((href) => href.includes(sourceHost)),
+        `「模型价格」没有厂商官方来源链接（${sourceHost}）：${JSON.stringify(links.slice(0, 10))}`,
       )
       assert.match(text, /\d{4}[-/年]\s*\d{1,2}[-/月]\s*\d{1,2}/, '「模型价格」没有显示更新时间')
       await closeSettings(page)
     })
 
 desktop('[MODEL-6] 定价页地址与解析规则可编辑；刷新先预览差异、确认后写入；失败保留旧价', async (page) => {
-      // 解析规则的最小约定：JSON 对象里的 `models` 数组，每项 { id, input, output, cacheWrite, cacheRead }。
-      // 规则值写 `models`；定价页返回同样的 JSON。刷新用的服务都在回环随机端口，不访问公网。
+      // 解析规则是 JSON 数组（每条写明 url 与取哪些字段）；JSON 页面里的 `models` 数组每项
+      // { id, input, output, cacheWrite, cacheRead, maxOutputTokens }。刷新用的服务都在回环
+      // 随机端口，不访问公网。
       const good = http.createServer((req, res) => {
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
@@ -857,8 +903,8 @@ desktop('[MODEL-6] 定价页地址与解析规则可编辑；刷新先预览差�
             source: `http://127.0.0.1:${req.socket.localPort}/pricing`,
             updatedAt: '2026-11-18T00:00:00.000Z',
             models: [
-              { id: 'claude-opus-5-5', input: 4.37, output: 21.9, cacheWrite: 5.43, cacheRead: 0.237 },
-              { id: 'claude-haiku-test', input: 1.07, output: 2.13, cacheWrite: 0.57, cacheRead: 0.11 },
+              { model: 'claude-opus-5-5', input: 4.37, output: 21.9, cacheWrite5m: 5.43, cacheRead: 0.237, maxOutputTokens: 64000 },
+              { model: 'claude-haiku-test', input: 1.07, output: 2.13, cacheWrite5m: 0.57, cacheRead: 0.11, maxOutputTokens: 32000 },
             ],
           }),
         )
@@ -904,10 +950,17 @@ desktop('[MODEL-6] 定价页地址与解析规则可编辑；刷新先预览差�
           await urlInput.fill(url)
           const rule = field(section, /解析规则|解析方式/, 'textarea[placeholder*="解析"], input[placeholder*="解析"]')
           await rule.waitFor({ timeout: 10_000 })
-          await rule.fill('models')
+          const rules = [{ type: 'json', url, path: 'models' }]
+          await rule.fill(JSON.stringify(rules))
           const save = section.getByRole('button', { name: /保存|应用/ }).first()
           if (await save.count()) await save.click()
           await page.waitForTimeout(300)
+          // 重开编辑：规则编辑框里是 JSON 数组。
+          await openVendorEditor()
+          const savedRule = field(section, /解析规则|解析方式/, 'textarea[placeholder*="解析"], input[placeholder*="解析"]')
+          await savedRule.waitFor({ timeout: 10_000 })
+          const raw = await savedRule.inputValue()
+          assert.ok(Array.isArray(JSON.parse(raw)), `规则编辑框里不是 JSON 数组：${raw}`)
         }
 
         // 改定价页地址与解析规则，刷新后先看到差异预览，确认前表格不变。
@@ -927,6 +980,7 @@ desktop('[MODEL-6] 定价页地址与解析规则可编辑；刷新先预览差�
         const previewText = await preview.innerText()
         assert.match(previewText, /claude-haiku-test|claude-opus-5-5/, `差异预览没有列出变更模型：${previewText}`)
         assert.match(previewText, /4\.37|21\.9|0\.237/, `差异预览没有列出新单价：${previewText}`)
+        assert.match(previewText, /64\s*,?\s*000|64\s*K|32000|32\s*K/i, `差异预览没有列出最大输出的差异：${previewText}`)
         assert.doesNotMatch(
           await content.innerText(),
           /claude-haiku-test/,
@@ -965,18 +1019,19 @@ desktop('[MODEL-6] 定价页地址与解析规则可编辑；刷新先预览差�
     })
 
 desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析，刷新预览后写入', async (page) => {
-      // 解析规则约定（HTML 定价页）：JSON
-      // { "type":"html-table", "table":"table#pricing",
-      //   "columns":{"model":0,"input":1,"output":2,"cacheWrite":3,"cacheRead":4} }
-      // 表格列：模型名 | 输入 | 输出 | 缓存写 | 缓存读；单价单元格写成 "$x / MTok"。
+      // 解析规则约定（HTML 定价页）：JSON 数组，一条规则
+      // [{ "type":"html-table", "url":…, "table":"table#pricing",
+      //    "columns":{"model":0,"input":1,"output":2,"cacheWrite":3,"cacheRead":4,"maxOutputTokens":5} }]
+      // 表格列：模型名 | 输入 | 输出 | 缓存写 | 缓存读 | 最大输出；单价单元格写成 "$x / MTok"。
       // 定价页由回环随机端口提供，不访问公网。
       const html = `<!doctype html><html><body>
         <h1>Pricing</h1>
         <table id="pricing">
-          <thead><tr><th>模型</th><th>输入</th><th>输出</th><th>缓存写</th><th>缓存读</th></tr></thead>
+          <thead><tr><th>模型</th><th>输入</th><th>输出</th><th>缓存写</th><th>缓存读</th><th>最大输出</th></tr></thead>
           <tbody>
-            <tr><td>claude-opus-5-5</td><td>$4.63 / MTok</td><td>$23.7 / MTok</td><td>$5.79 / MTok</td><td>$0.463 / MTok</td></tr>
-            <tr><td>claude-html-model</td><td>$1.13 / MTok</td><td>$6.7 / MTok</td><td>$1.41 / MTok</td><td>$0.113 / MTok</td></tr>
+            <tr><td>e2e-html-model-a</td><td>$4.63 / MTok</td><td>$23.7 / MTok</td><td>$5.79 / MTok</td><td>$0.463 / MTok</td><td>64000</td></tr>
+            <tr><td>e2e-html-model-b</td><td>$1.13 / MTok</td><td>$6.7 / MTok</td><td>$1.41 / MTok</td><td>$0.113 / MTok</td><td>128K</td></tr>
+            <tr><td>e2e-html-skip-row</td><td>$1 / MTok</td><td>$2 / MTok</td><td>$1 / MTok</td><td>$0.1 / MTok</td><td>8000 / 16000</td></tr>
           </tbody>
         </table>
       </body></html>`
@@ -1025,11 +1080,14 @@ desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析�
         )
         await rule.waitFor({ timeout: 10_000 })
         await rule.fill(
-          JSON.stringify({
-            type: 'html-table',
-            table: 'table#pricing',
-            columns: { model: 0, input: 1, output: 2, cacheWrite: 3, cacheRead: 4 },
-          }),
+          JSON.stringify([
+            {
+              type: 'html-table',
+              url: `http://127.0.0.1:${port}/pricing`,
+              table: 'table#pricing',
+              columns: { model: 0, input: 1, output: 2, cacheWrite: 3, cacheRead: 4, maxOutputTokens: 5 },
+            },
+          ]),
         )
         const save = section.getByRole('button', { name: /保存|应用/ }).first()
         if (await save.count()) await save.click()
@@ -1045,11 +1103,19 @@ desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析�
           .last()
         await preview.waitFor({ state: 'visible', timeout: 10_000 })
         const previewText = await preview.innerText()
-        assert.match(previewText, /claude-html-model/, `HTML 定价页没有解析出新模型：${previewText}`)
+        assert.match(previewText, /e2e-html-model-a/, `HTML 定价页没有解析出新模型：${previewText}`)
+        assert.match(previewText, /e2e-html-model-b/, `HTML 定价页没有解析出第二个新模型：${previewText}`)
         assert.match(previewText, /4\.63|23\.7|0\.463/, `HTML 定价页没有解析出表格中的单价：${previewText}`)
+        assert.match(previewText, /128\s*,?\s*000|128\s*K/i, `HTML 定价页没有解析出最大输出：${previewText}`)
+        assert.match(previewText, /8000\s*\/\s*16000/, `预览没有列出 skipped 行的原文：${previewText}`)
+        assert.match(
+          previewText,
+          /取不出|无法|不确定|多个|歧义|不是数字|缺少/,
+          `预览没有列出 skipped 行的原因：${previewText}`,
+        )
         assert.doesNotMatch(
           await content.innerText(),
-          /claude-html-model/,
+          /e2e-html-model-a/,
           '差异预览阶段已经把 HTML 表格的新价格写进表格',
         )
         const confirm = preview.getByRole('button', { name: /确认|写入|应用/ }).first()
@@ -1058,8 +1124,10 @@ desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析�
         await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
         await page.waitForTimeout(400)
         const tableText = await content.innerText()
-        assert.match(tableText, /claude-html-model/, '确认后表格没有写入 HTML 定价页的新模型')
+        assert.match(tableText, /e2e-html-model-a/, '确认后表格没有写入 HTML 定价页的新模型')
         assert.match(tableText, /4\.63/, '确认后表格没有写入 HTML 表格的单价')
+        assert.match(tableText, /128\s*,?\s*000|128\s*K/i, '确认后表格没有写入最大输出')
+        assert.doesNotMatch(tableText, /e2e-html-skip-row/, '取不出数值的行被写进了表格')
         await closeSettings(page)
       } finally {
         server.close()
@@ -1085,7 +1153,12 @@ desktop('[MODEL-2] 未收录单价的模型显示「未知单价」与去设置�
 
       const usage = await api(base, token, '/api/sessions/price-rows/usage')
       assert.equal(usage.prices['future-model-x'], undefined, '服务端给未收录模型下发了单价')
-      assert.equal(usage.prices['claude-opus-5-5']?.input, 4, '已收录模型没有下发官方单价')
+      // 已收录模型下发的单价与「模型价格」表里的一致（不钉快照里的具体数字）。
+      const table = await api(base, token, '/api/model-prices')
+      const official = table.vendors.flatMap((item) => item.models).find((item) => item.model === 'claude-opus-5-5')
+      if (official) {
+        assert.equal(usage.prices['claude-opus-5-5']?.input, official.input, '已收录模型没有下发官方表里的单价')
+      }
 
       await card.getByRole('button', { name: '去设置' }).first().click()
       const dialog = page.getByRole('dialog', { name: '设置' })
@@ -1868,6 +1941,8 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
       // 用 textContent 读）出现「128K / 128,000 / 128000」；右栏上下文卡 [data-context-card]
       // 里出现 [data-output-limit] 元素，文本同样带上限。分组覆盖为 20000 后两处都显示
       // 20K/20,000/20000（夹具 p-limit，先看默认 g-limit-b=128K，再改成分组覆盖 20000）。
+      // 表里没有、分组也没设置的模型（运行期新建的账号）两处都显示「未知」；模型菜单只列最近
+      // 使用的模型，先发一条让它进入最近列表（这一轮因上限未知报错）。
       const created = await api(base, token, '/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -1930,5 +2005,106 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
         async () => /20\s*,?\s*000|20\s*K/i.test(await limitLine.innerText().catch(() => '')),
         20_000,
       )
+
+      // 表里没有、分组也没设置的模型：两处都显示「未知」。
+      const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: '上限未知账号',
+          kind: 'openai-compatible',
+          baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+          apiKey: 'reg-key-limit-unknown',
+          models: ['e2e-unknown-limit-model'],
+          defaultModel: 'e2e-unknown-limit-model',
+        }),
+      })
+      try {
+        const unknownSession = await api(base, token, '/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify({
+            cwd: repo,
+            profileId: unknownProfile.id,
+            model: 'e2e-unknown-limit-model',
+            title: '输出上限未知',
+          }),
+        })
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await gotoSession(page, unknownSession.id)
+        await waitModelReady(page)
+        // 模型菜单只列最近使用的模型：先发一条让它进入最近列表（这一轮因上限未知报错）。
+        const unknownBox = page.locator('[aria-label="消息输入框"]').first()
+        await unknownBox.fill('未知上限展示')
+        await unknownBox.press('Enter')
+        await waitUntil(
+          '未知上限的回合结束',
+          async () => (await api(base, token, `/api/sessions/${unknownSession.id}`)).status !== 'running',
+          15_000,
+        )
+        const unknownMenu = await readMenuLimit()
+        assert.match(unknownMenu, /未知/, `上限未知时模型菜单没有显示「未知」：${unknownMenu}`)
+        const unknownCard = page.locator('[data-group="context"] [data-context-card]').first()
+        await unknownCard.waitFor({ state: 'visible', timeout: 15_000 })
+        const unknownLine = unknownCard.locator('[data-output-limit]').first()
+        await unknownLine.waitFor({ state: 'visible', timeout: 10_000 })
+        assert.match(await unknownLine.innerText(), /未知/, '上限未知时会话信息没有显示「未知」')
+      } finally {
+        await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
+          () => undefined,
+        )
+      }
+    })
+
+desktop('[MODEL-17] 用上限未知的模型发消息 → 对话里出现错误行，包含模型名，模拟上游没有收到请求', async (page) => {
+      // 待实现者提供：错误行仍用现有的 [role="status"] + [data-tip="回合出错"]；
+      // 文案包含模型名。模型不在官方表里、分组也没设置输出上限。
+      const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: '上限未知发送账号',
+          kind: 'openai-compatible',
+          baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+          apiKey: 'reg-key-limit-unknown-send',
+          models: ['e2e-unknown-send-model'],
+          defaultModel: 'e2e-unknown-send-model',
+        }),
+      })
+      try {
+        const created = await api(base, token, '/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify({
+            cwd: repo,
+            profileId: unknownProfile.id,
+            model: 'e2e-unknown-send-model',
+            title: '上限未知发送',
+          }),
+        })
+        await gotoSession(page, created.id)
+        await waitModelReady(page)
+        const seenBefore = provider.seenUserTexts.length
+        const box = page.locator('[aria-label="消息输入框"]').first()
+        await box.fill('[#unknown-limit] 请回答')
+        await box.press('Enter')
+        const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
+        await capsule.waitFor({ state: 'visible', timeout: 30_000 })
+        await waitUntil(
+          '错误行写明模型名',
+          async () => (await capsule.innerText().catch(() => '')).includes('e2e-unknown-send-model'),
+          15_000,
+        )
+        await waitUntil(
+          '回合结束',
+          async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
+          15_000,
+        )
+        assert.equal(
+          provider.seenUserTexts.slice(seenBefore).some((text) => text.includes('[#unknown-limit]')),
+          false,
+          '上限未知时仍向上游发了请求',
+        )
+      } finally {
+        await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
+          () => undefined,
+        )
+      }
     })
 }

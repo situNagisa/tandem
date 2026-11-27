@@ -27,6 +27,9 @@ import type { Host } from './host.js';
 
 const TIERS: ModelTier[] = ['fast', 'balanced', 'power'];
 
+/** 难度判定请求的单次输出上限：固定小请求（MODEL-17）。 */
+const DIFFICULTY_MAX_TOKENS = 8;
+
 const HARD_KEYWORDS = [
   '重构', '设计', '为什么', '调试', '并发', '架构', '性能', '安全', '迁移', '分布式',
   '算法', '跨模块', '竞态', '死锁', '排查', '优化',
@@ -935,7 +938,7 @@ export async function judgeDifficulty(host: Host, settings: ModelRoutingSettings
         model: candidate.model,
         system: '你只输出一个词：easy、medium 或 hard。不要解释。',
         prompt: `判断这个任务对编码 agent 的难度：\n${messageText.slice(0, 1200)}`,
-        maxTokens: 8,
+        maxTokens: DIFFICULTY_MAX_TOKENS,
         signal: controller.signal,
       });
       const word = raw.trim().toLowerCase();

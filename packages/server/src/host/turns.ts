@@ -26,6 +26,9 @@ import { broadcastMessageEnd, broadcastMessageStart } from './commands.js';
 import { turnStatsOptions } from './sessions.js';
 import { cleanTitle, isContentBlock, rememberTextOf } from './helpers.js';
 
+/** 会话标题请求的单次输出上限：固定小请求，不查模型的上限（MODEL-17）。 */
+const TITLE_MAX_TOKENS = 200;
+
 export function ensureRuntime(host: Host, id: string): SessionRuntime {
   let rt = host.runtimes.get(id);
   if (!rt) {
@@ -373,7 +376,7 @@ export async function autoTitle(host: Host, rec: SessionRecord, firstText: strin
         { text: firstText.slice(0, 2000) },
         rec.cwd,
       ),
-      maxTokens: 200,
+      maxTokens: TITLE_MAX_TOKENS,
       signal: controller.signal,
     });
     host.markKeySuccess(rec.profileId, rec.groupId, titleKey?.keyId);

@@ -15,8 +15,7 @@ test('内置表：常用型号精确命中，日期 / latest 后缀视为同一�
   assert.deepEqual(io('gpt-4-turbo'), { input: 10, output: 30 });
   assert.deepEqual(io('gpt-4'), { input: 30, output: 60 });
   assert.deepEqual(io('openai/gpt-5-mini'), { input: 0.25, output: 2 });
-  assert.deepEqual(io('claude-3-sonnet-20240229'), { input: 3, output: 15 });
-  assert.deepEqual(io('claude-3-5-sonnet-20241022'), { input: 3, output: 15 });
+  assert.deepEqual(io('claude-sonnet-4-5-20250929'), { input: 3, output: 15 });
   assert.deepEqual(io('claude-opus-4-5@20251101'), { input: 5, output: 25 });
   assert.deepEqual(io('claude-opus-4-5-latest'), { input: 5, output: 25 });
   assert.deepEqual(io('o3-pro'), { input: 20, output: 80 });
@@ -71,8 +70,8 @@ test('Claude 逐型号官方价：Opus 5.5 / Sonnet 5.5 / Haiku 5.5 含缓存读
   assert.deepEqual(io('claude-opus-4-1'), { input: 15, output: 75 });
   assert.deepEqual(io('claude-fable-5-2'), { input: 8, output: 40 });
   assert.deepEqual(io('claude-mythos-5-1'), { input: 10, output: 50 });
-  // 官方页逐型号列出的点号写法（如 claude-3.5-sonnet）按精确名命中。
-  assert.deepEqual(io('claude-3.5-sonnet-20241022'), { input: 3, output: 15 });
+  // 官方页没有逐型号列出的旧型号不借价：claude-3-sonnet 不在快照里。
+  assert.equal(io('claude-3-sonnet-20240229'), undefined);
 });
 
 test('单价来源：分组自定义单价标 custom，内置表标 builtin', () => {
@@ -155,7 +154,7 @@ test('补充的常见模型按精确型号命中官方价', () => {
   assert.deepEqual(io('deepseek-v4-pro'), { input: 1.32, output: 3.96 });
   assert.deepEqual(io('gemini-3.1-pro'), { input: 2, output: 12 });
   assert.deepEqual(io('gemini-2.5-pro'), { input: 1.25, output: 10 });
-  assert.deepEqual(io('glm-4.6'), { input: 0.6, output: 2.2 });
+  assert.deepEqual(io('glm-5.3-flash'), { input: 0.15, output: 0.5 });
   assert.deepEqual(io('glm-5.3'), { input: 1.4, output: 4.4 });
 });
 
