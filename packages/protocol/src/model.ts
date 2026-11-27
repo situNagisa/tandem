@@ -8,14 +8,10 @@ export type ProviderKind =
   | 'tandem-gateway'     // 团队自建 Tandem 网关（OpenAI 兼容入口；地址填网关 Host，Key 填网关令牌）
   | 'demo';	              // 内置演示模型：只在演示工作区可用，按剧本流式输出，不发任何网络请求
 
-/** 长上下文（1M）能力：支持时模型菜单显示「上下文：200K / 1M」开关。 */
-export interface LongContextCapability {
-  /** 未显式选择时默认使用 1M。 */
-  default: boolean;
-  /** 切到 1M 时 Anthropic 协议需要带的 beta 头（如 context-1m-2025-08-07）；缺省表示不需要。 */
-  beta?: string;
-  /** 该协议下 1M 是否真的生效的说明（如经 OpenAI 兼容协议由中转决定）。 */
-  note?: string;
+/** 上下文长度超过 200K 的模型可以选只用 200K（MODEL-26）：模型菜单据此显示这个选择。 */
+export interface LongContextChoice {
+  /** 这个模型的分段价阈值：提示超过这么多 token 时按更高的价格计费；没有分段价时不带。 */
+  threshold?: number;
 }
 
 /** 单个模型的能力覆盖；缺省字段按 provider 能力或内置表推断。 */
@@ -27,10 +23,8 @@ export interface ModelCapabilities {
   defaultEffort?: ReasoningEffort;
   /** 该协议下思考强度是否真的生效的说明（如「经 OpenAI 兼容协议，由中转决定是否生效」）。 */
   effortNote?: string;
+  /** 上下文长度：分组里为这个模型设置的值，优先于官方模型表。 */
   contextWindow?: number;
-  longContext?: LongContextCapability;
-  /** 上下文相关提示（如 Haiku 5.5 超过 100K token 的提示按更高价格计费）。 */
-  contextNote?: string;
   /** 单次输出上限（思考与回答合计）：分组里为这个模型设置的值，优先于官方模型表。 */
   maxOutputTokens?: number;
 }
@@ -179,13 +173,19 @@ export type ReasoningEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'x
 export interface ListModelsInput { kind: ProviderKind; baseUrl?: string; apiKey?: string; profileId?: string; groupId?: string }	 // apiKey 缺省时用 profileId 已存的 key
 
 export interface ModelInfo {
-  id: string; displayName?: string; contextWindow?: number;
+  id: string; displayName?: string;
+  /** 上下文长度；分组没有设置、官方模型表里也没有时不返回。 */
+  contextWindow?: number;
+  /** 上下文长度的来源：分组里的设置，或官方模型表。 */
+  contextWindowSource?: 'group' | 'official';
+  /** 官方模型表里这个模型名的上下文长度，与分组是否设置无关；表里没有时不返回。 */
+  officialContextWindow?: number;
   efforts?: ReasoningEffort[]; // 该模型支持的思考强度档位；缺省表示未知（客户端按 provider 默认显示）；[] 表示不支持思考
   effortLabels?: Partial<Record<ReasoningEffort, string>>; // 各档位的厂商叫法（中文 + 原名）
   defaultEffort?: ReasoningEffort; // 未显式选择时的官方默认档位
   effortNote?: string; // 该协议下的生效说明（如中转是否透传）
-  longContext?: LongContextCapability; // 支持 1M 上下文时菜单显示 200K / 1M 开关
-  contextNote?: string; // 上下文提示（如 Haiku 5.5 超 100K 价更高）
+  /** 上下文长度超过 200K 时才有：会话可以选只用 200K。 */
+  longContext?: LongContextChoice;
   /** 单次输出上限（思考与回答合计）；分组没有设置、官方模型表里也没有时不返回。 */
   maxOutputTokens?: number;
   /** 输出上限的来源：分组里的设置，或官方模型表。 */

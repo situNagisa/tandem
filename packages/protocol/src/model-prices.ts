@@ -1,4 +1,4 @@
-// 官方模型表：厂商解析规则、模型条目（单价、单次输出上限）与刷新预览。
+// 官方模型表：厂商解析规则、模型条目（单价、单次输出上限、上下文长度）与刷新预览。
 
 import type { UnitPrice } from './model.js'
 
@@ -20,8 +20,15 @@ export interface ModelPriceInfo {
   groupMultiplier?: number;
 }
 
-/** 官方模型表的一个字段：单价各项与单次输出上限。 */
-export type ModelTableField = 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'cacheWrite1h' | 'maxOutputTokens';
+/** 官方模型表的一个字段：单价各项、单次输出上限与上下文长度。 */
+export type ModelTableField =
+  | 'input'
+  | 'output'
+  | 'cacheRead'
+  | 'cacheWrite'
+  | 'cacheWrite1h'
+  | 'maxOutputTokens'
+  | 'contextWindow';
 
 /** 一行一个模型的表：每个字段所在的列号（从 0 起）；`cacheWrite` 指缓存写 5m，`cacheWrite1h` 指缓存写 1h。 */
 export type ModelPriceColumns = { model: number } & Partial<Record<ModelTableField, number>>;
@@ -84,6 +91,8 @@ export interface ModelPriceEntry extends UnitPrice {
   longPrompt?: { threshold: number; rates: UnitPrice };
   /** 官方的单次最大输出（token，思考与回答合计）；官方页面取不到时没有这个字段。 */
   maxOutputTokens?: number;
+  /** 官方的上下文长度（token）；官方页面取不到时没有这个字段。 */
+  contextWindow?: number;
 }
 
 /** 一个厂商的官方数据获取方式与已收录的模型。 */
@@ -115,7 +124,7 @@ export interface ModelPriceChange {
   status: 'added' | 'changed' | 'removed' | 'same';
   before?: ModelPriceEntry;
   after?: ModelPriceEntry;
-  /** 发生变化的字段（input / output / cacheRead / cacheWrite5m / maxOutputTokens …）。 */
+  /** 发生变化的字段（input / output / cacheRead / cacheWrite5m / maxOutputTokens / contextWindow …）。 */
   fields: string[];
 }
 
