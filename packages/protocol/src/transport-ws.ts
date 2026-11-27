@@ -44,6 +44,8 @@ export type ServerMsg =
     }
   | { type: 'session_updated'; session: SessionSummary }   // 广播给所有连接（用于列表刷新）
   | { type: 'session_deleted'; sessionId: string }
+  // 模型账号或分组的数据变了（任一客户端保存、删除，或上游纠正了某个模型的输出上限）：客户端重新取账号数据。
+  | { type: 'profiles_changed' }
   | { type: 'message_start'; sessionId: string; message: Message }       // 新消息（用户消息也走这里，用于多端同步）
   | { type: 'block_delta'; sessionId: string; messageId: string; index: number; delta: BlockDelta }
   | { type: 'message_end'; sessionId: string; message: Message }         // 最终完整消息，客户端以此为准覆盖

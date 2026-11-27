@@ -545,6 +545,8 @@ desktop('分组倍率在模型菜单注明、不展示乘出来的单价（MODEL
               models: ['gpt-4o-mini'],
               defaultModel: 'gpt-4o-mini',
               multiplier: 0.8,
+              // MODEL-17：官方模型表里没有这个模型名的最大输出，分组上显式写出。
+              modelCapabilities: { 'gpt-4o-mini': { maxOutputTokens: 64000 } },
             },
           ],
         }),
@@ -1021,9 +1023,9 @@ desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析�
         <table id="pricing">
           <thead><tr><th>模型</th><th>输入</th><th>输出</th><th>缓存写</th><th>缓存读</th><th>最大输出</th></tr></thead>
           <tbody>
-            <tr><td>claude-opus-5-5</td><td>$4.63 / MTok</td><td>$23.7 / MTok</td><td>$5.79 / MTok</td><td>$0.463 / MTok</td><td>64000</td></tr>
-            <tr><td>claude-html-model</td><td>$1.13 / MTok</td><td>$6.7 / MTok</td><td>$1.41 / MTok</td><td>$0.113 / MTok</td><td>128K</td></tr>
-            <tr><td>claude-skip-row</td><td>$1 / MTok</td><td>$2 / MTok</td><td>$1 / MTok</td><td>$0.1 / MTok</td><td>8000 / 16000</td></tr>
+            <tr><td>e2e-html-model-a</td><td>$4.63 / MTok</td><td>$23.7 / MTok</td><td>$5.79 / MTok</td><td>$0.463 / MTok</td><td>64000</td></tr>
+            <tr><td>e2e-html-model-b</td><td>$1.13 / MTok</td><td>$6.7 / MTok</td><td>$1.41 / MTok</td><td>$0.113 / MTok</td><td>128K</td></tr>
+            <tr><td>e2e-html-skip-row</td><td>$1 / MTok</td><td>$2 / MTok</td><td>$1 / MTok</td><td>$0.1 / MTok</td><td>8000 / 16000</td></tr>
           </tbody>
         </table>
       </body></html>`
@@ -1095,9 +1097,10 @@ desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析�
           .last()
         await preview.waitFor({ state: 'visible', timeout: 10_000 })
         const previewText = await preview.innerText()
-        assert.match(previewText, /claude-html-model/, `HTML 定价页没有解析出新模型：${previewText}`)
+        assert.match(previewText, /e2e-html-model-a/, `HTML 定价页没有解析出新模型：${previewText}`)
+        assert.match(previewText, /e2e-html-model-b/, `HTML 定价页没有解析出第二个新模型：${previewText}`)
         assert.match(previewText, /4\.63|23\.7|0\.463/, `HTML 定价页没有解析出表格中的单价：${previewText}`)
-        assert.match(previewText, /128\s*,?\s*000|128\s*K/, `HTML 定价页没有解析出最大输出：${previewText}`)
+        assert.match(previewText, /128\s*,?\s*000|128\s*K/i, `HTML 定价页没有解析出最大输出：${previewText}`)
         assert.match(previewText, /8000\s*\/\s*16000/, `预览没有列出 skipped 行的原文：${previewText}`)
         assert.match(
           previewText,
@@ -1106,7 +1109,7 @@ desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析�
         )
         assert.doesNotMatch(
           await content.innerText(),
-          /claude-html-model/,
+          /e2e-html-model-a/,
           '差异预览阶段已经把 HTML 表格的新价格写进表格',
         )
         const confirm = preview.getByRole('button', { name: /确认|写入|应用/ }).first()
@@ -1115,10 +1118,10 @@ desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析�
         await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
         await page.waitForTimeout(400)
         const tableText = await content.innerText()
-        assert.match(tableText, /claude-html-model/, '确认后表格没有写入 HTML 定价页的新模型')
+        assert.match(tableText, /e2e-html-model-a/, '确认后表格没有写入 HTML 定价页的新模型')
         assert.match(tableText, /4\.63/, '确认后表格没有写入 HTML 表格的单价')
-        assert.match(tableText, /128\s*,?\s*000|128\s*K/, '确认后表格没有写入最大输出')
-        assert.doesNotMatch(tableText, /claude-skip-row/, '取不出数值的行被写进了表格')
+        assert.match(tableText, /128\s*,?\s*000|128\s*K/i, '确认后表格没有写入最大输出')
+        assert.doesNotMatch(tableText, /e2e-html-skip-row/, '取不出数值的行被写进了表格')
         await closeSettings(page)
       } finally {
         server.close()
@@ -1927,6 +1930,8 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
       // 用 textContent 读）出现「128K / 128,000 / 128000」；右栏上下文卡 [data-context-card]
       // 里出现 [data-output-limit] 元素，文本同样带上限。分组覆盖为 20000 后两处都显示
       // 20K/20,000/20000（夹具 p-limit，先看默认 g-limit-b=128K，再改成分组覆盖 20000）。
+      // 表里没有、分组也没设置的模型（运行期新建的账号）两处都显示「未知」；模型菜单只列最近
+      // 使用的模型，先发一条让它进入最近列表（这一轮因上限未知报错）。
       const created = await api(base, token, '/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -2012,8 +2017,18 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
             title: '输出上限未知',
           }),
         })
+        await page.reload({ waitUntil: 'domcontentloaded' })
         await gotoSession(page, unknownSession.id)
         await waitModelReady(page)
+        // 模型菜单只列最近使用的模型：先发一条让它进入最近列表（这一轮因上限未知报错）。
+        const unknownBox = page.locator('[aria-label="消息输入框"]').first()
+        await unknownBox.fill('未知上限展示')
+        await unknownBox.press('Enter')
+        await waitUntil(
+          '未知上限的回合结束',
+          async () => (await api(base, token, `/api/sessions/${unknownSession.id}`)).status !== 'running',
+          15_000,
+        )
         const unknownMenu = await readMenuLimit()
         assert.match(unknownMenu, /未知/, `上限未知时模型菜单没有显示「未知」：${unknownMenu}`)
         const unknownCard = page.locator('[data-group="context"] [data-context-card]').first()
