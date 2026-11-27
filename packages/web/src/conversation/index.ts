@@ -6,12 +6,12 @@ export {
   useLocalWindow,
   useJumpRunner,
   useTurnList,
-  useWindowEdges,
   type Conversation,
   type ConversationOptions,
   type WindowApi,
 } from './useConversation'
 export { currentTurnNo, topTurnNoAt, useCurrentTurnTracking } from './currentTurn'
+export { useWindowEdges } from './windowEdges'
 export { useTurnNav, type TurnProgress } from './progress'
 export {
   goalOf,
