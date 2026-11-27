@@ -18,7 +18,7 @@ export const GOVERNED = {
 export const DUMMY_CONCEPT = {
   id: 'dummy',
   name: '占位概念',
-  home: ['packages/web/src/lib/dummy.ts'],
+  home: ['packages/web/src/lib/dummy'],
   features: [{ pattern: '__never_matches__' }],
   enforced: false,
 }
@@ -50,6 +50,7 @@ export function fixture({
     writeFileSync(file, content)
   }
   if (registry) write('scripts/governed.json', JSON.stringify({ governed, docs, docsExclude, concepts }))
+  if (concepts.includes(DUMMY_CONCEPT)) mkdirSync(path.join(root, DUMMY_CONCEPT.home[0]), { recursive: true })
   if (product) for (const [rel, content] of Object.entries(productFiles())) write(rel, content)
   for (const [rel, content] of Object.entries(files)) write(rel, content)
   return root

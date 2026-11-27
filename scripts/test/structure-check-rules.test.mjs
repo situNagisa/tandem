@@ -111,7 +111,13 @@ const concept = (extra = {}) => ({
   ...extra,
 })
 
-const duplicate = { 'packages/web/src/components/Dup.ts': 'export const root = forkedFromSession(rec)\nexport const x = 1\n' }
+/** 概念的 home 文件：登记的 home 必须存在。 */
+const HOME = { 'packages/web/src/lib/sessionTree.ts': 'export const home = 1\n' }
+
+const duplicate = {
+  ...HOME,
+  'packages/web/src/components/Dup.ts': 'export const root = forkedFromSession(rec)\nexport const x = 1\n',
+}
 
 test('R5：home 之外出现识别特征时警告，enforced 为 true 时报错', (t) => {
   const loose = track(t, fixture({ concepts: [concept()], files: duplicate }))
@@ -140,7 +146,7 @@ test('R5：登记的例外命中后只提示，不再报警告', (t) => {
     t,
     fixture({
       concepts: [concept({ enforced: true, exceptions })],
-      files: { 'packages/web/src/lib/effort.ts': 'export const root = forkedFromSession(rec)\n' },
+      files: { ...HOME, 'packages/web/src/lib/effort.ts': 'export const root = forkedFromSession(rec)\n' },
     }),
   )
   const { code, out } = runCheck(root)
@@ -171,8 +177,15 @@ test('R5：例外缺理由报错，登记不完整报错，正则非法报错', 
 
 test('R5：例外登记的路径没有命中时警告', (t) => {
   const exceptions = [{ path: 'packages/web/src/lib/gone.ts', reason: '离线兜底' }]
-  const root = track(t, fixture({ concepts: [concept({ exceptions })] }))
+  const root = track(t, fixture({ concepts: [concept({ exceptions })], files: HOME }))
   const { code, out } = runCheck(root)
   assert.equal(code, 0, out)
   assert.match(out, /警告 概念 session-tree 登记的例外没有命中任何文件：packages\/web\/src\/lib\/gone\.ts/)
+})
+
+test('R5：登记的 home 不存在时报错', (t) => {
+  const root = track(t, fixture({ concepts: [concept()] }))
+  const { code, out } = runCheck(root)
+  assert.equal(code, 1, out)
+  assert.match(out, /错误 概念 session-tree 登记的 home 不存在：packages\/web\/src\/lib\/sessionTree\.ts/)
 })
