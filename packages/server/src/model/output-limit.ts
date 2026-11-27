@@ -24,6 +24,12 @@ export function outputLimitFor(
   return undefined;
 }
 
+/** 官方模型表里这个模型名的最大输出（与分组设置无关）；表里没有时为 undefined。 */
+export function officialMaxOutputTokensFor(model: string): number | undefined {
+  const official = findEntry(model)?.entry.maxOutputTokens;
+  return typeof official === 'number' && Number.isInteger(official) && official > 0 ? official : undefined;
+}
+
 /** 未知上限时这一轮的错误文字：写明模型名与两种补法（MODEL-17）。 */
 export function missingOutputLimitMessage(model: string): string {
   return (

@@ -312,24 +312,8 @@ export async function modelCapabilities(host: Host, profileId: string,
   const cached = host.capabilityCache.get(key);
   if (cached && Date.now() - cached.at < 5 * 60_000) return { ...cached.info };
 
-  let info: ModelInfo = { id: model };
-  try {
-    const result = await listModels(host, {
-      kind: profile.kind,
-      baseUrl: profile.baseUrl,
-      ...(profile.apiKey ? { apiKey: profile.apiKey } : {}),
-      profileId,
-      groupId,
-    });
-    const found = result.ok ? result.models.find((m) => m.id === model) : undefined;
-    // 列表里的能力（含输出上限与来源）已经按当前分组覆盖解析过；列表不可用时才用内置表兜底。
-    info = found
-      ? { ...found }
-      : applyModelCapabilities({ id: model }, profile.kind, profile.modelCapabilities);
-  } catch {
-    // provider 列表不可用：仍返回内置能力
-    info = applyModelCapabilities({ id: model }, profile.kind, profile.modelCapabilities);
-  }
+  // 显示的值与发送用同一个入口，不向 provider 拉模型列表（MODEL-19）。
+  const info = applyModelCapabilities({ id: model }, profile.kind, profile.modelCapabilities);
   host.capabilityCache.set(key, { at: Date.now(), info: { ...info } });
   return info;
 }

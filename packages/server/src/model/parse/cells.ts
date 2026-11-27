@@ -43,21 +43,34 @@ export function tokenCountOf(cell: string | undefined): { value?: number; reason
   if (numbers.length === 1) return { value: numbers[0]!.value };
   const mark = MAX_MARK.exec(cell);
   if (mark) {
-    const markAt = mark.index;
-    const scored = numbers
-      .map((item) => ({
-        ...item,
-        distance: item.end <= markAt ? markAt - item.end : item.at >= markAt ? item.at - markAt : 0,
-      }))
-      .sort((a, b) => a.distance - b.distance);
-    return { value: scored[0]!.value };
+    const markAt = mark.index + mark[0].length;
+    // 标注之后的数字优先（「MAXIMUM: 8K」），没有才取标注之前最近的（「8K MAXIMUM」）。
+    const after = numbers.filter((item) => item.at >= markAt).sort((a, b) => a.at - b.at);
+    if (after.length) return { value: after[0]!.value };
+    const before = numbers.filter((item) => item.end <= markAt).sort((a, b) => b.end - a.end);
+    if (before.length) return { value: before[0]!.value };
   }
   return { reason: `单元格里有多个数字但没有 max / maximum / 最大 标注（原文：${cell.trim()}）` };
 }
 
-/** 模型名：去掉链接、脚注与括号说明，小写；空格与点换成连字符。 */
+/** 模型名：去掉链接、脚注与括号说明，小写；空白换成连字符，点保留（型号 id 里的点有意义）。 */
 export function modelNameFromText(text: string): string {
-  const name = text
+  const name = cleanCellText(text)
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-|-$/g, '');
+  return /^[a-z]/i.test(name) ? name : '';
+}
+
+/** 展示名转型号：Markdown 表里写的是「Claude Sonnet 4.5」，空格与点都当作连字符。 */
+export function displayModelName(text: string): string {
+  const name = modelNameFromText(text);
+  return name.replace(/\./g, '-');
+}
+
+function cleanCellText(text: string): string {
+  return text
     .replace(/<sup\b[\s\S]*?<\/sup>/gi, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/<[^>]+>/g, ' ')
@@ -66,12 +79,7 @@ export function modelNameFromText(text: string): string {
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s.]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^-|-$/g, '');
-  return /^[a-z]/i.test(name) ? name : '';
+    .trim();
 }
 
 /** 按列映射从一行单元格里取字段；取不出的字段逐条记下原文。 */

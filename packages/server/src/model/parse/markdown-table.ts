@@ -1,6 +1,6 @@
 // Markdown 表格解析规则：按表头文字选表；「over N tokens」档合并为该型号的分段价。
 import type { ModelPriceRule, UnitPrice } from '@tandem/protocol';
-import { entryFromCells, modelNameFromText, type PartialEntry } from './cells.js';
+import { displayModelName, entryFromCells, type PartialEntry } from './cells.js';
 import { transposeRows, type RuleRows, type SkippedRow } from './table.js';
 
 type MarkdownTableRule = Extract<ModelPriceRule, { type: 'markdown-table' }>;
@@ -8,7 +8,7 @@ type MarkdownTableRule = Extract<ModelPriceRule, { type: 'markdown-table' }>;
 /** Markdown 表格：按表头文字选表；列映射一行一个模型，转置表一列一个模型。 */
 export function parseMarkdownTable(text: string, rule: MarkdownTableRule): RuleRows {
   const grid = markdownGrid(text, rule.header);
-  if ('transpose' in rule) return transposeRows(grid, rule);
+  if ('transpose' in rule) return transposeRows(grid, rule, 'display');
   return columnRows(grid, rule);
 }
 
@@ -19,7 +19,7 @@ function columnRows(grid: string[][], rule: Extract<MarkdownTableRule, { columns
   const tiers = new Map<string, { threshold: number; rates: PartialEntry }>();
   for (const cells of grid.slice(1)) {
     const label = cells[rule.columns.model] ?? '';
-    const model = modelNameFromText(label);
+    const model = displayModelName(label);
     if (!model) continue;
     const text = cells.map((cell) => cell.trim()).filter(Boolean).join(' | ');
     const parsed = entryFromCells(model, cells, rule.columns);

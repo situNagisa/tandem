@@ -1,6 +1,6 @@
 // 表格形状：一行一个模型（columns）或一列一个模型（transpose），从展开后的网格取条目。
 import type { ModelPriceColumns, ModelPriceRows } from '@tandem/protocol';
-import { TABLE_FIELDS, entryFromCells, modelNameFromText, priceOf, tokenCountOf, type PartialEntry } from './cells.js';
+import { TABLE_FIELDS, displayModelName, entryFromCells, modelNameFromText, priceOf, tokenCountOf, type PartialEntry } from './cells.js';
 
 export interface SkippedRow {
   text: string;
@@ -18,6 +18,9 @@ export interface TransposeShape {
   variant?: string;
 }
 
+/** 型号行里写的是型号 id（HTML）还是展示名（Markdown 表）。 */
+type NameStyle = 'id' | 'display';
+
 function fieldValue(key: (typeof TABLE_FIELDS)[number], cell: string | undefined): { value?: number; problem?: string } {
   if (key === 'maxOutputTokens') {
     const token = tokenCountOf(cell);
@@ -29,12 +32,14 @@ function fieldValue(key: (typeof TABLE_FIELDS)[number], cell: string | undefined
   return value === undefined ? { problem: `${key} 取不出数值（原文：${cell ?? '缺列'}）` } : { value };
 }
 
-/** 一行一个模型的表：跳过表头行，逐个模型取列映射的字段。 */
+/** 一行一个模型的表：逐个模型取列映射的字段；第一行是表头（Model / 模型）时跳过。 */
 export function columnsRows(grid: string[][], columns: ModelPriceColumns): RuleRows {
   const rows: PartialEntry[] = [];
   const skipped: SkippedRow[] = [];
   const data = grid.filter((cells) => cells.length > 0 && cells.some((cell) => cell.trim()));
-  for (const cells of data.slice(1)) {
+  for (const [index, cells] of data.entries()) {
+    const head = (cells[columns.model] ?? '').trim().toLowerCase();
+    if (index === 0 && /^(model|model name|模型|型号)$/.test(head)) continue;
     const model = modelNameFromText(cells[columns.model] ?? '');
     if (!model) continue;
     const text = cells.map((cell) => cell.trim()).filter(Boolean).join(' | ');
@@ -46,7 +51,8 @@ export function columnsRows(grid: string[][], columns: ModelPriceColumns): RuleR
 }
 
 /** 一列一个模型的表：型号行给出各列模型名，字段行按首列文字匹配后取各模型的单元格。 */
-export function transposeRows(grid: string[][], shape: TransposeShape): RuleRows {
+export function transposeRows(grid: string[][], shape: TransposeShape, style: NameStyle = 'id'): RuleRows {
+  const nameOf = style === 'display' ? displayModelName : modelNameFromText;
   const marker = shape.modelRow.trim().toLowerCase();
   let headerIndex = -1;
   let markerIndex = -1;
@@ -54,7 +60,7 @@ export function transposeRows(grid: string[][], shape: TransposeShape): RuleRows
     const row = grid[i] ?? [];
     const index = row.findIndex((cell) => cell.trim().toLowerCase() === marker);
     if (index < 0) continue;
-    const models = row.slice(index + 1).map(modelNameFromText).filter((name) => name && name !== marker);
+    const models = row.slice(index + 1).map(nameOf).filter((name) => name && name !== marker);
     if (models.length) {
       headerIndex = i;
       markerIndex = index;
@@ -65,7 +71,7 @@ export function transposeRows(grid: string[][], shape: TransposeShape): RuleRows
   const header = grid[headerIndex] ?? [];
   const modelColumns: Array<{ column: number; model: string }> = [];
   for (let column = markerIndex + 1; column < header.length; column++) {
-    const model = modelNameFromText(header[column] ?? '');
+    const model = nameOf(header[column] ?? '');
     if (!model || model === marker) continue;
     if (modelColumns.some((item) => item.model === model)) continue;
     modelColumns.push({ column, model });

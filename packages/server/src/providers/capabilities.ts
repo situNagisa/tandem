@@ -7,7 +7,7 @@ import type {
   ProviderKind,
   ReasoningEffort,
 } from '@tandem/protocol';
-import { outputLimitFor } from '../model/index.js';
+import { officialMaxOutputTokensFor, outputLimitFor } from '../model/index.js';
 
 /** extended thinking（4.5 及以前）：厂商只有 token 预算，没有档位名。 */
 const ANTHROPIC_EFFORTS: ReasoningEffort[] = ['off', 'low', 'medium', 'high', 'max'];
@@ -381,6 +381,9 @@ export function applyModelCapabilities(
     delete info.maxOutputTokens;
     delete info.maxOutputTokensSource;
   }
+  const official = officialMaxOutputTokensFor(info.id);
+  if (official !== undefined) info.officialMaxOutputTokens = official;
+  else delete info.officialMaxOutputTokens;
   return info;
 }
 

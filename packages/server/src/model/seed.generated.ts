@@ -863,22 +863,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 0.17
       },
       {
-        "model": "kimi-k3-1-pro",
-        "input": 2,
-        "output": 10,
-        "cacheRead": 0.2,
-        "cacheWrite5m": 2,
-        "cacheWrite1h": 4
-      },
-      {
-        "model": "kimi-k3-1-pro-highspeed",
-        "input": 4,
-        "output": 20,
-        "cacheRead": 0.2,
-        "cacheWrite5m": 4,
-        "cacheWrite1h": 8
-      },
-      {
         "model": "kimi-k3",
         "input": 3,
         "output": 15,
@@ -887,19 +871,35 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheWrite1h": 6
       },
       {
-        "model": "kimi-k2-7-code",
+        "model": "kimi-k3.1-pro",
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.2,
+        "cacheWrite5m": 2,
+        "cacheWrite1h": 4
+      },
+      {
+        "model": "kimi-k3.1-pro-highspeed",
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWrite5m": 4,
+        "cacheWrite1h": 8
+      },
+      {
+        "model": "kimi-k2.7-code",
         "input": 0.95,
         "output": 4,
         "cacheRead": 0.19
       },
       {
-        "model": "kimi-k2-7-code-highspeed",
+        "model": "kimi-k2.7-code-highspeed",
         "input": 1.9,
         "output": 8,
         "cacheRead": 0.38
       },
       {
-        "model": "kimi-k2-6",
+        "model": "kimi-k2.6",
         "input": 0.95,
         "output": 4,
         "cacheRead": 0.16
