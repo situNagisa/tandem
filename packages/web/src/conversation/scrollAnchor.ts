@@ -6,9 +6,19 @@ export interface AnchorHost {
   write(top: number): void
 }
 
-interface RowAnchor {
+export interface RowAnchor {
   id: string
   offset: number
+}
+
+/** 跳转落定后把目标行钉在落点上（之后上方内容再变也留在原地）；没有目标行就按视口首行。 */
+export function pinLanding(anchor: ScrollAnchor, landing: RowAnchor | null): void {
+  if (!landing) {
+    anchor.capture()
+    return
+  }
+  anchor.captureAt(landing)
+  anchor.compensateNow()
 }
 
 export class ScrollAnchor {
@@ -25,6 +35,13 @@ export class ScrollAnchor {
   /** 记下当前视口首行（用户滚动后、内容变化后调用）。 */
   capture(): void {
     this.row = this.read()
+  }
+
+  /** 直接指定对齐行与它应有的位置（跳转落定后把目标行钉在落点上）。 */
+  captureAt(anchor: RowAnchor): void {
+    this.row = { id: anchor.id, offset: anchor.offset }
+    this.temp = null
+    this.frames = 0
   }
 
   /** 尺寸变化：以首行为锚点补回原偏移，连续两帧高度不变后释放。 */

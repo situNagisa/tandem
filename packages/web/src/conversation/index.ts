@@ -14,11 +14,14 @@ export { useWindowEdges } from './windowEdges'
 export { useTurnNav, type TurnProgress } from './progress'
 export {
   JumpRunner,
+  LANDING_ATTR,
+  clearLanding,
   goalOf,
   isJumpCurrent,
   isJumpPending,
   jumpTo,
   markJumpTarget,
+  renderLanding,
   sessionJumpKey,
   settleJump,
   subscribeJump,
@@ -37,6 +40,7 @@ export {
 } from './scrollScope'
 export { JUMP_MS, FOLLOW_MS, type ScrollSnapshot } from './scrollState'
 export { countAfter, lineSource, sessionSource, type ConversationSource } from './fetch'
+export { backToBottom, type BackToBottomOptions } from './backToBottom'
 export {
   clearViewedLineUnless,
   leaveViewedLine,
