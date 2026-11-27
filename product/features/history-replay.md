@@ -7,7 +7,7 @@
 
 各上游的要求（外部约束）：
 - Anthropic：思考块的签名、加密思考块的数据，原样带回；同一轮的工具循环里必须带。参见 [Steering thinking](https://platform.claude.com/docs/en/build-with-claude/thinking-steering-and-cost)。
-- DeepSeek（OpenAI 兼容）：请求带工具时，此前所有轮的 `reasoning_content` 都要带回，缺了返回 400。参见 [Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/)。
+- DeepSeek（OpenAI 兼容）：请求带工具时，前面所有轮的 `reasoning_content` 都要带回，缺了返回 400。参见 [Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/)。
 - Gemini 3（OpenAI 兼容）：带函数调用的回复里的 `thought_signature` 要带回，缺了返回 400；签名不得截断、拆分、合并。参见 [Thought signatures](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures)。
 
 意图：用户感觉不到这件事：不论换哪家上游，模型在工具循环里和之后的轮次里推理都是连续的。

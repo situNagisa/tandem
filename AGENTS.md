@@ -1,33 +1,30 @@
 # Tandem 项目手册（给接手的人 / agent）
 
-任何新会话、子代理、或新加入的人，先读这一页再动手。**协调者接手时先读 `docs/HANDOFF.md`**（当前状态、进行中的工作、等用户的事项）。它保证上下文被清空后，工作可以无损接续。文档分三层、每个功能一份说明，见 `docs/README.md`。
+任何新会话、子代理、或新加入的人，先读这一页再动手。**协调者接手时先读 `docs/HANDOFF.md`**（进行中的工作、等用户的事项）与 `product/ROLLOUT.md`（治理的步骤与进度）。
 
 ## 产品
 类 Claude Code Desktop 的 agent 工作台；多端（PC/浏览器/安卓）互联；每会话可选账号/分组/模型/思考强度；可管理远程机器上的任务。产品所有者：徐奥（通过飞书话题沟通）。
 
 ## 事实来源（按优先级）
-0. **`product/` —— 产品定义（我们在做什么）。最高优先级，先读它。** 规格按功能一个文件放 `product/features/`，索引见 `product/README.md`。规格与代码、文档冲突时以它为准。只能经产品所有者确认、以 `spec:` 单独提交修改；实现提交不得改 `product/`，也不得改动其中登记的验收测试（按用例比对，同一文件新增用例不算改）。迁移期内，尚未写进 `product/` 的领域仍以下面各项为准。
-1. `docs/design.md` —— **设计原则**（P01–P22）；单点用户决定在 `scripts/decisions-check.mjs`、`scripts/ui-audit.mjs` 与 `e2e/regression.mjs` 的检查里。用户明确提过的要求不要回退。
-2. `docs/PROGRESS.md` —— 每轮做了什么、遗留什么。
-3. `packages/protocol/src/index.ts` —— 客户端与 Host 的唯一契约；改接口先改这里。
-4. `docs/architecture.md` —— 模块地图、数据流、关键约定、“改 X 去哪里”。
-5. `README.md` —— 构建、打包、目录。
-6. 功能说明：`docs/features/<功能>.md`（每功能一份，索引见 `docs/README.md`）；代测步骤在 `docs/test-guides/`。
-7. 一次性记录（评审、走查、e2e、性能、打分卡、调研）：只读，见 `docs/archive/`，文件名带日期或版本。
+0. **`product/` —— 产品定义与原则，最高优先级，先读它。** `product/README.md`（领域表、功能索引）、`product/principles.md`（跨功能的原则与怎么守）、`product/features/`（每个功能一份规格）。与代码、文档冲突时以它为准。只能经产品所有者确认、以 `spec:` 单独提交修改；实现提交不得改 `product/`，也不得改动其中登记的验收测试（按用例比对，同一文件新增用例不算改）。
+1. 尚未写进 `product/` 的功能：`docs/features/<功能>.md`、`docs/design.md`（界面原则 P01–P22）、`scripts/decisions-check.mjs` 与 `scripts/ui-audit.mjs` 里的用户决定。用户明确提过的要求不要回退。
+2. `packages/protocol/src/index.ts` —— 客户端与 Host 的唯一契约；改接口先改这里。
+3. `docs/architecture.md` —— 模块地图、数据流、"改 X 去哪里"；`README.md` —— 构建、打包、目录；代测步骤在 `docs/test-guides/`。
 
 ## 工作方式
 - 用户可随时反馈，不必等他；每轮自己定优先级。视觉方向性选择才发「打分卡」（编号 + 现状/方案对比图）。
-- **布置任务只按用户原话**：每条写「原话 → 现在 → 改成 → 不改什么」。理解超出原话、或与 design.md 原则/decisions-check 冲突时先问用户；自己的建议不进任务。
-- **删掉的东西不留防回退检查**：删除功能后，现行文档与检查只正面描述现状（"远程连接唯一路径是工作站"），不写"不许加回 X"；删除记录只留在提交信息与 `docs/archive/`。防回退检查只用于"仍存在、容易被改坏"的行为。
-- **规格与文档只正面写功能现状**：不写"取代原来的 X""没有 Y 字样""不再有 Z"这类对照被否定做法的句子；被改掉的做法只留在提交信息、`product/escapes.md` 与 `docs/archive/`。
-- **文档写原则不写流水**：单点决定写成 decisions-check/ui-audit/回归检查，修复记录写提交信息；新增原则必须说明覆盖哪类情况。
-- **不依赖会话上下文判断**：判断依据写进文件（HANDOFF、design 原则、decisions-check、根因表），新会话只读这些文件就能接手。每轮结束在 `docs/HANDOFF.md` 的「本轮手工操作 / 出错环节」追加 ≤5 行，作为以后沉淀脚本/Skill 的依据（只留最近 5 轮）。
-- 用户的具体问题通过产品内「反馈模式」（Ctrl+Shift+F）导出 `tandem-feedback-*.tfb`（zip 容器，改扩展名可解压）发到飞书；桌面调试版同时把每条实时写进 `<下载>/Tandem 反馈/草稿-*/`（用户在本机时可直接读 `/mnt/c/Users/JDHC/Downloads/Tandem 反馈/`）。用 `lark-cli im +messages-mget --message-ids <id> --download-resources` 下载，`node scripts/feedback-unpack.mjs <tfb|json|草稿目录> <outDir>` 解包（旧 .json 仍兼容）后逐条处理，逐条回报并附修复后截图；包格式见 `docs/features/feedback.md`。
-- 处理每条反馈前先查 `docs/feedback-ledger.md` 归到某个根因（R01…）；同一根因第二次出现必须在共享层修并加自动检查（ui-audit/单测/回归），不能只修表面。
+- **规格先行**：要改效果、行为或定过的取法，先在会话里向产品所有者问清楚，确认后以 `spec:` 写进 `product/`，再写验收测试，再实现。
+- **布置任务只按用户原话**：每条写「原话 → 现在 → 改成 → 不改什么」。理解超出原话、或与原则冲突时先问用户；自己的建议不进任务。
+- **一个概念一个家**：动手前先找这个概念的家（`scripts/governed.json` 的登记、`docs/architecture.md`）。新逻辑写进家里，调用处只调用。要改的东西有多份实现时，先合成一份（行为与测试不变），单独提交，再做改动。
+- **不静默**：规格没写明默认值的地方不取默认值，查不到就报错，错误里带上查的是什么、键是什么、去哪里补。
+- **只写现状**：规格、文档、注释只写现在是什么；改掉的做法、犯过的错只留在提交信息与 `product/escapes.md`。删掉的功能不留"不许加回"的检查。
+- **检查只有两种**：按行为编号的测试；`scripts/structure-check.mjs` 的结构检查。`scripts/decisions-check.mjs` 只减不增：改到它钉住的代码时，把那一条换成行为测试后删掉。
+- **记账只有三处**：提交信息（做了什么、为什么）；`product/escapes.md`（检查全过但产品所有者发现的问题：漏在哪层、补了什么）；`docs/HANDOFF.md`（进行中与等用户的事项）。判断依据都在文件里，新会话只读文件就能接手。
+- 用户的具体问题通过产品内「反馈模式」（Ctrl+Shift+F）导出 `tandem-feedback-*.tfb`（zip 容器，改扩展名可解压）发到飞书；桌面调试版同时把每条实时写进 `<下载>/Tandem 反馈/草稿-*/`（用户在本机时可直接读 `/mnt/c/Users/JDHC/Downloads/Tandem 反馈/`）。用 `lark-cli im +messages-mget --message-ids <id> --download-resources` 下载，`node scripts/feedback-unpack.mjs <tfb|json|草稿目录> <outDir>` 解包后逐条处理，逐条回报并附修复后截图；包格式见 `docs/features/feedback.md`。
+- 同一类问题第二次出现，在概念的家里修，并补行为测试或结构检查，不只修表面。
 - 交付前协调者亲自用 Playwright 点击验收用户反馈的每一条（只截静态图会漏掉"点了没反应、弹层被裁"类问题）。
-- **检查分级（为了快）**：子代理日常与提交前跑 `node scripts/check.mjs --changed`（product/decisions/ui-audit/单测 + 只跑改动相关的回归）；协调者合并后同样只跑 `--changed`；**全量 `node scripts/check.mjs` 只在打包给用户前跑一次**。任务分大小：样式/文案/位置类小改动用便宜子代理直接改、只跑相关回归；动核心模型或跨领域才走"先写验收再实现"。同一反馈包里互不相干的条目按文件拆开并行；修好的先打包给用户，不等整包。
-- **文档规则**：新写的一次性记录直接放 `docs/archive/`；功能变更只更新对应 `docs/features/<功能>.md`，不另写新文档；同一事实只在一处记录，其他地方链接过去。`scripts/docs-check.mjs` 会检查断链、根目录越界与现行文档更新日期。
-- 每轮结束：`npm run build`，`npm run apk -w @tandem/mobile`，`npm run dist:win -w @tandem/desktop`（产物会复制到 Windows「下载」目录），更新 `docs/PROGRESS.md`。
+- **检查分级（为了快）**：子代理日常与提交前跑 `node scripts/check.mjs --changed`（文档/结构/product/单测 + 只跑改动相关的回归）；协调者合并后同样只跑 `--changed`；**全量 `node scripts/check.mjs` 只在打包给用户前跑一次**。任务分大小：样式/文案/位置类小改动用便宜子代理直接改、只跑相关回归；动核心模型或跨领域才走"先写验收再实现"。同一反馈包里互不相干的条目按文件拆开并行；修好的先打包给用户，不等整包。
+- 每轮结束：`npm run build`，`npm run apk -w @tandem/mobile`，`npm run dist:win -w @tandem/desktop`（产物会复制到 Windows「下载」目录）。
 
 ## 约束
 - 测试 Host 一律用 `TANDEM_HOME=/tmp/xxx` 与独立端口，不碰 `~/.tandem`。真实 Key 只在复制到 /tmp 的副本里用，测试后删除；Key 与中转 URL 不进日志/文档。
