@@ -367,6 +367,23 @@ async function fetchLineView(env: Env, lineId: string): Promise<SessionLineView>
   return res.body as SessionLineView;
 }
 
+/** 最近一次压缩请求之后，发给上游的、体里带这段文字的对话请求（不含标题请求）。返回下标，没有则 -1。 */
+function requestIndexAfterCompact(fake: FakeUpstream, needle: string): number {
+  const compactAt = fake.requests.map((request) => request.isCompact).lastIndexOf(true);
+  if (compactAt < 0) return -1;
+  for (let index = compactAt + 1; index < fake.requests.length; index += 1) {
+    const request = fake.requests[index]!;
+    if (request.isTitle) continue;
+    if (JSON.stringify(request.body).includes(needle)) return index;
+  }
+  return -1;
+}
+
+/** 等到「这段时间的对话请求已到上游、会话已空闲」：压缩后待送达的插队消息会作为新的一轮发出（CONV-14）。 */
+async function untilIdleAfterRequest(fake: FakeUpstream, env: Env, needle: string, label: string): Promise<void> {
+  await until(label, () => requestIndexAfterCompact(fake, needle) >= 0 && !env.host.isRunning(env.sessionId));
+}
+
 /** 会话目录里的原线文件（<会话id>.line-<线id>.jsonl）。 */
 function lineFiles(home: string, sessionId: string): string[] {
   const dir = path.join(home, 'sessions');
@@ -827,11 +844,18 @@ test('[TREE-30] 压缩进行中追加的插队消息（手动）在压缩完成�
 
     const session = await fetchSession(env);
     assertCompactedShape(session, 1, '压缩中的插队');
-    const steer = session.messages.find(
-      (message) => message.role === 'user' && textsOf(message).includes('压缩中追加的插队'),
+    assert.ok(
+      session.messages.some(
+        (message) => message.role === 'user' && textsOf(message).includes('压缩中追加的插队'),
+      ),
+      '压缩完成后插队消息丢了',
     );
-    assert.ok(steer, '压缩完成后插队消息丢了');
-    assert.equal(steer!.delivery, 'pending-steer', '插队消息应保持待送达标记');
+    // 压缩结束时仍待送达的插队消息作为新的一轮发出（CONV-14），等它请求完、会话空闲。
+    await untilIdleAfterRequest(fake, env, '压缩中追加的插队', '插队消息作为新的一轮发出');
+    assert.ok(
+      requestIndexAfterCompact(fake, '压缩中追加的插队') >= 0,
+      '压缩请求之后的对话请求里没有那段插队文字',
+    );
   } finally {
     compactGate.resolve();
     await fake.close();
@@ -879,6 +903,12 @@ test('[TREE-30] 压缩进行中追加的插队消息（交接前）在压缩完�
         (message) => message.role === 'user' && textsOf(message).includes('交接压缩中追加的插队'),
       ),
       '交接前压缩完成后插队消息丢了',
+    );
+    // 这段文字之后会并入当前轮或成为新的一轮发出；两种情况都接受，等它到上游且会话空闲。
+    await untilIdleAfterRequest(fake, env, '交接压缩中追加的插队', '交接中的插队进入对话请求');
+    assert.ok(
+      requestIndexAfterCompact(fake, '交接压缩中追加的插队') >= 0,
+      '压缩请求之后的对话请求里没有那段插队文字',
     );
   } finally {
     compactGate.resolve();

@@ -6,8 +6,8 @@
 // - 「轮」只由服务端的一个函数给出：摘要、纯工具结果、外部注入的系统提示、待送达或并入当前轮的
 //   插队消息都不开轮；只有图片、只有引用没有正文的用户消息要开轮。轮的 id = 开头那条消息的 id，
 //   轮号 = 它在所在线上的序号（从 1 起）。
-// - Session.turns（当前线的完整大纲）与 Session.lines；大纲接口、快照、会话图、上下文统计
-//   （ContextBreakdown.topTurns）给出的轮（id 与顺序）一致。
+// - Session.turns（当前线的完整大纲）与 Session.lines；大纲接口、快照、会话图给出的轮（id 与顺序）
+//   一致，上下文统计（ContextBreakdown.topTurns，按 token 降序、最多 10 项）说的也是这些轮。
 // - WS message_start：这条消息开一轮时带 turn: SessionTurnMark（turn 号 = 该线已有轮数 + 1，
 //   preview 是首行）；助手消息、工具结果、插队消息不带 turn。
 // - 历史被替换（压缩、撤销、回退）时下发的快照里 turns 与 lines 是替换后的。
@@ -430,16 +430,25 @@ test('[CONV-26] 同一线上四处给出的轮完全一致：摘要/工具结果
       '会话图给出的轮与大纲不一致',
     );
 
-    // 4）上下文统计里按轮的条目。
+    // 4）上下文统计里按轮的条目：它说的轮就是大纲里的轮（本身仍按 token 降序、最多 10 项）。
     const context = await getJson(env, `/api/sessions/${env.sessionId}/context`);
     assert.equal(context.status, 200, context.raw);
     const topTurns = (context.body as ContextBreakdown).topTurns ?? [];
+    const turnNumberById = new Map(snapshotTurns.map((mark) => [mark.messageId, mark.turn]));
+    assert.ok(topTurns.length > 0, '上下文统计没有按轮的条目');
+    for (const item of topTurns) {
+      assert.ok(turnNumberById.has(item.messageId), `上下文统计给出了大纲里不存在的轮：${item.messageId}`);
+      assert.equal(
+        item.turn,
+        turnNumberById.get(item.messageId),
+        `上下文统计的轮号与大纲不一致：${item.messageId}`,
+      );
+    }
     assert.deepEqual(
-      topTurns.map((item) => item.messageId),
-      expected,
-      '上下文统计给出的轮（id 与顺序）与大纲不一致',
+      topTurns.map((item) => item.messageId).sort(),
+      [...expected].sort(),
+      '上下文统计的轮集合与大纲不一致',
     );
-    assert.deepEqual(topTurns.map((item) => item.turn), [1, 2], '上下文统计给出的轮号与大纲不一致');
 
     // 不开轮的那五条，在四处都不出现。
     const excluded = [summary.id, 'tr1', 'steer1', 'steer2', 'inj1'];
