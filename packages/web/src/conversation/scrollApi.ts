@@ -8,6 +8,8 @@ export interface ConversationScroll {
   destroy(): void
   /** 打开 / 切换到另一个会话：同步贴底，之后随内容增高贴底。 */
   open(key: string): void
+  /** 挂载的这段是否到线尾：贴底跟随只在线尾生效，窗口中间不是线尾。 */
+  setTail(tail: boolean): void
   /** 回到底部；smooth 时自己缓动（原生 smooth 的中间帧无法记账）。 */
   follow(opts?: { smooth?: boolean }): void
   /** 跳到目标：每帧从 getGoal 取落点，maxMs 后写精确落点并停止。 */

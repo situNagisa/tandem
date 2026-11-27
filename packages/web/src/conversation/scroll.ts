@@ -47,6 +47,8 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   private spring: SpringRun | null = null
   private jump: (ScrollWriteOptions & { from: number; at: number }) | null = null
   private anchor = new ScrollAnchor({ box: () => this.box, write: (top) => this.write(top) })
+  /** 打开会话总是线尾一页，所以先按线尾处理；视图随后按窗口两端标记校正。 */
+  private tail = true
   private intent: 'up' | 'down' | null = null
 
   private unobserve: (() => void) | null = null
@@ -102,6 +104,10 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.applyAnchoring()
     this.writeBottom()
     this.schedule()
+  }
+
+  setTail(tail: boolean): void {
+    this.tail = tail
   }
 
   follow(opts?: { smooth?: boolean }): void {
@@ -214,7 +220,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
       this.anchor.capture()
       if (this.jump) {
         this.cancelJump()
-      } else if (atBottom(sample) && this.intent === 'down') {
+      } else if (this.tail && atBottom(sample) && this.intent === 'down') {
         this.setState({ kind: 'following' })
         this.applyAnchoring()
       } else {
@@ -387,7 +393,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     } else if (this.state.kind === 'settling') {
       if (heightChanged) this.settleFrames = 0
       else this.settleFrames += 1
-      if (this.settleFrames >= 2 && atBottom(this.sample())) this.setState({ kind: 'following' })
+      if (this.settleFrames >= 2 && this.tail && atBottom(this.sample())) this.setState({ kind: 'following' })
     }
     const anchoring = this.anchor.onFrame(heightChanged)
     if (this.jump || this.spring || this.state.kind === 'settling' || anchoring) this.schedule()

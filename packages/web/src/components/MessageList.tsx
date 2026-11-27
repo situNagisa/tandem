@@ -410,6 +410,11 @@ function MessageListInner({
     version: `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`,
     paused: jumpRequest !== null,
   })
+  // 贴底跟随只在线尾生效：窗口还没到线尾时，滚到窗口末端不算到底。
+  const hasLater = conversation.hasLater
+  useEffect(() => {
+    scroll?.setTail(!hasLater)
+  }, [scroll, hasLater])
 
   // 本轮仍在执行的工具：消息已结束、等工具返回时用它们显示转圈与已运行时长（反馈16#10）。
   const tailMessage = messages[messages.length - 1]

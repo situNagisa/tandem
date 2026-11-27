@@ -3,6 +3,30 @@ import { useEffect } from 'react'
 import type { Conversation } from './useConversation'
 import { WINDOW_INITIAL_ROWS, WINDOW_MAX_ROWS } from './window'
 
+/** 按位置排好的行里，第一条 / 最后一条满足条件的下标（没有时 -1）。 */
+function edgeIndex(
+  rows: NodeListOf<HTMLElement>,
+  match: (rect: DOMRect) => boolean,
+  side: 'first' | 'last',
+): number {
+  let lo = 0
+  let hi = rows.length - 1
+  let found = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (match(rows[mid]!.getBoundingClientRect())) {
+      found = mid
+      if (side === 'first') hi = mid - 1
+      else lo = mid + 1
+    } else if (side === 'first') {
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return found
+}
+
 /**
  * 滚到窗口边缘时接上相邻的一段：视口离边缘不到 2.5 屏、那一端不是线尽头时取一段。
  * 触发不只靠滚动事件——视口已经贴在窗口末端时滚轮不会再改变位置，所以滚轮也要查；
@@ -45,19 +69,15 @@ export function useWindowEdges(options: {
       if (over <= 0) return
       const boxTop = box.getBoundingClientRect().top
       const rows = box.querySelectorAll<HTMLElement>('.msg-row[data-message-id]')
-      let firstId: string | undefined
-      let lastId: string | undefined
-      for (const row of rows) {
-        const rect = row.getBoundingClientRect()
-        if (firstId === undefined && rect.bottom > boxTop + 1) firstId = row.dataset.messageId
-        if (rect.top < boxTop + box.clientHeight - 1) lastId = row.dataset.messageId
-      }
+      // 行按位置排列：二分找视口里的第一条与最后一条，逐条量会让滚轮每个事件都付一次全表。
+      const first = edgeIndex(rows, (rect) => rect.bottom > boxTop + 1, 'first')
+      const lastFound = edgeIndex(rows, (rect) => rect.top < boxTop + box.clientHeight - 1, 'last')
       const list = conversation.messages
-      const first = firstId === undefined ? -1 : list.findIndex((m) => m.id === firstId)
-      const last = lastId === undefined ? -1 : list.findIndex((m) => m.id === lastId)
+      const firstIndex = first < 0 ? -1 : list.findIndex((m) => m.id === rows[first]!.dataset.messageId)
+      const lastIndex = lastFound < 0 ? -1 : list.findIndex((m) => m.id === rows[lastFound]!.dataset.messageId)
       const count = Math.min(over, 40)
-      if (first >= 120) windowApi.trim('start', count)
-      else if (last >= 0 && list.length - 1 - last >= 120) windowApi.trim('end', count)
+      if (firstIndex >= 120) windowApi.trim('start', count)
+      else if (lastIndex >= 0 && list.length - 1 - lastIndex >= 120) windowApi.trim('end', count)
     }
     const check = () => {
       frame = 0
