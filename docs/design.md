@@ -1,6 +1,6 @@
 # Tandem 设计原则
 
-> 更新：2026-11-12。只写原则；单点决定落实为 `scripts/decisions-check.mjs`、`scripts/ui-audit.mjs` 与 `e2e/regression.mjs` 的检查，修复记录在提交信息里。用户原话优先；原则或检查与用户新指示冲突时先问用户，不自行推断。
+> 只写原则；单点决定落实为 `scripts/decisions-check.mjs`、`scripts/ui-audit.mjs` 与 `e2e/regression.mjs` 的检查，修复记录在提交信息里。用户原话优先；原则或检查与用户新指示冲突时先问用户，不自行推断。
 
 ## 1. 气质与色彩
 

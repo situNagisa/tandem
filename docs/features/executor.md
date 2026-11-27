@@ -1,11 +1,10 @@
 # 远端执行器（tandem-exec）
 
-> 更新：2026-11-11。设计依据与里程碑见 [archive/plan/thin-host-2026-11-10.md](../archive/plan/thin-host-2026-11-10.md)。执行器已接入产品：远程机器只装执行器，一行命令安装后出现在主机列表，会话的工具在远端运行（见下文「接入产品」）。设备、浏览器、MCP、串口不在本版范围。
+> 执行器已接入产品：远程机器只装执行器，一行命令安装后出现在主机列表，会话的工具在远端运行（见下文「接入产品」）。
 
 ## 是什么
 
 `packages/executor`（Go，只依赖标准库与 `github.com/coder/websocket`，`CGO_ENABLED=0` 静态编译）。单文件，装在远端机器的用户目录，不需要 Node，不监听端口，只主动出站连接工作站。远端只负责执行：命令、文件读写、系统信息；agent 循环、会话与模型调用都在工作站。
-
 子命令：`tandem-exec join --server <工作站> --token <令牌>`（首次登记，之后前台保持连接）、`tandem-exec run`（按身份文件连接）、`tandem-exec --version`。主目录 `~/.tandem-executor`（`TANDEM_EXEC_HOME` 可覆盖），身份文件 `identity.json`（0600）只存工作站公钥与执行器自己的 Ed25519 密钥。
 
 ## 协议（v1，`internal/wire`）
@@ -22,6 +21,10 @@
 
 ## 边界与取舍
 
+- 执行器用 Go 静态编译成单文件，不用 Node SEA。
+- Windows 执行器不签名，接受首次运行的 SmartScreen 提示。
+- v1 不支持串口、远端浏览器预览、远端 stdio MCP；远程连接只有执行器一条路径，不做旧会话导入。
+- 会话内容集中保存在工作站：加密的是工作站与主机之间的链路。
 - 工作站到执行器的 TLS 证书不校验（`InsecureSkipVerify`）：认证靠上面的签名与指纹，TLS 只用来隐藏流量元数据，内网自签证书可用。
 - 断线时未结束的 exec 流杀掉进程树；后台任务、`fwd.*`、`pty.*`、自更新未实现（v2 或之后的里程碑）。
 - Windows `.cmd` 的 `%`：成对的 `%NAME%` 原样保留，其余 `%` 双写，结果与 cmd 命令行一致；未定义的 `%NAME%` 在命令行保持原文、在 `.cmd` 里变成空，未处理。`wrap`（沙箱包装）只在 POSIX 生效。CreateProcess 的当前目录上限是 260 字符，超出时本机与远端都无法启动命令。
@@ -41,15 +44,12 @@
 沙箱：`sandboxWrap(env, cwd, profile)`（`sandbox.ts`）按执行的机器取引擎与可写目录。远端 Linux 有 bwrap 时包装；没有时命令不包装，输出开头给一行提示。远端 Windows 不支持沙箱。
 
 后台任务（`tasks.ts`）经 `env.shell` 启动，输出缓冲与日志在工作站。远端执行器断线时任务以 `exited`（退出码 -1）结束，输出里标注 `执行失败: 执行器连接已断开`。**不做断线续跑**：需要 `bg.*` 操作由执行器持有进程，是 M4 待办。
-
 检查点：Write、Edit 在改写前用 `fs.read` 取旧内容交给 `ToolContext.snapshot`，快照仍存在工作站。**回退（rewind）只能写本机**，远端文件的回退是 M4 待办。
 
 已迁移的工具：Read、Glob、Grep（M2），Write、Edit、Bash、BashOutput、KillBash（M3）。`packages/server/test/host-env-static.test.ts` 禁止这些文件直接 import `node:fs`、`node:child_process` 与 `util/fs-walk`；每迁移一个工具文件就把它加进清单。
-
 本机行为的两处调整（与远端一致）：Bash 的 stdin 改为 ignore（读标准输入的命令立即得到 EOF，不再挂到超时）；Windows 本机中断时 `taskkill /T` 杀整棵树（此前只杀 cmd.exe）。
 
 远端与本机的已知差异：`mtimeMs` 远端为整毫秒（`fs.write` 的 `expectMtime` 也按整毫秒比较），本机为小数毫秒；目录大小是平台值（Windows 为 0）；Grep 的 JS 路径输出顺序取决于各系统的目录读取顺序，比较时按行排序。
-
 测试：`packages/server/test/executor/m2-env.test.ts` 与 `m3-env.test.ts` 用同一组用例分别跑本机与远端。Linux 远端运行 linux-amd64 执行器；Windows 远端经 WSL 互操作运行 windows-amd64.exe，fixture 建在 `/mnt/c/Users/JDHC/AppData/Local/Temp/`，结束后删除。M3 的 Windows 用例对照 cmd 命令行直接执行的结果（非 ASCII 路径除外，参数经 WSL 互操作会被打乱，那一项直接断言结果），并覆盖临时目录含空格与中文、接近 MAX_PATH 的工作目录。Windows 符号链接需要 mklink 权限，没有时相关用例跳过。
 
 ## 接入产品

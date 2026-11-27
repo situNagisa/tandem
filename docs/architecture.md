@@ -1,7 +1,5 @@
 # Tandem 架构地图
 
-> 更新：2026-11-11。
-
 > 目标：新加入的人或 agent 只读这一页 + 目标目录的少量文件，就能安全修改；改完用 `node scripts/check.mjs` 自动发现回归。
 > 与 `AGENTS.md`、`docs/design.md`、`packages/protocol/src/index.ts` 冲突时，以它们为准。
 

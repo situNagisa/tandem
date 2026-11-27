@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-/** 已知偶发用例：来自 HANDOFF/PROGRESS 的历史记录，出现时优先对照。 */
+/** 已知偶发用例：来自 HANDOFF 的历史记录，出现时优先对照。 */
 export const KNOWN_FLAKY = [
   {
     name: '大会话滚到顶加载更早消息且位置不跳',

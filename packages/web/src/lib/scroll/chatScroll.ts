@@ -1,5 +1,5 @@
 /**
- * 消息区滚动控制器的纯函数部分（方案见 docs/archive/plan/scroll-controller-2026-11-14.md）。
+ * 消息区滚动控制器的纯函数部分。
  *
  * 这里只做数字与状态：滚动来源分类、贴底判定、锚点、跳转落点、弹簧积分、状态迁移。
  * 不碰 DOM、不用定时器，控制器（chatScrollController.ts）负责绑定事件并为每个效果写 scrollTop。

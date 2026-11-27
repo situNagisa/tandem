@@ -1,6 +1,6 @@
 # 会话图（右侧会话信息面板）
 
-> 更新：2026-11-17。设计原则见 [design.md](../design.md) 的 P04；交互规范见 [archive/plan/session-graph-2026-11-11.md](../archive/plan/session-graph-2026-11-11.md)（历史决定）；根因见 [feedback-ledger.md](../feedback-ledger.md) 的 R14/R74。
+> 设计原则见 [design.md](../design.md) 的 P04。
 
 ## 是什么
 

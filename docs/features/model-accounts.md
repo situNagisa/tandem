@@ -1,6 +1,6 @@
 # 账号与模型（设置）
 
-> 更新：2026-11-26。设计原则见 [design.md](../design.md) 的 P21；根因见 [feedback-ledger.md](../feedback-ledger.md) 的 R59/R60/R42/R43/R37/R72/R81。协议字段见 `packages/protocol/src/index.ts`。
+> 设计原则见 [design.md](../design.md) 的 P21。协议字段见 `packages/protocol/src/index.ts`。
 
 ## 归属：工作站账号级（反馈12#01 · R59）
 
@@ -56,7 +56,7 @@
 - 上下文快照里的分母只在会话变化时更新，读取与下发时按当前型号能力与会话 `longContext` 重算并回写（`sessions.ts` 的 `withLiveWindow`），升级前落库的旧快照打开即按当前窗口显示。
 - Haiku 5.5 按单次请求的提示 token 数分段计价：不超过 100K 用低价档，超过 100K 整条请求用高价档（输入 0.5 / 输出 2.5 美元每百万 token），上下文面板同时显示提示。
 - provider 返回的 `contextWindow` 仍优先：比 1M 小的窗口把默认改成 200K，但仍可手动切 1M。
-- 验证：单测 `capabilities`、`context`、`anthropic-long-context`；回归「1M 上下文开关按型号能力显示，切换后上下文卡分母变化」「旧上下文快照的分母按当前型号与 1M 开关实时计算」。与上下文窗口同级的单次输出上限见 [output-limit.md](output-limit.md)。
+- 验证：单测 `capabilities`、`context`、`anthropic-long-context`；回归「1M 上下文开关按型号能力显示，切换后上下文卡分母变化」「旧上下文快照的分母按当前型号与 1M 开关实时计算」。与上下文窗口同级的单次输出上限见 [输出上限](../../product/features/output-limit.md)。
 
 ## 模型映射表（MODEL-9…13）
 

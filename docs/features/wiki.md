@@ -1,6 +1,6 @@
 # 项目 Wiki
 
-> 更新：2026-11-10。设计原则见 [design.md](../design.md) 的 P13；根因见 [feedback-ledger.md](../feedback-ledger.md) 的 R49。
+> 设计原则见 [design.md](../design.md) 的 P13。
 
 ## 是什么
 

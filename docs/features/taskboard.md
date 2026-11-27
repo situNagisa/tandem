@@ -1,6 +1,6 @@
 # 任务看板（v1 + v2）
 
-> 更新：2026-11-10。一句话：**一个项目一块看板，每张卡 = 一个后台运行的会话；卡与卡有依赖、审批门、并发上限与预算；人只在「需要我」的列出手。**
+> 一句话：**一个项目一块看板，每张卡 = 一个后台运行的会话；卡与卡有依赖、审批门、并发上限与预算；人只在「需要我」的列出手。**
 
 ## 是什么
 
@@ -34,7 +34,7 @@
 
 ## 数据与代码位置
 
-- 服务端：`packages/server/src/boards/`（`manager.ts` 调度、`store.ts` 落盘、`plan.ts` 拆分、`review.ts` AI 评审、`pr.ts` 聚合）。
+- 服务端：`packages/server/src/board/`（`manager.ts` 调度、`store.ts` 落盘、`plan.ts` 拆分、`review.ts` AI 评审、`pr.ts` 聚合）。
 - 协议：`packages/protocol/src/index.ts` 的 `Board*` / `BoardCard*` / `BoardExec` / `BoardEvent`。
 - 前端：`packages/web/src/components/board/*`、`lib/boardRoute.ts`、`useBoardStore`。
 

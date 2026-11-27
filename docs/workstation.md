@@ -1,6 +1,6 @@
 # 工作站：程序本体
 
-> 更新：2026-11-11。代测步骤见 [test-guides/workstation.md](test-guides/workstation.md)。
+> 代测步骤见 [test-guides/workstation.md](test-guides/workstation.md)。
 
 ## 1. 模型
 

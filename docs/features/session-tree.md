@@ -1,6 +1,6 @@
 # 会话树（侧栏会话行、悬停拓扑图、切分支）
 
-> 更新：2026-11-12。用户 2026-11-11 22:09 与 2026-11-12 的原话决定了侧栏会话行的几件事，单点断言在 `scripts/decisions-check.mjs` 的 `sidebar-fork-same-row`、`sidebar-hover-topology`、`sidebar-old-sessions-collapsed`、`graph-trunk-current`。绘制规范、颜色与高度见 [session-graph.md](session-graph.md)。
+> 用户 2026-11-11 22:09 与 2026-11-12 的原话决定了侧栏会话行的几件事，单点断言在 `scripts/decisions-check.mjs` 的 `sidebar-fork-same-row`、`sidebar-hover-topology`、`sidebar-old-sessions-collapsed`、`graph-trunk-current`。绘制规范、颜色与高度见 [session-graph.md](session-graph.md)。
 
 ## 一行一棵会话树
 

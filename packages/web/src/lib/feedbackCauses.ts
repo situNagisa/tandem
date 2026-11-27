@@ -1,4 +1,4 @@
-/** 根因台账的匹配规则（台账格式见 docs/feedback-ledger.md，不在本文件修改台账）。 */
+/** 反馈根因的匹配规则：按反馈文字与可见文本的关键词判定根因。 */
 export interface feedbackCauseRule {
   id: string
   title: string

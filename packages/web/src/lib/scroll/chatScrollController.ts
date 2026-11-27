@@ -1,5 +1,5 @@
 /**
- * 消息区滚动控制器：每个 `.chat-scroll` 一个实例（方案见 docs/archive/plan/scroll-controller-2026-11-14.md）。
+ * 消息区滚动控制器：每个 `.chat-scroll` 一个实例。
  *
  * 它是消息区 `scrollTop` 的唯一写者：DOM 事件、ResizeObserver / MutationObserver、rAF 都绑在这里，
  * 组件只发意图（open / follow / jump / beginAnchor …）并订阅结论。是否贴底、这次 scroll 事件是

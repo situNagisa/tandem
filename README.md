@@ -10,7 +10,7 @@
 | `packages/web` | React 客户端（也被桌面端和 App 复用） |
 | `packages/desktop` | Electron 桌面端（内置工作站服务） |
 | `packages/mobile` | Capacitor 安卓 App |
-| `docs/` | 文档入口见 `docs/README.md`：现行文档（设计/架构/功能/进度）、一次性记录归档、代测步骤 |
+| `docs/` | 文档入口见 `docs/README.md`：工程笔记、尚未迁入 `product/` 的功能说明与代测步骤 |
 
 ## 环境
 - Node.js ≥ 22（开发用 26）
