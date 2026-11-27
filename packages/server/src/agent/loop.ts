@@ -2,11 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import type {
   ContentBlock,
-  DivisionPlanDecision,
   DivisionPlanRequest,
   Message,
-  PermissionRequest,
-  RoutePlan,
 } from '@tandem/protocol';
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
@@ -14,12 +11,9 @@ import { streamChat } from '../providers/index.js';
 import { missingOutputLimitMessage, outputLimitFor } from '../model/index.js';
 import { upstreamModelFor } from '../config.js';
 import { truncatedByLimit } from '../providers/output-limit.js';
-import { executeTool } from '../tools/index.js';
-import { isReadOnlySubagentInput } from '../tools/task.js';
-import { errorMessage, truncateMiddle } from '../util/text.js';
+import { errorMessage } from '../util/text.js';
 import { costOfUsage, priceForModel } from '../usage.js';
 import { autoCompactDue, cacheHitRateOf, estimateBreakdown, trimOldToolResults } from '../context.js';
-import { turnsOf } from '../conversation/index.js';
 import { isContextLengthError } from '../providers/http-error.js';
 import { compactLine } from '../host/compaction.js';
 import { applyQuoteText } from '../host/quotes.js';
@@ -29,6 +23,7 @@ import { withNetworkRetry } from './retry.js';
 import { KeysExhaustedError } from '../key-rotation.js';
 import { replayUnfinishedTools } from './resume.js';
 import { requestTiming, toolTiming } from './timing.js';
+import { executeToolUses } from './turn/tools.js';
 import {
   chooseAutoRoute,
   judgeDifficulty,
@@ -43,7 +38,6 @@ import {
   routePlanPrompts,
   routeSignalsOf,
   routingSettingsOf,
-  type RouteSignals,
 } from '../model-routing.js';
 import { appendNotice, broadcastMessageEnd, broadcastMessageStart } from '../host/commands.js';
 import { deliverSteerMessages } from '../host/turns.js';
@@ -52,34 +46,11 @@ import {
   finishRun,
   noteMessageCompleted,
   setAssistantMessage,
-  startRun,
-  toolFinished,
-  toolStarted,
 } from '../run-state.js';
 
 const MAX_ITERATIONS = 100;
-/** 这些工具之间没有副作用，可以并行执行。 */
-const PARALLEL_TOOLS = new Set(['Read', 'Glob', 'Grep']);
-
-export interface TurnResult {
-  reason: 'done' | 'interrupted' | 'error';
-  error?: string;
-  /** 本轮最后一条 assistant 文本（子代理用于回传结果）。 */
-  lastText?: string;
-  /** 本轮对应的用户消息 id（收件箱跳转定位用）。 */
-  turnMessageId?: string;
-}
-
-export interface TurnOptions {
-  /** 子代理会话里不再暴露 Task，防止递归。 */
-  allowTask?: boolean;
-  /** Host 重启后的续跑：补完悬空 tool_use（重新请求审批/只读重放）后继续。 */
-  resume?: { pendingPermissions: PermissionRequest[] };
-  /** 恢复时的触发消息 id（runState 中记录）。 */
-  turnMessageId?: string;
-  /** 分工路由：本轮规则分类结果。 */
-  routePlan?: RoutePlan;
-}
+import { beginTurn, type TurnOptions, type TurnResult } from './turn/context.js';
+export type { TurnResult, TurnOptions } from './turn/context.js';
 
 export async function runTurn(
   host: Host,
@@ -88,62 +59,8 @@ export async function runTurn(
 ): Promise<TurnResult> {
   const rt = host.ensureRuntime(rec.id);
   if (rt.running || rt.deleted) return { reason: 'error', error: '会话正在运行' };
-  const entryStatus = rec.status;
-  rt.running = true;
-  rt.interrupted = false;
-  rt.turnCostUsd = 0;
-  rt.costCapHit = false;
-  rt.divisionConfirmed = false;
-  const abort = new AbortController();
-  rt.abort = abort;
-  const allowTask = options.allowTask !== false;
-  const routingSettings = rec.autoRoute ? routingSettingsOf(host) : undefined;
-  let routePlan = options.routePlan;
-  let mainRole: import('@tandem/protocol').RouteRole | undefined =
-    routePlan?.mode === 'division' ? 'planner' : undefined;
-  // 运行意图落盘：Host 崩溃/重启后据此续跑；trigger 为当前轮的用户消息
-  const turnMessageId = options.turnMessageId ?? turnsOf(rec.messages).at(-1)?.id;
-  startRun(host, rec, turnMessageId);
-  rt.turnMessageId = turnMessageId;
-
-  let reason: 'done' | 'interrupted' | 'error' = 'done';
-  let errorText: string | undefined;
-  let loopCompleted = false;
-  let effortDropped: string | undefined;
-  let effortNoticeShown = false;
-  // 上游按最大值纠正过输出上限：本轮出一条提示，写明实际使用的值（同进程后续请求直接用该值）。
-  let limitCorrected: number | undefined;
-  // 单轮内最多自动压缩两次，避免在极端历史下反复请求压缩模型
-  let autoCompacts = 0;
-  // 单轮内最多交接三次，避免备用分组也不可用时无限切换
-  let handoffs = 0;
-  // 自动路由：本轮是否出现工具失败（用于简单成功计数）与难度判断缓存
-  let turnHadToolFailure = false;
-  let judgedDifficulty: RouteSignals['judge'] | undefined;
-  let judgeAttempted = false;
-
-  // 按需连接项目级 MCP，并顺带重试之前失败的服务器；失败不影响本轮
-  await host.mcp.prepare(rec.cwd).catch(() => {});
-  const tools = host.toolDefinitions(rec, allowTask);
-  const hookEntries = host.hooks.entriesForRun(rec.cwd);
-  // 本项目 + 全局 secrets 的打码函数：工具输出、Hook 反馈、模型请求都经过它
-  const redact = host.secrets.redactorFor(rec.cwd);
-  let stopHookAttempts = 0;
-
-  // SessionStart：每个会话首次运行时执行一次，stdout/JSON 作为附加上下文
-  let sessionStartContext = '';
-  if (!rt.sessionStartDone) {
-    rt.sessionStartDone = true;
-    const start = await host.runHooks(rec, hookEntries, 'SessionStart', {
-      source: options.resume ? 'resume' : 'startup',
-      signal: abort.signal,
-    });
-    sessionStartContext = redact(start.contexts.join('\n\n'));
-  }
-  const promptHookContext = redact(
-    [sessionStartContext, rt.pendingHookContext].filter(Boolean).join('\n\n'),
-  );
-  delete rt.pendingHookContext;
+  const ctx = await beginTurn(host, rec, options);
+  const { abort, tools, hookEntries, redact } = ctx;
 
   try {
     // Host 重启后：先把上一条 assistant 里悬空的 tool_use 处理掉（只读重放/补错误结果/恢复审批）
@@ -151,8 +68,8 @@ export async function runTurn(
       await replayUnfinishedTools(host, rec, abort.signal, hookEntries, options.resume);
     }
     // 便宜直做：整条消息交给执行者子代理，主会话不请求模型，只落一条结果。
-    if (routePlan?.mode === 'cheap') {
-      const turnMessage = rec.messages.find((message) => message.id === turnMessageId);
+    if (ctx.routePlan?.mode === 'cheap') {
+      const turnMessage = rec.messages.find((message) => message.id === ctx.turnMessageId);
       const taskText = (turnMessage?.content ?? [])
         .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
         .map((block) => block.text)
@@ -167,14 +84,14 @@ export async function runTurn(
           description: taskText.slice(0, 40) || '便宜直做',
           prompt,
           role: 'executor',
-          domain: routePlan.domain,
+          domain: ctx.routePlan.domain,
         },
         abort.signal,
       );
       if (sub.isError) {
         host.appendNotice(rec, `便宜执行失败，改由主模型直接处理：${sub.content}`);
-        routePlan = undefined;
-        mainRole = undefined;
+        ctx.routePlan = undefined;
+        ctx.mainRole = undefined;
       } else {
         const assistant: Message = {
           id: randomUUID(),
@@ -182,21 +99,21 @@ export async function runTurn(
           content: [{ type: 'text', text: sub.content }],
           createdAt: Date.now(),
           durationMs: Math.max(0, Date.now() - cheapStartedAt),
-          ...(routePlan.executorModel ? { model: routePlan.executorModel } : {}),
+          ...(ctx.routePlan.executorModel ? { model: ctx.routePlan.executorModel } : {}),
         };
         rec.messages.push(assistant);
         broadcastMessageStart(host, rec, assistant);
         broadcastMessageEnd(host, rec, assistant);
         host.store.markDirty(rec.id, true);
         host.broadcastSummary(rec);
-        reason = 'done';
-        loopCompleted = true;
+        ctx.reason = 'done';
+        ctx.loopCompleted = true;
       }
     }
-    if (!loopCompleted) {
+    if (!ctx.loopCompleted) {
     for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
       if (rt.interrupted || abort.signal.aborted) {
-        reason = 'interrupted';
+        ctx.reason = 'interrupted';
         break;
       }
       // 「立即插队」请求送达：同一轮里先送达待送达的插队消息，再发下一次请求（CONV-13）
@@ -211,33 +128,33 @@ export async function runTurn(
       const stepCancelled = () => stepAbort.signal.aborted && !abort.signal.aborted;
 
       host.setStatus(rec, 'running');
-      if (routePlan?.mode === 'division' && rt.costCapHit) {
+      if (ctx.routePlan?.mode === 'division' && rt.costCapHit) {
         host.appendLocalAssistant(rec, '本轮已达成本上限，已停止继续请求；执行结果见上。');
-        reason = 'done';
-        loopCompleted = true;
+        ctx.reason = 'done';
+        ctx.loopCompleted = true;
         break;
       }
       // 自动路由：每轮（含工具循环的每次请求）按当前信号重新选模型
       let routed: import('@tandem/protocol').ModelRouteDecision | undefined;
-      if (rec.autoRoute && routingSettings && routePlan?.mode !== 'division') {
-        const turnMessage = rec.messages.find((message) => message.id === turnMessageId);
-        const toolDepth = countToolDepth(rec, turnMessageId);
-        if (routingSettings.judge && !judgeAttempted) {
-          judgeAttempted = true;
+      if (rec.autoRoute && ctx.routingSettings && ctx.routePlan?.mode !== 'division') {
+        const turnMessage = rec.messages.find((message) => message.id === ctx.turnMessageId);
+        const toolDepth = countToolDepth(rec, ctx.turnMessageId);
+        if (ctx.routingSettings.judge && !ctx.judgeAttempted) {
+          ctx.judgeAttempted = true;
           const text = (turnMessage?.content ?? [])
             .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
             .map((block) => block.text)
             .join('\n');
-          judgedDifficulty = await judgeDifficulty(host, routingSettings, text);
+          ctx.judgedDifficulty = await judgeDifficulty(host, ctx.routingSettings, text);
         }
         const signals = routeSignalsOf(
           host,
           rec,
           turnMessage,
           toolDepth,
-          entryStatus === 'error' || rec.routeState?.lastFailed === true,
+          ctx.entryStatus === 'error' || rec.routeState?.lastFailed === true,
         );
-        if (judgedDifficulty) signals.judge = judgedDifficulty;
+        if (ctx.judgedDifficulty) signals.judge = ctx.judgedDifficulty;
         const previous = rec.route;
         routed = chooseAutoRoute(host, rec, signals);
         if (
@@ -271,17 +188,17 @@ export async function runTurn(
       // 单次输出上限未知（MODEL-17）：发出任何上游请求之前让这一轮以出错结束。
       const outputLimit = outputLimitFor(model, profile.modelCapabilities);
       if (!outputLimit) {
-        reason = 'error';
-        errorText = missingOutputLimitMessage(model);
+        ctx.reason = 'error';
+        ctx.errorText = missingOutputLimitMessage(model);
         break;
       }
       // 分组 Key 全部冷却/停用：交给交接流程（切换备用分组或等待重置），而不是直接失败
       if (!profile.proxied && !selection.candidates.some((candidate) => candidate.profile.apiKey)) {
-        if (handoffs < 3) {
+        if (ctx.handoffs < 3) {
           const outcome = await host.triggerHandoff(rec, 'ratelimit', abort.signal);
-          handoffs += 1;
+          ctx.handoffs += 1;
           if (outcome === 'continue') continue;
-          reason = 'interrupted';
+          ctx.reason = 'interrupted';
           break;
         }
         throw new KeysExhaustedError(
@@ -298,22 +215,22 @@ export async function runTurn(
             ...(requestGroupId ? { groupId: requestGroupId } : {}),
             model,
           });
-      if (blockedBudget && handoffs < 3) {
+      if (blockedBudget && ctx.handoffs < 3) {
         const outcome = await host.triggerHandoff(rec, 'budget', abort.signal);
-        handoffs += 1;
+        ctx.handoffs += 1;
         if (outcome === 'continue') continue;
-        reason = 'interrupted';
+        ctx.reason = 'interrupted';
         break;
       }
       host.assertBudget(rec, model, { profileId: requestProfileId, groupId: requestGroupId });
       // 预计 2 轮内耗尽：仅在本轮尚未交接时主动提示一次
-      if (handoffs === 0) {
+      if (ctx.handoffs === 0) {
         const quota = host.refreshQuota(rec);
         if (quota.turnsLeft !== undefined && quota.turnsLeft <= 2) {
           const outcome = await host.triggerHandoff(rec, 'forecast', abort.signal);
-          handoffs += 1;
+          ctx.handoffs += 1;
           if (outcome === 'continue') continue;
-          reason = 'interrupted';
+          ctx.reason = 'interrupted';
           break;
         }
       }
@@ -346,7 +263,7 @@ export async function runTurn(
           capabilityOverrides: profile.modelCapabilities,
           longContext: rec.longContext,
           autoCompact: autoCompactMeta,
-          ...(allowTask
+          ...(ctx.allowTask
             ? {
                 agents: host.subagentPresets
                   .list(rec.cwd)
@@ -355,9 +272,9 @@ export async function runTurn(
             : {}),
         });
 
-      let built = host.buildSystemFor(rec, { allowTask, hookContext: promptHookContext });
+      let built = host.buildSystemFor(rec, { allowTask: ctx.allowTask, hookContext: ctx.promptHookContext });
       const withRoutePlan = (text: string) =>
-        routePlan?.mode === 'division' ? `${text}\n\n${routePlanPrompts(routePlan).join('\n\n')}` : text;
+        ctx.routePlan?.mode === 'division' ? `${text}\n\n${routePlanPrompts(ctx.routePlan).join('\n\n')}` : text;
       let system = withRoutePlan(built.system);
       let requestMessages = buildRequestMessages();
       let contextEstimate = measure(system, requestMessages);
@@ -365,10 +282,10 @@ export async function runTurn(
       // 请求前自动压缩：预计输入达到阈值时，把较早历史压成摘要，保留最近 N 轮原文
       if (
         contextSettings.autoCompact &&
-        autoCompacts < 2 &&
+        ctx.autoCompacts < 2 &&
         autoCompactDue(
           contextEstimate.usedTokens,
-          autoCompacts === 0 ? rec.context?.usedTokens : undefined,
+          ctx.autoCompacts === 0 ? rec.context?.usedTokens : undefined,
           contextEstimate.contextWindow,
           contextSettings,
         )
@@ -386,9 +303,9 @@ export async function runTurn(
           return undefined;
         });
         if (compacted) {
-          autoCompacts += 1;
+          ctx.autoCompacts += 1;
           // 压缩可能刚写入项目记忆，重建系统提示
-          built = host.buildSystemFor(rec, { allowTask, hookContext: promptHookContext });
+          built = host.buildSystemFor(rec, { allowTask: ctx.allowTask, hookContext: ctx.promptHookContext });
           system = withRoutePlan(built.system);
           requestMessages = buildRequestMessages();
           contextEstimate = measure(system, requestMessages);
@@ -409,7 +326,7 @@ export async function runTurn(
       setAssistantMessage(host, rec, assistant.id);
 
       // 记录本轮实际注入的段落；变化时随 WS 推送，会话开头可展开查看
-      host.recordInjections(rec, built.parts, turnMessageId);
+      host.recordInjections(rec, built.parts, ctx.turnMessageId);
       requestMessages = buildRequestMessages(assistant.id);
       // 请求前估算各部分占用；拿到真实 usage 后再按比例校准
       contextEstimate = measure(system, requestMessages);
@@ -459,7 +376,7 @@ export async function runTurn(
                       ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
                       ...(retryCoolingKeys ? { includeCoolingKeys: true } : {}),
                       onEffortDropped: (detail) => {
-                        effortDropped = detail || '上游未返回错误详情';
+                        ctx.effortDropped = detail || '上游未返回错误详情';
                       },
                       onBlockStart: (index, block) => {
                         started = true;
@@ -496,7 +413,7 @@ export async function runTurn(
                     });
                     host.markKeySuccess(requestProfileId, requestGroupId, candidate.keyId);
                     usedKeyId = candidate.keyId;
-                    if (attempt.limitCorrected) limitCorrected = attempt.limitCorrected;
+                    if (attempt.limitCorrected) ctx.limitCorrected = attempt.limitCorrected;
                     return attempt;
                   } catch (err) {
                     attemptError = err;
@@ -563,11 +480,11 @@ export async function runTurn(
                 }).catch(() => undefined)
               : undefined;
             if (!compacted) throw err;
-            autoCompacts += 1;
+            ctx.autoCompacts += 1;
             assistant.content.length = 0;
-            built = host.buildSystemFor(rec, { allowTask, hookContext: promptHookContext });
+            built = host.buildSystemFor(rec, { allowTask: ctx.allowTask, hookContext: ctx.promptHookContext });
             system = withRoutePlan(built.system);
-            host.recordInjections(rec, built.parts, turnMessageId);
+            host.recordInjections(rec, built.parts, ctx.turnMessageId);
             requestMessages = buildRequestMessages(assistant.id);
             contextEstimate = measure(system, requestMessages);
             host.setContext(rec, contextEstimate, false);
@@ -590,30 +507,30 @@ export async function runTurn(
           }
           assistant.content.length = 0;
           // 自动路由：先给其他候选一次机会（失败 Key 已进入冷却），再走交接
-          if (rec.autoRoute && routed && handoffs === 0) {
-            handoffs += 1;
+          if (rec.autoRoute && routed && ctx.handoffs === 0) {
+            ctx.handoffs += 1;
             continue;
           }
           // 交接次数用完（含用户选过「继续使用当前分组」后的重试）：按上游错误结束本轮，
           // 不再无限重试同一个已耗尽的 Key
-          if (handoffs >= 3) {
-            reason = 'error';
-            errorText = errorMessage(err);
+          if (ctx.handoffs >= 3) {
+            ctx.reason = 'error';
+            ctx.errorText = errorMessage(err);
           } else {
             const outcome = await host.triggerHandoff(rec, 'ratelimit', abort.signal);
-            handoffs += 1;
+            ctx.handoffs += 1;
             if (outcome === 'continue') continue;
-            reason = 'interrupted';
+            ctx.reason = 'interrupted';
           }
         } else if (stepCancelled()) {
-        } else if (rt.interrupted || abort.signal.aborted) reason = 'interrupted';
+        } else if (rt.interrupted || abort.signal.aborted) ctx.reason = 'interrupted';
         else {
-          reason = 'error';
+          ctx.reason = 'error';
           if (rec.autoRoute && err instanceof SyntaxError) {
             noteInvalidOutput(rec);
-            turnHadToolFailure = true;
+            ctx.turnHadToolFailure = true;
           }
-          errorText = errorMessage(err);
+          ctx.errorText = errorMessage(err);
         }
       }
 
@@ -658,7 +575,7 @@ export async function runTurn(
           rec.routeState.lastTurnCostUsd = rt.turnCostUsd;
         }
         host.calibrateContext(rec, contextEstimate, inputTokens + cacheReadTokens + cacheWriteTokens);
-        const routeRole = (rec.routeRole ?? mainRole) as import('@tandem/protocol').RouteRole | undefined;
+        const routeRole = (rec.routeRole ?? ctx.mainRole) as import('@tandem/protocol').RouteRole | undefined;
         const saved =
           rec.autoRoute || routeRole
             ? recordRouteSavings(host, rec, assistant.usage!, cost, routeRole)
@@ -681,7 +598,7 @@ export async function runTurn(
         const costCap =
           host.delegationFor(rec) === 'more' ? routingSettingsOf(host)?.division?.costCapUsdPerTurn : undefined;
         if (
-          routePlan?.mode === 'division' &&
+          ctx.routePlan?.mode === 'division' &&
           costCap !== undefined &&
           !rt.costCapHit &&
           rt.turnCostUsd >= costCap
@@ -743,22 +660,22 @@ export async function runTurn(
         deliverSteerMessages(host, rec);
         continue;
       }
-      if (result && effortDropped !== undefined && !effortNoticeShown) {
-        effortNoticeShown = true;
-        host.appendNotice(rec, `上游拒绝了思考参数：${effortDropped}（本轮已去掉思考参数后重试）`);
+      if (result && ctx.effortDropped !== undefined && !ctx.effortNoticeShown) {
+        ctx.effortNoticeShown = true;
+        host.appendNotice(rec, `上游拒绝了思考参数：${ctx.effortDropped}（本轮已去掉思考参数后重试）`);
       }
-      if (result && limitCorrected !== undefined) {
+      if (result && ctx.limitCorrected !== undefined) {
         // 工作站代理的账号在本机写不了分组数据：实际值由工作站写进它的存储。
         if (!profile.proxied) {
-          host.profiles.recordOutputLimit(requestProfileId, requestGroupId, model, limitCorrected);
+          host.profiles.recordOutputLimit(requestProfileId, requestGroupId, model, ctx.limitCorrected);
         }
         // 纠正值已落盘（主机或工作站）：让客户端重新取账号数据。
         host.notifyProfilesChanged();
         host.appendNotice(
           rec,
-          `已按上游上限重试成功。本次实际使用 ${limitCorrected} tokens，并写入分组的输出上限。`,
+          `已按上游上限重试成功。本次实际使用 ${ctx.limitCorrected} tokens，并写入分组的输出上限。`,
         );
-        limitCorrected = undefined;
+        ctx.limitCorrected = undefined;
       }
       // 用量落账后检查预算；notice 放在本轮回复之后，避免打断输出顺序
       if (result) {
@@ -791,8 +708,8 @@ export async function runTurn(
           host.appendNotice(rec, '输出在上限处被截断，工具调用未执行。');
         }
         const partial = truncatedPartial;
-        reason = 'error';
-        errorText =
+        ctx.reason = 'error';
+        ctx.errorText =
           `回复到达输出上限（${truncatedMaxTokens} tokens）被截断：` +
           (partial ? '回答只输出了一部分' : '本次输出全部是思考，没有产生回答');
         break;
@@ -809,7 +726,7 @@ export async function runTurn(
             content: orphanToolUses.map<ContentBlock>((t) => ({
               type: 'tool_result',
               toolUseId: t.id,
-              content: reason === 'interrupted' || stepCancelled() ? '用户中断' : '模型请求失败，工具未执行',
+              content: ctx.reason === 'interrupted' || stepCancelled() ? '用户中断' : '模型请求失败，工具未执行',
               isError: true,
             })),
             createdAt: Date.now(),
@@ -827,7 +744,7 @@ export async function runTurn(
         break;
       }
 
-      if (rt.interrupted || abort.signal.aborted) reason = 'interrupted';
+      if (rt.interrupted || abort.signal.aborted) ctx.reason = 'interrupted';
 
       const toolUses = assistant.content.filter((b) => b.type === 'tool_use');
       if (toolUses.length === 0) {
@@ -838,17 +755,17 @@ export async function runTurn(
             .join('\n');
           if (looksLikeInvalidJson(answer)) {
             noteInvalidOutput(rec);
-            turnHadToolFailure = true;
+            ctx.turnHadToolFailure = true;
           }
         }
         // Stop hook：exit 2 / decision=block 时把 stderr 回填给模型并继续（最多两次）
-        if (reason !== 'interrupted' && !abort.signal.aborted) {
+        if (ctx.reason !== 'interrupted' && !abort.signal.aborted) {
           const stop = await host.runHooks(rec, hookEntries, 'Stop', {
-            stopHookActive: stopHookAttempts > 0,
+            stopHookActive: ctx.stopHookAttempts > 0,
             signal: abort.signal,
           });
-          if (stop.blocked && stopHookAttempts < 2) {
-            stopHookAttempts++;
+          if (stop.blocked && ctx.stopHookAttempts < 2) {
+            ctx.stopHookAttempts++;
             const feedback: Message = {
               id: randomUUID(),
               role: 'user',
@@ -872,15 +789,15 @@ export async function runTurn(
             continue;
           }
         }
-        if (reason !== 'interrupted') reason = 'done';
-        loopCompleted = true;
+        if (ctx.reason !== 'interrupted') ctx.reason = 'done';
+        ctx.loopCompleted = true;
         break;
       }
 
       // 分工前确认：拦截本轮第一批 Task 调用，展示可编辑的计划卡；确认后再执行。
       const deletedTaskResults = new Map<string, ContentBlock>();
       let activeToolUses = toolUses;
-      const planForCard = routePlan;
+      const planForCard = ctx.routePlan;
       if (planForCard?.mode === 'division' && !rt.divisionConfirmed) {
         const taskUses = toolUses.filter((tool) => tool.name === 'Task');
         if (taskUses.length > 0) {
@@ -953,13 +870,13 @@ export async function runTurn(
             const decision = await host.waitDivisionPlan(rec, request, abort.signal);
             rt.divisionConfirmed = true;
             if (decision.action === 'cancel') {
-              reason = 'interrupted';
+              ctx.reason = 'interrupted';
               break;
             }
             if (decision.action === 'direct') {
               if (rec.lastRoutePlan) noteLearnedPreference(host, rec.lastRoutePlan.text, planForCard, 'direct');
-              routePlan = undefined;
-              mainRole = undefined;
+              ctx.routePlan = undefined;
+              ctx.mainRole = undefined;
               for (const tool of taskUses) {
                 deletedTaskResults.set(tool.id, {
                   type: 'tool_result',
@@ -993,9 +910,9 @@ export async function runTurn(
       }
       let toolDurationMs: number | undefined;
       let executed: ContentBlock[] = [];
-      if (reason !== 'interrupted' && activeToolUses.length > 0) {
+      if (ctx.reason !== 'interrupted' && activeToolUses.length > 0) {
         const toolStartedAt = Date.now();
-        executed = await executeToolUses(host, rec, activeToolUses, stepSignal, hookEntries, redact);
+        executed = await executeToolUses({ host, rec, hookEntries, redact }, activeToolUses, stepSignal);
         toolDurationMs = toolTiming(toolStartedAt);
       }
       const executedById = new Map(
@@ -1004,7 +921,7 @@ export async function runTurn(
           .map((block) => [block.toolUseId, block]),
       );
       const resultBlocks: ContentBlock[] =
-        reason === 'interrupted'
+        ctx.reason === 'interrupted'
           ? toolUses.map<ContentBlock>((t) => ({
               type: 'tool_result',
               toolUseId: t.id,
@@ -1022,8 +939,8 @@ export async function runTurn(
                 },
             );
 
-      if (rec.autoRoute && reason !== 'interrupted') {
-        if (noteToolFailure(rec, resultBlocks)) turnHadToolFailure = true;
+      if (rec.autoRoute && ctx.reason !== 'interrupted') {
+        if (noteToolFailure(rec, resultBlocks)) ctx.turnHadToolFailure = true;
       }
 
       const toolMessage: Message = {
@@ -1043,8 +960,8 @@ export async function runTurn(
       host.broadcastSummary(rec);
       noteMessageCompleted(host, rec, toolMessage.id, 'model');
 
-      if (reason === 'interrupted' || abort.signal.aborted) {
-        reason = 'interrupted';
+      if (ctx.reason === 'interrupted' || abort.signal.aborted) {
+        ctx.reason = 'interrupted';
         break;
       }
       // 这一步结束、下一次请求之前送达插队消息（本步的工具结果已追加）；「立即插队」同一轮继续
@@ -1055,19 +972,19 @@ export async function runTurn(
     }
     }
 
-    if (!loopCompleted && reason === 'done') {
-      reason = 'error';
-      errorText = `超过最大工具调用轮数（${MAX_ITERATIONS}），已停止`;
+    if (!ctx.loopCompleted && ctx.reason === 'done') {
+      ctx.reason = 'error';
+      ctx.errorText = `超过最大工具调用轮数（${MAX_ITERATIONS}），已停止`;
     }
   } catch (err) {
     if (rt.interrupted || abort.signal.aborted) {
-      reason = 'interrupted';
+      ctx.reason = 'interrupted';
     } else {
-      reason = 'error';
-      errorText = errorMessage(err);
+      ctx.reason = 'error';
+      ctx.errorText = errorMessage(err);
     }
   } finally {
-    if (errorText) errorText = redact(errorText);
+    if (ctx.errorText) ctx.errorText = redact(ctx.errorText);
     rt.running = false;
     rt.abort = undefined;
     rt.stepAbort = undefined;
@@ -1075,20 +992,20 @@ export async function runTurn(
     rt.turnMessageId = undefined;
     // 本轮结束：清除运行意图（待送达的插队 / 排队消息另行落盘，随后由 drainQueue 发出）
     finishRun(host, rec);
-    if (rec.autoRoute && routingSettings) {
-      noteTurnEnd(rec, reason, host.routeBiasFor(rec), turnHadToolFailure);
+    if (rec.autoRoute && ctx.routingSettings) {
+      noteTurnEnd(rec, ctx.reason, host.routeBiasFor(rec), ctx.turnHadToolFailure);
     }
-    host.setStatus(rec, reason === 'error' ? 'error' : 'idle');
+    host.setStatus(rec, ctx.reason === 'error' ? 'error' : 'idle');
     // 回合完成即未读；用户正在看时客户端会立刻调用 read 接口清除（多端同步）。
-    if ((rec.depth ?? 0) === 0 && !rec.evalRun && reason !== 'interrupted') {
+    if ((rec.depth ?? 0) === 0 && !rec.evalRun && ctx.reason !== 'interrupted') {
       rec.unread = true;
     }
     host.store.markDirty(rec.id, true);
     host.hub.broadcastSession(rec.id, {
       type: 'turn_end',
       sessionId: rec.id,
-      reason,
-      ...(errorText ? { error: errorText } : {}),
+      reason: ctx.reason,
+      ...(ctx.errorText ? { error: ctx.errorText } : {}),
     });
     host.broadcastSummary(rec);
     void host.drainQueue(rec.id);
@@ -1097,10 +1014,10 @@ export async function runTurn(
   }
 
   return {
-    reason,
-    ...(errorText ? { error: errorText } : {}),
+    reason: ctx.reason,
+    ...(ctx.errorText ? { error: ctx.errorText } : {}),
     ...(lastAssistantText(rec) ? { lastText: lastAssistantText(rec) } : {}),
-    ...(turnMessageId ? { turnMessageId } : {}),
+    ...(ctx.turnMessageId ? { turnMessageId: ctx.turnMessageId } : {}),
   };
 }
 
@@ -1145,187 +1062,4 @@ function lastAssistantText(rec: SessionRecord): string | undefined {
 
 function roundCost(value: number): number {
   return Math.round(value * 1e8) / 1e8;
-}
-
-async function executeToolUses(
-  host: Host,
-  rec: SessionRecord,
-  toolUses: Array<Extract<ContentBlock, { type: 'tool_use' }>>,
-  signal: AbortSignal,
-  hookEntries: import('@tandem/protocol').HookEntry[],
-  redact: (text: string) => string,
-): Promise<ContentBlock[]> {
-  const perTool: ContentBlock[][] = new Array(toolUses.length);
-
-  // 按调用顺序分批：相邻只读工具并行，写类工具等待前面的调用完成。
-  // 不能把所有只读工具提到最前，否则同批的 Write 后 Read 会读到旧内容。
-  const batches: number[][] = [];
-  let reads: number[] = [];
-  toolUses.forEach((tool, index) => {
-    const parallel =
-      tool.name === 'Task' ? isReadOnlySubagentInput(tool.input) : PARALLEL_TOOLS.has(tool.name);
-    if (parallel) {
-      reads.push(index);
-      return;
-    }
-    if (reads.length > 0) {
-      batches.push(reads);
-      reads = [];
-    }
-    batches.push([index]);
-  });
-  if (reads.length > 0) batches.push(reads);
-
-  const runOne = async (index: number): Promise<ContentBlock[]> => {
-    const tool = toolUses[index];
-    if (signal.aborted) {
-      return [{ type: 'tool_result', toolUseId: tool.id, content: '用户中断', isError: true }];
-    }
-    const pre = await host.runHooks(rec, hookEntries, 'PreToolUse', {
-      toolName: tool.name,
-      toolInput: tool.input,
-      toolUseId: tool.id,
-      signal,
-    });
-    if (pre.blocked) {
-      return [
-        {
-          type: 'tool_result',
-          toolUseId: tool.id,
-          content: redact(`Hook 阻止了该工具调用：\n${pre.feedback.join('\n') || '（Hook 未提供原因）'}`),
-          isError: true,
-        },
-      ];
-    }
-
-    // ExitPlanMode：不执行工具，转为计划审批；批准后切换权限模式并继续本轮
-    if (tool.name === 'ExitPlanMode') {
-      const planArg =
-        tool.input && typeof tool.input === 'object'
-          ? (tool.input as Record<string, unknown>).plan
-          : '';
-      const decision = await host.requestPlanApproval(rec, planArg, tool.id, signal);
-      return [
-        {
-          type: 'tool_result',
-          toolUseId: tool.id,
-          content: decision.allowed
-            ? decision.reason ?? '计划已获批准，请开始执行。'
-            : `计划未获批准：${decision.reason ?? '用户要求继续完善计划'}`,
-          ...(decision.allowed ? {} : { isError: true }),
-        },
-      ];
-    }
-
-    const auth = await host.authorize(rec, tool.name, tool.input, tool.id, signal);
-    if (!auth.allowed) {
-      return [
-        {
-          type: 'tool_result',
-          toolUseId: tool.id,
-          content: redact(auth.reason ?? '操作被拒绝'),
-          isError: true,
-        },
-      ];
-    }
-    const editedPath =
-      tool.input && typeof tool.input === 'object'
-        ? (tool.input as Record<string, unknown>).file_path
-        : undefined;
-    // 记录进行中的工具：Host 在同一时刻崩溃后，恢复时据此判断哪些不能自动重放
-    toolStarted(host, rec, tool.id, tool.name);
-    const toolCtx = {
-      cwd: rec.cwd,
-      session: rec,
-      env: host.env,
-      signal,
-      updateTodos: (todos: SessionRecord['todos']) => host.updateTodos(rec, todos),
-      setUsage: (usage: SessionRecord['usage']) => {
-        rec.usage.inputTokens += usage.inputTokens;
-        rec.usage.outputTokens += usage.outputTokens;
-        host.store.markDirty(rec.id, false);
-      },
-      runSubagent: (input: {
-        description: string;
-        prompt: string;
-        subagentType?: string;
-        model?: string;
-        role?: import('@tandem/protocol').RouteRole;
-        domain?: import('@tandem/protocol').RouteDomain;
-        toolUseId?: string;
-      }) => host.runSubagent(rec, { ...input, toolUseId: tool.id }, signal),
-      getSkill: (name: string) => host.skills.resolve(name, rec.cwd),
-      ...(rec.board
-        ? { proposeCards: (input: unknown) => host.boards.proposeFromSession(rec, input) }
-        : {}),
-      home: host.home,
-      memory: host.memory,
-      wiki: host.wiki,
-      backgroundTasks: host.tasks,
-      browser: host.browser,
-      devices: host.devices,
-      secretEnv: host.secrets.envFor(rec.cwd, 'bash'),
-      sandbox: host.sandboxProfileFor(tool.id),
-      snapshot: (absPath: string, before: Buffer | undefined) => host.snapshotForCheckpoint(rec, absPath, before),
-      redact,
-    };
-    const def = host.toolDefinition(tool.name, rec.cwd);
-    let res: Awaited<ReturnType<typeof executeTool>>;
-    try {
-      res =
-        def?.mcp && tool.name.startsWith('mcp__')
-          ? await host.mcp.callTool(def.mcp.server, def.mcp.tool, tool.input, signal)
-          : await executeTool(tool.name, tool.input, toolCtx);
-    } catch (err) {
-      // 被中断时工具可能直接抛 AbortError：补一条「用户中断」结果，保持历史有效
-      if (signal.aborted) return [{ type: 'tool_result', toolUseId: tool.id, content: '用户中断', isError: true }];
-      throw err;
-    }
-    let content = redact(truncateMiddle(res.content || '(无输出)'));
-    const post = await host.runHooks(rec, hookEntries, 'PostToolUse', {
-      toolName: tool.name,
-      toolInput: tool.input,
-      toolUseId: tool.id,
-      toolResponse: content,
-      signal,
-    });
-    if (post.blocked && post.feedback.length > 0) {
-      content += redact(`\n\n[Hook 反馈]\n${post.feedback.join('\n')}`);
-    }
-    const blocks: ContentBlock[] = [
-      {
-        type: 'tool_result',
-        toolUseId: tool.id,
-        content,
-        ...(res.isError ? { isError: true } : {}),
-        ...(res.subagent ? { subagent: res.subagent } : {}),
-      },
-    ];
-    if (res.images) blocks.push(...res.images);
-    // 工具结果已拿到：立即 fsync（含 inFlightTools 清理），供重启恢复判断
-    toolFinished(host, rec, tool.id);
-    if (
-      (tool.name === 'Write' || tool.name === 'Edit') &&
-      !res.isError &&
-      typeof editedPath === 'string' &&
-      editedPath
-    ) {
-      host.preview.noteFileChange(rec.id, editedPath);
-    }
-    return blocks;
-  };
-
-  for (const batch of batches) {
-    if (batch.length === 1) {
-      perTool[batch[0]!] = await runOne(batch[0]!);
-    } else {
-      await Promise.all(
-        batch.map(async (index) => {
-          perTool[index] = await runOne(index);
-        }),
-      );
-    }
-  }
-
-  return perTool.flat();
 }
