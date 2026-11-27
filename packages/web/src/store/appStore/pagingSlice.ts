@@ -5,7 +5,6 @@ import {
   WINDOW_INITIAL_ROWS,
   dropFromEnd,
   dropFromStart,
-  narrowAround,
   sessionSource,
   tailWindow,
   turnStartSet,
@@ -26,7 +25,6 @@ export type PagingSlice = Pick<
   | 'extendWindowLater'
   | 'jumpWindowAround'
   | 'jumpWindowTail'
-  | 'narrowWindow'
   | 'trimWindow'
 >
 
@@ -183,35 +181,11 @@ export function createPagingSlice(
     }))
   }
 
-  const narrowWindow = (target: SessionTarget, messageId: string): boolean => {
-    const key = viewKeyOf(target.hostId, target.sessionId)
-    const view = get().sessionViews[key]
-    if (!view) return false
-    if (!view.messages.some((message) => message.id === messageId)) return false
-    const turnStarts = turnStartSet(view.turns)
-    const next = narrowAround(windowOf(view), messageId, turnStarts, { above: JUMP_ROWS_ABOVE, below: JUMP_ROWS_BELOW })
-    if (
-      next.messages.length === view.messages.length &&
-      next.messages[0]?.id === view.messages[0]?.id &&
-      next.messages[next.messages.length - 1]?.id === view.messages[view.messages.length - 1]?.id
-    ) {
-      return false
-    }
-    patchView(target.hostId, target.sessionId, (active) => ({
-      ...active,
-      ...windowFields(next),
-      firstMessageId: next.messages[0]?.id,
-      windowFilled: true,
-    }))
-    return true
-  }
-
   return {
     extendWindowEarlier: (target) => extend(target, 'earlier'),
     extendWindowLater: (target) => extend(target, 'later'),
     jumpWindowAround,
     jumpWindowTail,
-    narrowWindow,
     trimWindow,
   }
 }

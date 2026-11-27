@@ -1,4 +1,5 @@
-// 视口首行：viewport 尺寸变化会让正文重排，浏览器滚动锚定不覆盖这种情况，按首行补回原位。
+// 视口首行：阅读时上方内容变成真实高度、视口尺寸变化都会让正文重排，
+// 按首行（用户停下的那一眼看到的顶行）补回原位。
 
 export interface AnchorHost {
   box(): HTMLElement | null
@@ -57,6 +58,11 @@ export class ScrollAnchor {
     this.compensate()
   }
 
+  /** 有没有可以对齐的首行（用户滚动后或跳转落定后才会有）。 */
+  hasAnchor(): boolean {
+    return this.row !== null || this.temp !== null
+  }
+
   release(): void {
     this.temp = null
     this.frames = 0
@@ -81,12 +87,14 @@ export class ScrollAnchor {
 
   private compensate(): void {
     const box = this.host.box()
-    const anchor = this.temp
+    const anchor = this.temp ?? this.row
     if (!box || !anchor) return
     const row = box.querySelector<HTMLElement>(`.msg-row[data-message-id="${CSS.escape(anchor.id)}"]`)
     if (!row) {
+      // 对齐的那一行离开了窗口：换成此刻的视口首行，下一帧继续对齐。
       this.temp = null
       this.frames = 0
+      this.row = this.read()
       return
     }
     const offset = row.getBoundingClientRect().top - box.getBoundingClientRect().top
@@ -97,13 +105,25 @@ export class ScrollAnchor {
   private read(): RowAnchor | null {
     const box = this.host.box()
     if (!box) return null
+    const rows = box.querySelectorAll<HTMLElement>('.msg-row[data-message-id]')
     const boxTop = box.getBoundingClientRect().top
-    for (const row of box.querySelectorAll<HTMLElement>('.msg-row[data-message-id]')) {
-      const rect = row.getBoundingClientRect()
-      if (rect.bottom <= boxTop + 1) continue
-      const id = row.dataset.messageId
-      return id ? { id, offset: rect.top - boxTop } : null
+    // 行按位置排列，二分找第一条底边进入视口的行（窗口最大 400 行，逐条量会让滚轮每个事件都付一次全表）。
+    let lo = 0
+    let hi = rows.length - 1
+    let found = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const rect = rows[mid]!.getBoundingClientRect()
+      if (rect.bottom > boxTop + 1) {
+        found = mid
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
     }
-    return null
+    if (found < 0) return null
+    const row = rows[found]!
+    const id = row.dataset.messageId
+    return id ? { id, offset: row.getBoundingClientRect().top - boxTop } : null
   }
 }

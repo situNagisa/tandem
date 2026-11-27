@@ -4,7 +4,7 @@ import { GitFork } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useSessionView } from './session/SessionScope'
 import { cn } from '../lib/cn'
-import { useChatScroll, useConversation, useJumpRequest, useJumpRunner, useLocalWindow, useWindowEdges, type WindowApi } from '../conversation'
+import { JumpRunner, useChatScroll, useConversation, useLocalWindow, useWindowEdges, type WindowApi } from '../conversation'
 import { activeToolUses } from '../lib/turnActivity'
 import { navigate } from '../lib/router'
 import { prettyModel } from '../lib/modelName'
@@ -388,10 +388,6 @@ function MessageListInner({
         activeHostId && storeSessionId
           ? useAppStore.getState().jumpWindowTail({ hostId: activeHostId, sessionId: storeSessionId })
           : Promise.resolve(false),
-      narrow: (messageId) =>
-        activeHostId && storeSessionId
-          ? useAppStore.getState().narrowWindow({ hostId: activeHostId, sessionId: storeSessionId }, messageId)
-          : false,
       trim: (side, count) => {
         if (!activeHostId || !storeSessionId) return
         useAppStore.getState().trimWindow({ hostId: activeHostId, sessionId: storeSessionId }, side, count)
@@ -432,14 +428,21 @@ function MessageListInner({
     const next = rootRef.current?.closest<HTMLElement>('.chat-scroll') ?? null
     if (next !== box) setBox(next)
   })
-  const jumpRequest = useJumpRequest(conversation.key)
-  useJumpRunner({ conversation, box, scroll })
-  useWindowEdges({
-    box,
-    conversation,
-    version: `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`,
-    paused: jumpRequest !== null,
-  })
+  // 跳转的执行者自己订阅请求，一次跳转不会让消息列表重新渲染。
+  // 跳转开始时把目标所在的轮记为当前轮（CONV-27）；用 ref 取最新的会话对象，回调本身不变。
+  const conversationRef = useRef(conversation)
+  conversationRef.current = conversation
+  const markJumpTurn = useCallback((messageId: string) => {
+    const turn = conversationRef.current.turnOf(messageId)
+    if (turn) conversationRef.current.selectTurn(turn.id)
+  }, [])
+  const windowVersion = `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`
+  useWindowEdges({ box, conversation, version: windowVersion })
+  // 贴底跟随只在线尾生效：窗口还没到线尾时，滚到窗口末端不算到底。
+  const hasLater = conversation.hasLater
+  useEffect(() => {
+    scroll?.setTail(!hasLater)
+  }, [scroll, hasLater])
 
   // 本轮仍在执行的工具：消息已结束、等工具返回时用它们显示转圈与已运行时长（反馈16#10）。
   const tailMessage = messages[messages.length - 1]
@@ -771,6 +774,14 @@ function MessageListInner({
 
   return (
     <div ref={rootRef} data-conv-reply-region="" className="flex flex-col gap-6 pb-2">
+      <JumpRunner
+        conversationKey={conversation.key}
+        windowApi={conversation.window}
+        box={box}
+        scroll={scroll}
+        version={windowVersion}
+        onTarget={markJumpTurn}
+      />
       {!messagesProp && <InjectionsNote cwd={cwd} />}
       {segmentRows}
       {leftoverRows}

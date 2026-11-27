@@ -1,11 +1,9 @@
 // 会话视图的轮、窗口与跳转：普通会话读会话视图；只读视图（外部会话、子代理）把消息与轮传进来。
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { SessionTurnMark } from '@tandem/protocol'
 import { useSessionView } from '../components/session/SessionScope'
 import type { UiMessage } from '../lib/types'
-import { goalOf, jumpTo, markJumpTarget, settleJump, targetElement, useJumpRequest } from './jump'
-import { JUMP_MS } from './scrollState'
-import type { ConversationScroll } from './scrollApi'
+import { jumpTo } from './jump'
 import { turnIdsByMessage, turnsOfMarks, type ConversationTurn } from './model'
 import { useTurnNav } from './progress'
 import {
@@ -32,8 +30,6 @@ export interface WindowApi {
   around(messageId: string): Promise<boolean>
   /** 线尾一页（回到底部）。 */
   tail(): Promise<boolean>
-  /** 目标已在窗口里：就地切出目标附近的一段；窗口没变时返回 false。 */
-  narrow(messageId: string): boolean
   /** 超过上限时从远端收回 count 行（只在远端离视口很远时调用）。 */
   trim(side: 'start' | 'end', count: number): void
 }
@@ -176,93 +172,6 @@ export function useCurrentTurn(conversation: Pick<Conversation, 'key' | 'turns'>
 }
 
 /**
- * 领取跳转请求并驱动落点：目标在窗口里就滑过去（远时先就地换窗口），不在窗口里先取段；
- * 目标行挂上后按元素位置逐帧算落点，动画结束即停止写入（CONV-28…32）。
- */
-export function useJumpRunner(options: {
-  conversation: Conversation
-  box: HTMLElement | null
-  scroll: ConversationScroll | null
-}): void {
-  const { conversation, box, scroll } = options
-  const request = useJumpRequest(conversation.key)
-  const windowApi = conversation.window
-  const phase = useRef<{ token: number; located: boolean } | null>(null)
-  const tailTried = useRef<number | null>(null)
-
-  useEffect(() => {
-    if (!scroll) return
-    return scroll.onJumpEnd((token) => {
-      if (phase.current && phase.current.token === token) phase.current = null
-      settleJump(token)
-    })
-  }, [scroll])
-
-  useEffect(() => {
-    if (!request) {
-      phase.current = null
-      return
-    }
-    if (!box || !scroll) return
-    if (!phase.current || phase.current.token !== request.token) {
-      phase.current = { token: request.token, located: false }
-    }
-    const current = phase.current
-    const id = request.target.messageId
-    // 跳到一轮（点轮次图、会话图的节点）：刚跳转完的当前轮是跳转目标（CONV-27）。
-    if (id) {
-      const turn = conversation.turnOf(id)
-      if (turn) conversation.selectTurn(turn.id)
-    }
-    const inWindow = id ? conversation.messages.some((message) => message.id === id) : false
-    const el = targetElement(box, request.target)
-    if (!el) {
-      // 工具卡没有可用的消息 id：先回到线尾再找一次；仍找不到就结束这次跳转。
-      if (windowApi && id && !inWindow) {
-        void windowApi.around(id)
-        return
-      }
-      if (windowApi && tailTried.current !== request.token) {
-        tailTried.current = request.token
-        void windowApi.tail()
-        return
-      }
-      settleJump(request.token)
-      return
-    }
-    if (!el.isConnected) return
-    const goal = goalOf(box, el, request.align)
-    const far = Math.abs(goal - box.scrollTop) > box.clientHeight * 1.5
-    if (far && !current.located && windowApi) {
-      current.located = true
-      if (id && inWindow) {
-        if (windowApi.narrow(id)) return
-      } else if (id) {
-        void windowApi.around(id)
-        return
-      }
-    } else if (!current.located) {
-      current.located = true
-    }
-    const initial = far ? goal + (request.align === 'start' ? 24 : 36) : undefined
-    // 每帧按目标元素当前的位置算落点：窗口接续会让行重排，元素也可能被 React 换成新节点。
-    scroll.animateTo({
-      token: request.token,
-      getGoal: () => {
-        const live = targetElement(box, request.target)
-        const next = live && live.isConnected ? goalOf(box, live, request.align) : goal
-        return next
-      },
-      maxMs: JUMP_MS + 80,
-      ...(initial !== undefined ? { initial } : {}),
-    })
-    if (request.target.highlight === true) markJumpTarget(el)
-    // 只在这次请求、窗口与滚动区都就绪时推进；窗口变化靠 conversation.messages 触发重跑。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request, box, scroll, conversation.messages, windowApi])
-}
-
-/**
  * 只读视图的窗口：消息都在内存里，窗口只是挂载的一段。
  * 操作接口与 store 版一致，MessageList 与跳转不用区分来源。
  */
@@ -326,15 +235,6 @@ export function useLocalWindow(options: {
             side === 'start' ? [Math.min(end, start + count), end] : [start, Math.max(start, end - count)]
           return next[0] === start && next[1] === end ? [start, end] : next
         })
-      },
-      narrow: (messageId) => {
-        const at = all.findIndex((message) => message.id === messageId)
-        if (at < 0 || at < range[0] || at >= range[1]) return false
-        const start = Math.max(range[0], at - JUMP_ROWS_ABOVE)
-        const end = Math.min(range[1], at + JUMP_ROWS_BELOW + 1)
-        if (start === range[0] && end === range[1]) return false
-        setRange([start, end])
-        return true
       },
     }
   }, [all, range])

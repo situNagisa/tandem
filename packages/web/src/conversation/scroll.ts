@@ -47,6 +47,8 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   private spring: SpringRun | null = null
   private jump: (ScrollWriteOptions & { from: number; at: number }) | null = null
   private anchor = new ScrollAnchor({ box: () => this.box, write: (top) => this.write(top) })
+  /** 打开会话总是线尾一页，所以先按线尾处理；视图随后按窗口两端标记校正。 */
+  private tail = true
   private intent: 'up' | 'down' | null = null
 
   private unobserve: (() => void) | null = null
@@ -99,15 +101,17 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.abandonJump()
     this.settleFrames = 0
     this.setState({ kind: 'settling' })
-    this.applyAnchoring()
     this.writeBottom()
     this.schedule()
+  }
+
+  setTail(tail: boolean): void {
+    this.tail = tail
   }
 
   follow(opts?: { smooth?: boolean }): void {
     this.anchor.release()
     this.abandonJump()
-    this.applyAnchoring()
     if (!this.box) return
     const to = maxTop(this.sample())
     if (opts?.smooth === true && Math.abs(to - this.box.scrollTop) > 1) {
@@ -130,7 +134,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     const from = opts.initial !== undefined ? opts.initial : this.box.scrollTop
     if (opts.initial !== undefined) this.writeJump(from)
     this.setState({ kind: 'jumping' })
-    this.applyAnchoring()
     this.jump = { ...opts, from: this.box.scrollTop, at: performance.now() }
     this.schedule()
   }
@@ -140,7 +143,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     if (!jump) return
     this.jump = null
     this.setState({ kind: 'detached' })
-    this.applyAnchoring()
+    this.anchor.capture()
     this.emitJumpEnd(jump.token)
   }
 
@@ -214,12 +217,10 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
       this.anchor.capture()
       if (this.jump) {
         this.cancelJump()
-      } else if (atBottom(sample) && this.intent === 'down') {
+      } else if (this.tail && atBottom(sample) && this.intent === 'down') {
         this.setState({ kind: 'following' })
-        this.applyAnchoring()
       } else {
         this.setState({ kind: 'detached' })
-        this.applyAnchoring()
         this.anchor.refreshLater(() => this.state.kind === 'detached')
       }
     }
@@ -233,7 +234,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.anchor.release()
     this.spring = null
     this.setState({ kind: 'detached' })
-    this.applyAnchoring()
     this.anchor.refreshLater(() => this.state.kind === 'detached')
     this.updateButton()
   }
@@ -250,8 +250,10 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
       this.settleFrames = 0
       this.schedule()
     } else if (this.state.kind === 'detached') {
-      if (this.anchor.active()) this.anchor.compensateNow()
-      this.anchor.refreshLater(() => this.state.kind === 'detached')
+      // 阅读时由这里的首行对齐保持位置：上方内容变成真实高度、接续插入、远端收回
+      // 都在绘制前补回，视口里的内容不动。
+      if (this.anchor.hasAnchor()) this.anchor.compensateNow()
+      else this.anchor.capture()
     }
   }
 
@@ -302,12 +304,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     const box = this.box
     if (!box) return { top: 0, height: 0, client: 0 }
     return { top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight }
-  }
-
-  private applyAnchoring(): void {
-    const box = this.box
-    if (!box) return
-    box.style.overflowAnchor = this.state.kind === 'detached' ? 'auto' : 'none'
   }
 
   private setState(next: ScrollState): void {
@@ -377,7 +373,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
         this.jump = null
         this.writeJump(goal)
         this.setState({ kind: 'detached' })
-        this.applyAnchoring()
         this.emitJumpEnd(jump.token)
         this.anchor.capture()
       } else {
@@ -387,7 +382,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     } else if (this.state.kind === 'settling') {
       if (heightChanged) this.settleFrames = 0
       else this.settleFrames += 1
-      if (this.settleFrames >= 2 && atBottom(this.sample())) this.setState({ kind: 'following' })
+      if (this.settleFrames >= 2 && this.tail && atBottom(this.sample())) this.setState({ kind: 'following' })
     }
     const anchoring = this.anchor.onFrame(heightChanged)
     if (this.jump || this.spring || this.state.kind === 'settling' || anchoring) this.schedule()
