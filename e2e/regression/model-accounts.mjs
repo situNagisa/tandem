@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281, 282]
+export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281, 282, 320, 321, 322, 323, 324, 325]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -2106,5 +2106,414 @@ desktop('[MODEL-17] 用上限未知的模型发消息 → 对话里出现错误�
           () => undefined,
         )
       }
+
     })
+
+// ---------- MODEL-5/6：上下文长度列 ----------
+
+/** 模型菜单当前行 / 会话信息里显示 token 数时可接受的写法。 */
+function tokenTexts(n) {
+  const out = new Set([String(n), String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')])
+  if (n >= 1_000_000) {
+    out.add(`${n / 1_000_000}M`)
+    out.add(`${n / 1_000_000}m`)
+    out.add(`${(n / 1_000_000).toFixed(2)}m`)
+  } else if (n >= 1000) {
+    out.add(`${n / 1000}k`)
+    out.add(`${n / 1000}K`)
+    out.add(`${(n / 1000).toFixed(1)}k`)
+  }
+  return [...out]
+}
+
+function showsTokens(text, n) {
+  return tokenTexts(n).some((value) => String(text ?? '').includes(value))
+}
+
+/** 模型菜单当前模型那一行的文字（含隐藏的 tooltip 文本）。 */
+async function readSelectedModelRow(page) {
+  await page.locator('button[aria-label^="选择模型"]').first().click()
+  const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+  await menu.waitFor()
+  const row = menu.locator('[role="menuitem"][data-selected]').first()
+  await row.waitFor({ timeout: 10_000 })
+  const text = await row.evaluate((el) => el.textContent ?? '')
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+  return text
+}
+
+/** 右栏上下文卡（会话信息）。 */
+async function readContextCard(page) {
+  if (!(await page.locator('[data-group]').count())) {
+    await page.getByRole('button', { name: '切换信息面板' }).first().click()
+  }
+  const card = page.locator('[data-group="context"] [data-context-card]').first()
+  await card.waitFor({ state: 'visible', timeout: 15_000 })
+  return card
+}
+
+desktop('[MODEL-5] 「模型价格」页有「上下文长度」列：有值显示数值，没有显示「—」', async (page) => {
+  const table = await api(base, token, '/api/model-prices')
+  const targetVendor =
+    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
+  try {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({
+        models: [
+          ...targetVendor.models,
+          { model: 'e2e-ctx-window-model', input: 9, output: 9, contextWindow: 1000000 },
+          { model: 'e2e-no-ctx-window-model', input: 8, output: 8 },
+        ],
+      }),
+    })
+    const dialog = await openModelPrices(page)
+    const content = dialog.locator('[data-settings-page-content]').first()
+    await content.waitFor({ state: 'visible', timeout: 10_000 })
+    const text = await content.innerText()
+    assert.ok(text.includes('上下文长度'), `「模型价格」没有列出「上下文长度」列：${text.slice(0, 400)}`)
+
+    const withContext = await modelRowText(content, /e2e-ctx-window-model/)
+    assert.ok(withContext, '「模型价格」里没有 e2e-ctx-window-model 这一行')
+    assert.ok(showsTokens(withContext, 1_000_000), `有上下文长度的模型没有显示数值：${withContext}`)
+    const withoutContext = await modelRowText(content, /e2e-no-ctx-window-model/)
+    assert.ok(withoutContext, '「模型价格」里没有 e2e-no-ctx-window-model 这一行')
+    assert.match(withoutContext, /—/, `没有上下文长度的模型没有显示「—」：${withoutContext}`)
+    await closeSettings(page)
+  } finally {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ models: targetVendor.models }),
+    }).catch(() => undefined)
+  }
+})
+
+// ---------- MODEL-24：分组编辑里的上下文长度 ----------
+
+async function openContextEditor(page) {
+  const dialog = await openSettings(page, '账号与模型', 'desktop')
+  const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
+  await accountRow.waitFor({ timeout: 10_000 })
+  if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+  const opened = await openGroupLimitEditor(page, dialog, 'g-context-a', '上下文编辑')
+  const input = opened.editor.locator('input[aria-label="claude-sonnet-5-5 的上下文长度"]').first()
+  return { dialog, ...opened, input }
+}
+
+desktop('[MODEL-24] 分组编辑里每个模型有上下文长度输入：没填时占位官方值或「未知」，保存后重开仍在', async (page) => {
+  // 官方值由测试自己写进官方模型表（不用快照里的具体数字）。
+  const official = 555000
+  const table = await api(base, token, '/api/model-prices')
+  const targetVendor =
+    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
+  try {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({
+        models: [
+          ...targetVendor.models.filter((item) => item.model !== 'claude-sonnet-5-5'),
+          { model: 'claude-sonnet-5-5', input: 3, output: 15, contextWindow: official },
+        ],
+      }),
+    })
+    const info = await api(
+      base,
+      token,
+      '/api/models/capabilities?profileId=p-limit&groupId=g-context-a&model=claude-sonnet-5-5',
+    )
+    assert.equal(
+      info.officialContextWindow,
+      official,
+      `官方模型表里没有写入 claude-sonnet-5-5 的上下文长度：${JSON.stringify(info)}`,
+    )
+
+    const opened = await openContextEditor(page)
+    await opened.input.waitFor({ state: 'visible', timeout: 5_000 })
+    const placeholder = await opened.input.getAttribute('placeholder')
+    assert.ok(
+      showsTokens(placeholder, official),
+      `没填时占位不是官方值（官方 ${official}）：${placeholder}`,
+    )
+    await opened.input.fill('300000')
+    await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
+    await opened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
+
+    const saved = (await api(wsBase, token, '/api/workstation/profiles')).profiles
+      .find((item) => item.id === 'p-limit')
+      ?.groups?.find((item) => item.id === 'g-context-a')
+    assert.equal(
+      saved?.modelCapabilities?.['claude-sonnet-5-5']?.contextWindow,
+      300000,
+      '保存分组没有写入上下文长度',
+    )
+
+    const reopened = await openGroupLimitEditor(page, opened.dialog, 'g-context-a', '上下文编辑')
+    const reopenedInput = reopened.editor
+      .locator('input[aria-label="claude-sonnet-5-5 的上下文长度"]')
+      .first()
+    await reopenedInput.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.equal(await reopenedInput.inputValue(), '300000', '重开分组编辑没有回显上下文长度')
+    await reopened.editor.getByRole('button', { name: '取消', exact: true }).click()
+    await reopened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
+    await closeSettings(page)
+  } finally {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ models: targetVendor.models }),
+    }).catch(() => undefined)
+  }
+
+  // 官方也没有的模型：占位显示「未知」。用运行期新建的专用账号/分组，不碰别的用例。
+  const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: '上下文未知编辑账号',
+      kind: 'openai-compatible',
+      baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+      apiKey: 'reg-key-ctx-unknown-edit',
+      models: ['e2e-ctx-unknown-edit'],
+      defaultModel: 'e2e-ctx-unknown-edit',
+      groups: [
+        {
+          name: '未知上下文分组',
+          apiKey: 'reg-key-ctx-unknown-edit-group',
+          models: ['e2e-ctx-unknown-edit'],
+          defaultModel: 'e2e-ctx-unknown-edit',
+        },
+      ],
+    }),
+  })
+  try {
+    const groupId = unknownProfile.groups?.[0]?.id
+    assert.ok(groupId, '运行期账号没有建出分组')
+    const dialog = await openSettings(page, '账号与模型', 'desktop')
+    const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '上下文未知编辑账号' }).first()
+    await accountRow.waitFor({ timeout: 10_000 })
+    if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+    const openedUnknown = await openGroupLimitEditor(page, dialog, groupId, '未知上下文分组')
+    const unknownInput = openedUnknown.editor
+      .locator('input[aria-label="e2e-ctx-unknown-edit 的上下文长度"]')
+      .first()
+    await unknownInput.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.equal(
+      await unknownInput.getAttribute('placeholder'),
+      '未知',
+      '官方也没有时占位没有显示「未知」',
+    )
+    await openedUnknown.editor.getByRole('button', { name: '取消', exact: true }).click()
+    await openedUnknown.editor.waitFor({ state: 'hidden', timeout: 5_000 })
+    await closeSettings(page)
+  } finally {
+    await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
+      () => undefined,
+    )
+  }
+})
+
+// ---------- MODEL-23：上下文长度未知 ----------
+
+desktop('[MODEL-23] 用上下文长度未知的模型发消息：错误行包含模型名、上游没有收到请求，菜单与会话信息显示「未知」', async (page) => {
+  // 待实现者提供：模型菜单当前行与会话信息（右栏上下文卡）里上下文长度未知时显示「未知」。
+  // 输出上限显式给出，本轮只因上下文长度未知而失败。
+  const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: '上下文未知发送账号',
+      kind: 'openai-compatible',
+      baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+      apiKey: 'reg-key-ctx-unknown-send',
+      models: ['e2e-ctx-unknown-send'],
+      defaultModel: 'e2e-ctx-unknown-send',
+      modelCapabilities: { 'e2e-ctx-unknown-send': { maxOutputTokens: 64000 } },
+    }),
+  })
+  try {
+    const created = await api(base, token, '/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        cwd: repo,
+        profileId: unknownProfile.id,
+        model: 'e2e-ctx-unknown-send',
+        title: '上下文未知发送',
+      }),
+    })
+    await gotoSession(page, created.id)
+    await waitModelReady(page)
+    const seenBefore = provider.seenUserTexts.length
+    const box = page.locator('[aria-label="消息输入框"]').first()
+    await box.fill('[#unknown-context] 请回答')
+    await box.press('Enter')
+    const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
+    await capsule.waitFor({ state: 'visible', timeout: 30_000 })
+    await waitUntil(
+      '错误行写明模型名',
+      async () => (await capsule.innerText().catch(() => '')).includes('e2e-ctx-unknown-send'),
+      15_000,
+    )
+    await waitUntil(
+      '回合结束',
+      async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
+      15_000,
+    )
+    assert.equal(
+      provider.seenUserTexts.slice(seenBefore).some((text) => text.includes('[#unknown-context]')),
+      false,
+      '上下文长度未知时仍向上游发了请求',
+    )
+    const menuText = await readSelectedModelRow(page)
+    assert.match(menuText, /未知/, `上下文长度未知时模型菜单没有显示「未知」：${menuText}`)
+    const card = await readContextCard(page)
+    assert.match(await card.innerText(), /未知/, '上下文长度未知时会话信息没有显示「未知」')
+  } finally {
+    await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
+      () => undefined,
+    )
+  }
+})
+
+// ---------- MODEL-25：同一个值 ----------
+
+desktop('[MODEL-25] 模型菜单、会话信息、上下文占用的分母显示同一个上下文长度', async (page) => {
+  await openSession(page, 'ctx-same')
+  await waitModelReady(page)
+  const box = page.locator('[aria-label="消息输入框"]').first()
+  await box.fill('[#ctx-same] 显示上下文长度')
+  await box.press('Enter')
+  await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+
+  const info = await api(
+    base,
+    token,
+    '/api/models/capabilities?profileId=p-limit&groupId=g-context-b&model=claude-sonnet-5-5',
+  )
+  const breakdown = await api(base, token, '/api/sessions/ctx-same/context')
+  assert.ok(info.contextWindow, '能力接口没有给出上下文长度')
+  assert.equal(breakdown.contextWindow, info.contextWindow, '占用分母与能力接口的值不同')
+
+  await waitUntil(
+    '上下文卡显示同一个值',
+    async () => showsTokens(await (await readContextCard(page)).innerText(), info.contextWindow),
+    15_000,
+  )
+  await waitUntil(
+    '模型菜单显示同一个值',
+    async () => showsTokens(await readSelectedModelRow(page), info.contextWindow),
+    15_000,
+  )
+  const menuText = await readSelectedModelRow(page)
+  const cardText = await (await readContextCard(page)).innerText()
+  assert.ok(showsTokens(menuText, info.contextWindow), `模型菜单的上下文长度与接口不同：${menuText}`)
+  assert.ok(showsTokens(cardText, info.contextWindow), `会话信息的上下文长度与接口不同：${cardText}`)
+})
+
+// ---------- MODEL-26：只用 200K ----------
+
+desktop('[MODEL-26] 超过 200K 的模型可以选择只用 200K，选了之后占用分母变 200K；不超过的没有这个选择', async (page) => {
+  // 待实现者提供：模型菜单「上下文」子菜单的两个选择命名为「跟随模型」与「只用 200K」。
+  await openSession(page, 'ctx-long')
+  await waitModelReady(page)
+  const box = page.locator('[aria-label="消息输入框"]').first()
+  await box.fill('[#ctx-long] 显示上下文长度')
+  await box.press('Enter')
+  await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+
+  await page.locator('button[aria-label^="选择模型"]').first().click()
+  const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+  await menu.waitFor()
+  const trigger = menu.getByRole('menuitem', { name: /上下文/ }).first()
+  assert.equal(await trigger.count(), 1, `超过 200K 的模型缺少上下文选择：${await menu.innerText()}`)
+  await trigger.hover()
+  const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
+  await submenu.waitFor({ state: 'visible', timeout: 5_000 })
+  assert.equal(
+    await submenu.getByRole('menuitemradio', { name: /跟随模型/ }).count(),
+    1,
+    '上下文选择缺少「跟随模型」',
+  )
+  assert.equal(
+    await submenu.getByRole('menuitemradio', { name: /只用 200K/ }).count(),
+    1,
+    `上下文选择缺少「只用 200K」：${await submenu.innerText()}`,
+  )
+  assert.equal(await submenu.getByRole('menuitemradio', { name: '1M' }).count(), 0, '不应再有 1M 的选择')
+  await submenu.getByRole('menuitemradio', { name: /只用 200K/ }).click()
+  await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+
+  const stored = await api(base, token, '/api/sessions/ctx-long')
+  assert.equal(stored.longContext, false, '选只用 200K 没有写入会话')
+  const breakdown = await api(base, token, '/api/sessions/ctx-long/context')
+  assert.equal(breakdown.contextWindow, 200_000, '选了只用 200K 后占用分母不是 200K')
+  await waitUntil(
+    '上下文卡分母变成 200K',
+    async () => showsTokens(await (await readContextCard(page)).innerText(), 200_000),
+    15_000,
+  )
+
+  // 不超过 200K 的模型没有这个选择。
+  await openSession(page, 'ctx-short')
+  await waitModelReady(page)
+  await page.locator('button[aria-label^="选择模型"]').first().click()
+  const shortMenu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+  await shortMenu.waitFor()
+  assert.equal(
+    await shortMenu.getByRole('menuitem', { name: /上下文/ }).count(),
+    0,
+    '不超过 200K 的模型不应出现上下文选择',
+  )
+  await page.keyboard.press('Escape')
+  await shortMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+})
+
+desktop('[MODEL-26] 有分段价的模型在「只用 200K」旁显示阈值', async (page) => {
+  const table = await api(base, token, '/api/model-prices')
+  const targetVendor =
+    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
+  try {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({
+        models: [
+          ...targetVendor.models,
+          {
+            model: 'e2e-ctx-threshold-model',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 64000,
+            contextWindow: 1000000,
+            longPrompt: { threshold: 150000, rates: { input: 2, output: 8 } },
+          },
+        ],
+      }),
+    })
+    const info = await api(
+      base,
+      token,
+      '/api/models/capabilities?profileId=p-limit&groupId=g-context-threshold&model=e2e-ctx-threshold-model',
+    )
+    assert.equal(info.longContext?.threshold, 150000, '能力接口没有给出分段价阈值')
+
+    await openSession(page, 'ctx-threshold')
+    await waitModelReady(page)
+    await page.locator('button[aria-label^="选择模型"]').first().click()
+    const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+    await menu.waitFor()
+    const trigger = menu.getByRole('menuitem', { name: /上下文/ }).first()
+    await trigger.waitFor({ timeout: 10_000 })
+    await trigger.hover()
+    const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
+    await submenu.waitFor({ state: 'visible', timeout: 5_000 })
+    const text = await submenu.innerText()
+    assert.ok(
+      showsTokens(text, 150000),
+      `上下文选择旁没有显示分段价阈值：${text}`,
+    )
+    await page.keyboard.press('Escape')
+  } finally {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ models: targetVendor.models }),
+    }).catch(() => undefined)
+  }
+})
 }

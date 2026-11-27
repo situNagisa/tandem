@@ -987,6 +987,51 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           defaultModel: 'claude-sonnet-5-5',
           modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
         },
+        {
+          // MODEL-24：分组编辑里填上下文长度；没填时占位显示官方值（官方的 Anthropic 型号由快照给出）。
+          id: 'g-context-a',
+          name: '上下文编辑',
+          apiKey: 'reg-key-context-a',
+          models: ['claude-sonnet-5-5'],
+          defaultModel: 'claude-sonnet-5-5',
+          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
+        },
+        {
+          // MODEL-25：模型菜单、会话信息与上下文占用的分母显示同一个分组设置值。
+          id: 'g-context-b',
+          name: '上下文展示',
+          apiKey: 'reg-key-context-b',
+          models: ['claude-sonnet-5-5'],
+          defaultModel: 'claude-sonnet-5-5',
+          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000, contextWindow: 300000 } },
+        },
+        {
+          // MODEL-26：超过 200K 的模型可以选只用 200K。
+          id: 'g-context-long',
+          name: '上下文 1M',
+          apiKey: 'reg-key-context-long',
+          models: ['claude-sonnet-5-5'],
+          defaultModel: 'claude-sonnet-5-5',
+          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000, contextWindow: 1000000 } },
+        },
+        {
+          // MODEL-26：不超过 200K 的模型没有「只用 200K」的选择。
+          id: 'g-context-short',
+          name: '上下文 200K',
+          apiKey: 'reg-key-context-short',
+          models: ['claude-sonnet-4-5'],
+          defaultModel: 'claude-sonnet-4-5',
+          modelCapabilities: { 'claude-sonnet-4-5': { maxOutputTokens: 64000, contextWindow: 200000 } },
+        },
+        {
+          // MODEL-26：有分段价的模型在选择旁显示阈值（分段价由用例通过 /api/model-prices 写入）。
+          id: 'g-context-threshold',
+          name: '上下文分段价',
+          apiKey: 'reg-key-context-threshold',
+          models: ['e2e-ctx-threshold-model'],
+          defaultModel: 'e2e-ctx-threshold-model',
+          modelCapabilities: { 'e2e-ctx-threshold-model': { maxOutputTokens: 64000, contextWindow: 1000000 } },
+        },
       ],
       createdAt: Date.now() - 26_800,
     },
@@ -995,10 +1040,15 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
   // MODEL-17：官方模型表里没有最大输出的模型名（夹具造的 mock-* / route-* 等）在账号与分组上
   // 显式写出输出上限，回归里的会话才能发送；已有的设置不动。
   const FIXTURE_MAX_OUTPUT_TOKENS = 64_000
+  // MODEL-23：表外模型名显式给出上下文长度；官方模型表里的 Anthropic 型号用它自己的值。
+  const FIXTURE_CONTEXT_WINDOW = 200_000
   const fillOutputLimits = (holder) => {
     const capabilities = (holder.modelCapabilities ??= {})
     for (const model of holder.models ?? []) {
       if (!capabilities[model]) capabilities[model] = { maxOutputTokens: FIXTURE_MAX_OUTPUT_TOKENS }
+      if (!/^claude-/.test(model) && capabilities[model].contextWindow === undefined) {
+        capabilities[model].contextWindow = FIXTURE_CONTEXT_WINDOW
+      }
     }
   }
   for (const profile of profiles) {
@@ -1331,6 +1381,44 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       message('ce1', 'user', '这道题先想一想'),
       message('ce2', 'assistant', '好的。', { model: 'claude-sonnet-5-5' }),
     ], { profileId: 'p-claude', groupId: undefined, model: 'claude-sonnet-5-5', effort: 'max', updatedAt: Date.now() - 985 }),
+    // MODEL-25：同一分组设置的上下文长度在模型菜单、会话信息与上下文占用里一致。
+    mk('ctx-same', '上下文长度一致会话', [
+      message('cs1', 'user', '看看上下文长度'),
+      message('cs2', 'assistant', '按同一个值显示。', { model: 'claude-sonnet-5-5' }),
+    ], {
+      profileId: 'p-limit',
+      groupId: 'g-context-b',
+      model: 'claude-sonnet-5-5',
+      updatedAt: Date.now() - 986,
+    }),
+    // MODEL-26：超过 200K 与不超过 200K 的两个会话；模型菜单据此决定是否给「只用 200K」。
+    mk('ctx-long', '上下文 1M 会话', [
+      message('cl1', 'user', '看看这个模型的上下文长度'),
+      message('cl2', 'assistant', '按 1M 显示。', { model: 'claude-sonnet-5-5' }),
+    ], {
+      profileId: 'p-limit',
+      groupId: 'g-context-long',
+      model: 'claude-sonnet-5-5',
+      updatedAt: Date.now() - 987,
+    }),
+    mk('ctx-short', '上下文 200K 会话', [
+      message('ct1', 'user', '看看这个模型的上下文长度'),
+      message('ct2', 'assistant', '按 200K 显示。', { model: 'claude-sonnet-4-5' }),
+    ], {
+      profileId: 'p-limit',
+      groupId: 'g-context-short',
+      model: 'claude-sonnet-4-5',
+      updatedAt: Date.now() - 988,
+    }),
+    mk('ctx-threshold', '上下文分段价会话', [
+      message('cth1', 'user', '看看这个模型的分段价'),
+      message('cth2', 'assistant', '按分段价显示。', { model: 'e2e-ctx-threshold-model' }),
+    ], {
+      profileId: 'p-limit',
+      groupId: 'g-context-threshold',
+      model: 'e2e-ctx-threshold-model',
+      updatedAt: Date.now() - 989,
+    }),
     // 1M 上下文：Sonnet 4.5 只有 200K，模型菜单不应出现上下文开关。
     mk('claude-45', 'Claude 4.5 会话', [
       message('c451', 'user', '看看这个文件'),

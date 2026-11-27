@@ -55,8 +55,8 @@ function loadPriceTable(): string {
               },
             ],
             models: [
-              { model: DISPLAY, input: 0.27, output: 1.1, maxOutputTokens: 64_000 },
-              { model: UPSTREAM, input: 2, output: 10, maxOutputTokens: 128_000 },
+              { model: DISPLAY, input: 0.27, output: 1.1, maxOutputTokens: 64_000, contextWindow: 128_000 },
+              { model: UPSTREAM, input: 2, output: 10, maxOutputTokens: 128_000, contextWindow: 1_000_000 },
             ],
           },
         ],
@@ -88,6 +88,8 @@ function mappingProfile(baseUrl: string, groupPatch: Record<string, unknown> = {
         keys: [{ id: 'k-map', apiKey: 'sk-group' }],
         models: [DISPLAY, 'deepseek-reasoner'],
         defaultModel: DISPLAY,
+        // 表外模型名：显式给出上下文长度（MODEL-23）。
+        modelCapabilities: { 'deepseek-reasoner': { contextWindow: 128_000 } },
         modelMap: { [DISPLAY]: UPSTREAM },
         ...groupPatch,
       } as unknown as StoredProfileGroup,
