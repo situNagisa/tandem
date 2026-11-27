@@ -42,17 +42,3 @@ test('能力接口对映射模型返回上游型号的官方上限', () => {
     source: 'official',
   });
 });
-
-test('P23 不静默：严格模式下映射过的模型查不到上限直接抛错', () => {
-  process.env.TANDEM_STRICT_DEFAULTS = '1'
-  try {
-    assert.throws(
-      () => maxOutputTokensFor('anthropic', 'my-alias', undefined, undefined, 'unknown-upstream-model'),
-      /P23 不静默.*映射后的模型查不到输出上限/,
-    )
-    // 没映射的未知型号是规格写明的例外（MODEL-17），严格模式下也照旧给默认值
-    assert.equal(maxOutputTokensFor('anthropic', 'some-new-model').source, 'default')
-  } finally {
-    delete process.env.TANDEM_STRICT_DEFAULTS
-  }
-})

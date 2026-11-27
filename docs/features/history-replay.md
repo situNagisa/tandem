@@ -1,7 +1,5 @@
 # 回复原样回传
 
-> 更新：2026-11-27。各上游规则见文内链接；设计原则见 [design.md](../design.md) 的 P23（不静默）。
-
 > 规格：[product/features/history-replay.md](../../product/features/history-replay.md)（CONV-22…25）
 
 模型回复里除了看得见的文字，还有上游要求在后续请求中带回的内容：Anthropic 的思考签名与加密思考块（`redacted_thinking`）、DeepSeek 的推理过程文本、Gemini 3 随函数调用下发的思考签名。带不回去，工具循环和后续轮次里模型会丢掉前面的推理，部分上游直接返回 400。

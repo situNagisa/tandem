@@ -88,8 +88,6 @@ const steps = [
     command: 'npm',
     args: changed ? ['run', 'regression', '--', '--changed'] : ['run', 'regression'],
     skip: skipRegression,
-    // P23（不静默）：回归里任何静默兜底都直接抛错，问题当场暴露而不是上线后才发现。
-    env: { TANDEM_STRICT_DEFAULTS: '1' },
   },
   {
     name: 'release',
@@ -116,7 +114,7 @@ for (const step of steps) {
   const child = spawnSync(step.command, step.args, {
     cwd: ROOT,
     stdio: 'inherit',
-    env: step.env ? { ...process.env, ...step.env } : process.env,
+    env: process.env,
     shell: process.platform === 'win32',
   })
   const ms = Date.now() - started

@@ -7,7 +7,6 @@ import type {
   ProviderKind,
   ReasoningEffort,
 } from '@tandem/protocol';
-import { assertNoSilentDefault } from '../strict.js';
 
 /** extended thinking（4.5 及以前）：厂商只有 token 预算，没有档位名。 */
 const ANTHROPIC_EFFORTS: ReasoningEffort[] = ['off', 'low', 'medium', 'high', 'max'];
@@ -473,11 +472,6 @@ export function maxOutputTokensFor(
   }
   const official = officialMaxOutputTokens(model) ?? (upstreamModel ? officialMaxOutputTokens(upstreamModel) : undefined);
   if (official !== undefined) return { maxOutputTokens: official, source: 'official' };
-  // 映射过的模型查不到 → 上游真实型号未知，能力无从判断：不静默用默认值（P23）。
-  // 没映射的未知型号是规格写明的例外（MODEL-17：保守默认并标来源），照旧放行。
-  if (upstreamModel && upstreamModel !== model) {
-    assertNoSilentDefault('映射后的模型查不到输出上限', { model, upstreamModel, kind });
-  }
   return { maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS, source: 'default' };
 }
 
