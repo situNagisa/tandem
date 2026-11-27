@@ -8,7 +8,9 @@
  * setter、scrollTo / scrollBy / scrollIntoView，rAF 逐帧采样，PerformanceObserver(longtask)），
  * 不读实现内部对象。计时类断言每个场景跑 3 次取最好的一次；位置类断言每次都成立。
  *
- * 种子：`varied`（60 轮，全在首屏快照里）、`varied-huge`（300 轮，早期轮不在快照里）。
+ * 种子：`varied`（30 轮、188 条消息，全在首屏快照里）、`varied-huge`（300 轮，早期轮不在快照里）。
+ * [CONV-30] 的每次尝试重新打开会话并展开工具卡与思考块（用户读过这段会话的状态），
+ * 否则浏览器会把上一次强制渲染的布局缓存下来，测不到首跳的开销。
  * 视口 1440×900。
  */
 import assert from 'node:assert/strict'
@@ -34,6 +36,8 @@ async function openJumpSession(page, openSession, id, total) {
     total,
     { timeout: 25_000 },
   )
+  // 首次挂载会异步给代码块上高亮：等它落定，避免把初始渲染算进跳转的帧。
+  await page.waitForTimeout(700)
 }
 
 /** 插桩：程序写 scrollTop、滚轮、pointerdown、每帧位置与视口内的轮。只装一次。 */
@@ -351,7 +355,10 @@ async function jumpStats(page, name) {
     const click = clicks[clicks.length - 1] ?? probe.pointerdowns[0]
     if (!click) return { missing: '没有 pointerdown（计时起点）' }
     const before = [...probe.frames].reverse().find((frame) => frame.t <= click.t) ?? probe.frames[0]
-    const during = probe.frames.filter((frame) => frame.t >= click.t && frame.t <= last.t + 2)
+    const after = probe.frames.find((frame) => frame.t > last.t) ?? null
+    const during = probe.frames.filter((frame) => frame.t >= click.t && frame.t <= (after?.t ?? last.t + 2))
+    if (before && during[0] !== before) during.unshift(before)
+    if (after && during[during.length - 1] !== after) during.push(after)
     let longest = 0
     let longestAt = 0
     for (let i = 1; i < during.length; i++) {
@@ -562,14 +569,14 @@ export function register(checks, ctx) {
   // 已加载的目标（varied）里用于落点比较的轮：远的、近的、行很矮的、行很高的。
   // 都在最后一屏之前，目标之后的内容超过一屏（不会因为滚到底而被夹住）。
   const LAND_TARGETS = [
-    { id: 'v6u', label: '远的轮（第 6 轮）' },
-    { id: 'v49u', label: '近的轮（第 49 轮，行 337px）' },
-    { id: 'v50u', label: '行很矮的轮（第 50 轮，行 75px）' },
-    { id: 'v52u', label: '行很高的轮（第 52 轮，行 570px）' },
+    { id: 'v15u', label: '远的轮（第 15 轮）' },
+    { id: 'v30u', label: '近的轮（第 30 轮，最后一轮）' },
+    { id: 'v20u', label: '行很矮的轮（第 20 轮，行 75px）' },
+    { id: 'v12u', label: '行很高的轮（第 12 轮，行 570px）' },
   ]
 
   check('[CONV-28] 跳到一轮：落点贴顶、不同轮相差 ≤2px、轮次图与会话图相同、到位后不回弹', async (page) => {
-    await openJumpSession(page, openSession, 'varied', 60)
+    await openJumpSession(page, openSession, 'varied', 30)
     await installProbe(page, '__j28')
     // 收集所有不满足项，一次报出来（单条断言只能看到第一处）。
     const problems = []
@@ -627,9 +634,9 @@ export function register(checks, ctx) {
     // 到位后向上滚：上方的行这时才渲染出真实高度；无滚轮输入的相邻两帧之间，同一行位置变化 ≤2px。
     await page.mouse.move(8, 8)
     await page.waitForTimeout(200)
-    await resetProbe(page, '__j28', { watchIds: ['v52u'] })
-    await clickRailTurn(page, 52)
-    await landedTurn(page, '__j28', 'v52u')
+    await resetProbe(page, '__j28', { watchIds: ['v22u'] })
+    await clickRailTurn(page, 22)
+    await landedTurn(page, '__j28', 'v22u')
     const from = await page.evaluate(() => performance.now())
     const box = await page.locator(CHAT).boundingBox()
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -654,7 +661,7 @@ export function register(checks, ctx) {
   // 高亮标记沿用现有回归里约定的 `.msg-jump-hit`（当前实现只有「跳转后不应有高亮」的断言，
   // 跳到消息时的短暂高亮还没有出现）；用例需要这个类出现在目标消息行上并在短时间内消失。
   check('[CONV-29] 跳到一条消息：停在对话区中间，并出现短暂高亮', async (page) => {
-    await openJumpSession(page, openSession, 'varied', 60)
+    await openJumpSession(page, openSession, 'varied', 30)
     await installProbe(page, '__j29')
     await page.keyboard.press('Control+k')
     const input = page.getByRole('textbox', { name: '搜索会话、命令与设置' })
@@ -665,7 +672,7 @@ export function register(checks, ctx) {
     await resetProbe(page, '__j29')
     await hit.click()
     // 跳到 v31a：轮次大纲外的一条消息，落点居中。
-    const target = 'v31a'
+    const target = 'v30a1'
     await page.locator(`[data-message-id="${target}"]`).waitFor({ state: 'attached', timeout: 20_000 })
     await waitSettled(page, '__j29')
     const centered = await page.evaluate((id) => {
@@ -732,74 +739,88 @@ export function register(checks, ctx) {
   })
 
   check('[CONV-30] 跳转过程：已加载的目标 ≤400ms、最长帧 ≤50ms（4 倍节流 ≤200ms）、单调且无空白', async (page) => {
-    await openJumpSession(page, openSession, 'varied', 60)
-    await installProbe(page, '__j30')
     const attempts = 3
     const scenarios = [
-      { id: 'v59u', label: '近（一屏半以内）', throttle: 1 },
-      { id: 'v6u', label: '远', throttle: 1 },
-      { id: 'v59u', label: '近（一屏半以内）', throttle: 4 },
-      { id: 'v6u', label: '远', throttle: 4 },
+      { id: 'v30u', label: '近（一屏半以内）', throttle: 1 },
+      { id: 'v15u', label: '远', throttle: 1 },
+      { id: 'v30u', label: '近（一屏半以内）', throttle: 4 },
+      { id: 'v15u', label: '远', throttle: 4 },
     ]
+    // 用户读过这段会话的状态：工具卡与思考块展开，几百行的工具输出在 DOM 里。
+    // 每次尝试都重新打开会话：浏览器会把上一次强制渲染过的行的布局缓存起来，
+    // 同一会话里连点同一个目标测不到首跳的布局开销。
+    const fresh = async () => {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.locator('[aria-label="消息输入框"], button:has-text("新会话")').first().waitFor({ timeout: 25_000 })
+      await openJumpSession(page, openSession, 'varied', 30)
+      await page.evaluate(() => {
+        for (const button of document.querySelectorAll('.chat-scroll button.tool-row')) button.click()
+      })
+      await page.waitForTimeout(1200)
+      await installProbe(page, '__j30')
+    }
+    const problems = []
     for (const scenario of scenarios) {
       const results = []
       const cdp = scenario.throttle > 1 ? await page.context().newCDPSession(page) : null
       try {
-        if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: scenario.throttle })
+        if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {})
         for (let attempt = 1; attempt <= attempts; attempt++) {
+          await fresh()
+          if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: scenario.throttle })
           await resetToBottom(page)
           await resetProbe(page, '__j30')
           await clickRailTurn(page, turnNo(scenario.id))
           const landed = await landedTurn(page, '__j30', scenario.id)
           const stats = await jumpStats(page, '__j30')
-          assert.ok(!stats.missing, `${scenario.label} 第 ${attempt} 次：${stats.missing}`)
+          const label = `${scenario.label}${scenario.throttle > 1 ? '（4 倍节流）' : ''} 第 ${attempt} 次`
+          if (stats.missing) {
+            problems.push(`${label}：${stats.missing}`)
+            continue
+          }
           // 位置类断言：每次都成立。
-          assertLanding(landed, `${scenario.label} 第 ${attempt} 次`)
-          assert.ok(
-            stats.reverse <= 1,
-            `${scenario.label} 第 ${attempt} 次：途中 scrollTop 朝反方向移动了 ${stats.reverse.toFixed(1)}px（${JSON.stringify(stats.reverseAt)}）`,
-          )
-          assert.equal(
-            stats.blankFrames,
-            0,
-            `${scenario.label} 第 ${attempt} 次：途中 ${stats.blankFrames} 帧视口里没有消息内容（共 ${stats.frames} 帧）`,
-          )
+          if (landed.offset < LAND_MIN || landed.offset > LAND_MAX) {
+            problems.push(`${label}：落点 ${landed.offset.toFixed(1)}px，应在 ${LAND_MIN}–${LAND_MAX}px`)
+          }
+          if (stats.reverse > 1) {
+            problems.push(`${label}：途中 scrollTop 朝反方向移动了 ${stats.reverse.toFixed(1)}px（${JSON.stringify(stats.reverseAt)}）`)
+          }
+          if (stats.blankFrames > 0) {
+            problems.push(`${label}：途中 ${stats.blankFrames} 帧视口里没有消息内容（共 ${stats.frames} 帧）`)
+          }
           results.push(stats)
         }
       } finally {
         if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {})
       }
+      if (results.length === 0) continue
       const durations = results.map((item) => item.duration)
       const longest = results.map((item) => item.longest)
       const numbers = results
         .map((item, index) => `第${index + 1}次 ${item.duration.toFixed(0)}ms / 最长帧 ${item.longest.toFixed(0)}ms`)
         .join('，')
       if (scenario.throttle === 1) {
-        assert.ok(
-          Math.min(...durations) <= 400,
-          `${scenario.label}（不节流）：从 pointerdown 到最后一次写 scrollTop 三次都超过 400ms：${numbers}`,
-        )
-        assert.ok(
-          Math.min(...longest) <= 50,
-          `${scenario.label}（不节流）：途中最长帧三次都超过 50ms：${numbers}`,
-        )
-      } else {
-        assert.ok(
-          Math.min(...longest) <= 200,
-          `${scenario.label}（CPU ${scenario.throttle} 倍节流）：途中最长帧三次都超过 200ms：${numbers}`,
-        )
+        if (Math.min(...longest) > 50) {
+          problems.push(`${scenario.label}（不节流）：途中最长帧三次都超过 50ms：${numbers}`)
+        }
+        if (Math.min(...durations) > 400) {
+          problems.push(`${scenario.label}（不节流）：从 pointerdown 到最后一次写 scrollTop 三次都超过 400ms：${numbers}`)
+        }
+      } else if (Math.min(...longest) > 200) {
+        problems.push(`${scenario.label}（CPU ${scenario.throttle} 倍节流）：途中最长帧三次都超过 200ms：${numbers}`)
       }
     }
+    assert.equal(problems.length, 0, `跳转过程不满足 CONV-30：\n- ${problems.join('\n- ')}`)
   })
 
   check('[CONV-31] 跳转途中滚轮立即结束跳转；连点两个目标停在后一个', async (page) => {
-    await openJumpSession(page, openSession, 'varied', 60)
+    await openJumpSession(page, openSession, 'varied', 30)
     await installProbe(page, '__j31')
 
     // 途中滚轮：滚轮之后的下一帧起不再有程序写入，视口只按滚轮移动。
     await resetToBottom(page)
     await resetProbe(page, '__j31')
-    await clickRailTurn(page, 6)
+    await clickRailTurn(page, 8)
     await page.waitForTimeout(120)
     const box = await page.locator(CHAT).boundingBox()
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -839,15 +860,15 @@ export function register(checks, ctx) {
     // 连点两个目标：最终停在后一个（按 CONV-28 的落点），第一个的跳转不再产生写入。
     // 用会话图的两个节点：节点位置不随点击变化，80ms 内的第二次点击才点得准。
     await resetToBottom(page)
-    const first = await graphPoint(page, 'v45u')
-    const second = await graphPoint(page, 'v52u')
+    const first = await graphPoint(page, 'v21u')
+    const second = await graphPoint(page, 'v27u')
     assert.ok(first && second, `会话图里找不到两个目标节点（${JSON.stringify({ first, second })}）`)
-    await resetProbe(page, '__j31', { watchIds: ['v52u'] })
+    await resetProbe(page, '__j31', { watchIds: ['v27u'] })
     await page.mouse.click(first.x, first.y)
     await page.waitForTimeout(80)
     await page.mouse.click(second.x, second.y)
-    const landed = await landedTurn(page, '__j31', 'v52u')
-    assertLanding(landed, '连点两个目标后（后一个：第 52 轮）')
+    const landed = await landedTurn(page, '__j31', 'v27u')
+    assertLanding(landed, '连点两个目标后（后一个：第 27 轮）')
     const stats = await jumpStats(page, '__j31')
     assert.ok(!stats.missing, `连点两个目标：${stats.missing}`)
     // 停住后 600ms 内不再有写入：第一个目标的跳转已经被替换，不会再来纠正。
@@ -860,58 +881,100 @@ export function register(checks, ctx) {
     assert.equal(quiet.after, quiet.before, `停住后仍有 ${quiet.after - quiet.before} 次程序写 scrollTop（旧跳转没有结束）`)
   })
 
-  check('[CONV-32] 跳到未加载的轮：落点与已加载相同、≤600ms、途中没有空白帧', async (page) => {
-    await openJumpSession(page, openSession, 'varied-huge', 300)
-    await installProbe(page, '__j32')
-    // 三个都在首屏快照（尾部 200 条）之外；每次取到的片段离别的目标足够远，仍是未加载。
+  check('[CONV-32] 跳到未加载的轮：落点与已加载相同、≤600ms、最长帧 1×≤100ms / 4×≤400ms、无空白帧', async (page) => {
     const targets = ['v8u', 'v120u', 'v200u']
-    const results = []
-    for (const [index, target] of targets.entries()) {
-      // 这一次的目标必须仍未加载：上一次取到的片段可能盖住了别的目标。
-      assert.equal(
-        await page.locator(`[data-message-id="${target}"]`).count(),
-        0,
-        `${target} 已经加载，无法再测未加载的跳转${index === 0 ? '（首屏快照不应包含早期轮）' : ''}`,
-      )
-      await resetProbe(page, '__j32')
-      await clickRailTurn(page, turnNo(target))
-      const landed = await landedTurn(page, '__j32', target)
-      const stats = await jumpStats(page, '__j32')
-      assert.ok(!stats.missing, `第 ${turnNo(target)} 轮：${stats.missing}`)
-      assertLanding(landed, `未加载的第 ${turnNo(target)} 轮`)
-      assert.equal(
-        stats.blankFrames,
-        0,
-        `未加载的第 ${turnNo(target)} 轮：途中 ${stats.blankFrames} 帧既没有消息也没有占位（共 ${stats.frames} 帧）`,
-      )
-      results.push({ target, landed, stats })
+    const openSessionPage = async () => {
+      await openJumpSession(page, openSession, 'varied-huge', 300)
+      await installProbe(page, '__j32')
     }
-    const offsets = results.map((item) => item.landed.offset)
-    const spread = Math.max(...offsets) - Math.min(...offsets)
-    assert.ok(
-      spread <= LAND_SPREAD,
-      `未加载的轮落点相差 ${spread.toFixed(1)}px：${results.map((item) => `${item.target} ${item.landed.offset.toFixed(1)}px`).join('，')}`,
-    )
+    // 三个目标都在首屏快照（尾部 200 条）之外；每次取到的片段离别的目标足够远，仍是未加载。
+    const runUnloaded = async (rate) => {
+      const cdp = rate > 1 ? await page.context().newCDPSession(page) : null
+      const results = []
+      try {
+        if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate })
+        for (const [index, target] of targets.entries()) {
+          assert.equal(
+            await page.locator(`[data-message-id="${target}"]`).count(),
+            0,
+            `${target} 已经加载，无法再测未加载的跳转${index === 0 ? '（首屏快照不应包含早期轮）' : ''}`,
+          )
+          await resetProbe(page, '__j32')
+          await clickRailTurn(page, turnNo(target))
+          const landed = await landedTurn(page, '__j32', target)
+          const stats = await jumpStats(page, '__j32')
+          results.push({ target, landed, stats })
+        }
+      } finally {
+        if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {})
+      }
+      return results
+    }
+    const problems = []
+    const checkRun = (results, rate) => {
+      const suffix = rate > 1 ? '（CPU 4 倍节流）' : ''
+      for (const item of results) {
+        const label = `未加载的第 ${turnNo(item.target)} 轮${suffix}`
+        if (item.stats.missing) {
+          problems.push(`${label}：${item.stats.missing}`)
+          continue
+        }
+        if (item.landed.offset < LAND_MIN || item.landed.offset > LAND_MAX) {
+          problems.push(`${label}：落点 ${item.landed.offset.toFixed(1)}px，应在 ${LAND_MIN}–${LAND_MAX}px`)
+        }
+        if (item.stats.blankFrames > 0) {
+          problems.push(`${label}：途中 ${item.stats.blankFrames} 帧既没有消息也没有占位（共 ${item.stats.frames} 帧）`)
+        }
+      }
+      const offsets = results.filter((item) => !item.stats.missing).map((item) => item.landed.offset)
+      if (offsets.length > 1) {
+        const spread = Math.max(...offsets) - Math.min(...offsets)
+        if (spread > LAND_SPREAD) {
+          problems.push(`未加载的轮落点相差 ${spread.toFixed(1)}px：${offsets.map((value) => value.toFixed(1)).join('，')}`)
+        }
+      }
+    }
+    const numbersOf = (results) =>
+      results
+        .map((item) => `${item.target} ${item.stats.duration.toFixed(0)}ms / 最长帧 ${item.stats.longest.toFixed(0)}ms`)
+        .join('，')
+
+    await openSessionPage()
+    const fast = await runUnloaded(1)
+    checkRun(fast, 1)
+    const fastNumbers = numbersOf(fast)
+    if (Math.min(...fast.map((item) => item.stats.longest)) > 100) {
+      problems.push(`未加载的轮（不节流）：从 pointerdown 到停住的最长帧三次都超过 100ms：${fastNumbers}`)
+    }
+    if (Math.min(...fast.map((item) => item.stats.duration)) > 600) {
+      problems.push(`未加载的轮：从 pointerdown 到停住三次都超过 600ms：${fastNumbers}`)
+    }
+
     // 与已加载的轮相同：在同一会话里再跳一个已加载的尾部轮。
     await resetToBottom(page)
     await resetProbe(page, '__j32')
     await clickRailTurn(page, 280)
     const loaded = await landedTurn(page, '__j32', 'v280u')
-    assertLanding(loaded, '已加载的第 280 轮')
-    const withLoaded = [...offsets, loaded.offset]
+    if (loaded.offset < LAND_MIN || loaded.offset > LAND_MAX) {
+      problems.push(`已加载的第 280 轮：落点 ${loaded.offset.toFixed(1)}px，应在 ${LAND_MIN}–${LAND_MAX}px`)
+    }
+    const withLoaded = [...fast.filter((item) => !item.stats.missing).map((item) => item.landed.offset), loaded.offset]
     const mixedSpread = Math.max(...withLoaded) - Math.min(...withLoaded)
-    assert.ok(
-      mixedSpread <= LAND_SPREAD,
-      `未加载与已加载的落点相差 ${mixedSpread.toFixed(1)}px：${withLoaded.map((value) => value.toFixed(1)).join('，')}`,
-    )
-    const durations = results.map((item) => item.stats.duration)
-    const numbers = results
-      .map((item) => `${item.target} ${item.stats.duration.toFixed(0)}ms / 最长帧 ${item.stats.longest.toFixed(0)}ms`)
-      .join('，')
-    assert.ok(
-      Math.min(...durations) <= 600,
-      `未加载的轮：从 pointerdown 到停住三次都超过 600ms：${numbers}`,
-    )
+    if (mixedSpread > LAND_SPREAD) {
+      problems.push(`未加载与已加载的落点相差 ${mixedSpread.toFixed(1)}px：${withLoaded.map((value) => value.toFixed(1)).join('，')}`)
+    }
+
+    // 4 倍节流：重新打开会话（取到的片段被丢弃），三个目标又都未加载。
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.locator('[aria-label="消息输入框"], button:has-text("新会话")').first().waitFor({ timeout: 25_000 })
+    await openSessionPage()
+    const slow = await runUnloaded(4)
+    checkRun(slow, 4)
+    const slowNumbers = numbersOf(slow)
+    if (Math.min(...slow.map((item) => item.stats.longest)) > 400) {
+      problems.push(`未加载的轮（CPU 4 倍节流）：从 pointerdown 到停住的最长帧三次都超过 400ms：${slowNumbers}`)
+    }
+    assert.equal(problems.length, 0, `未加载的跳转不满足 CONV-32：\n- ${problems.join('\n- ')}`)
   })
 
   check('[CONV-33] 跳到早期的轮后只用滚轮滚到两端：自动接上、顺序连续、没有占位条', async (page) => {
@@ -951,7 +1014,7 @@ export function register(checks, ctx) {
           stalled = true
           break
         }
-        await page.mouse.wheel(0, direction * 200)
+        await page.mouse.wheel(0, direction * 600)
         count += 1
         if (i % 8 === 7) await page.waitForTimeout(140)
       }
