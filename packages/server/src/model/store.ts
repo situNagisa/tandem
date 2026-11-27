@@ -5,6 +5,8 @@ import path from 'node:path';
 import type { ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
 import { mergeVendorModels } from './merge.js';
 import { normalizeEntry, normalizeVendor } from './normalize.js';
+import { isValidModelName } from './parse/cells.js';
+import { dataFileProblem } from './validate.js';
 import { parseRules } from './rules.js';
 import { DEFAULT_VENDORS } from './seed.generated.js';
 
@@ -31,10 +33,10 @@ export function loadModelPrices(home: string): void {
   const file = priceFileFor(home);
   let notice: string | undefined;
   if (existsSync(file)) {
-    let data: { version?: unknown; vendors?: unknown } | undefined;
+    let data: { version?: unknown; vendors?: unknown; notice?: unknown } | undefined;
     let reason = '';
     try {
-      data = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; vendors?: unknown };
+      data = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; vendors?: unknown; notice?: unknown };
     } catch (err) {
       reason = `不是合法 JSON（${(err as Error).message}）`;
     }
@@ -42,22 +44,26 @@ export function loadModelPrices(home: string): void {
       const version = data && 'version' in data ? String(data.version) : '没有';
       reason = `格式版本为 ${version}，需要 ${VERSION}`;
     }
-    const vendors = reason
-      ? []
-      : (Array.isArray(data?.vendors) ? data!.vendors : [])
-          .map(normalizeVendor)
-          .filter((vendor): vendor is ModelPriceVendor => !!vendor);
-    if (!reason && vendors.length) {
-      current = { version: VERSION, vendors };
+    let vendors: ModelPriceVendor[] = [];
+    if (!reason) {
+      const problem = dataFileProblem(data?.vendors);
+      if (problem) reason = `数据文件不合法（${problem}）`;
+      else {
+        vendors = (data!.vendors as unknown[]).map(normalizeVendor).filter((vendor): vendor is ModelPriceVendor => !!vendor);
+        if (!vendors.length) reason = '没有可用的厂商数据';
+      }
+    }
+    if (!reason) {
+      const savedNotice = typeof data?.notice === 'string' && data.notice.trim() ? data.notice : undefined;
+      current = { version: VERSION, vendors, ...(savedNotice ? { notice: savedNotice } : {}) };
       return;
     }
-    if (!reason) reason = '没有可用的厂商数据';
     const version = Number(data?.version);
     notice = keepAside(file, reason, Number.isFinite(version) ? String(version) : 'unknown');
   }
   const vendors = structuredClone(DEFAULT_VENDORS);
   try {
-    saveVendors(vendors);
+    saveVendors(vendors, notice);
   } catch (err) {
     notice = `${notice ? `${notice} ` : ''}写盘失败（${(err as Error).message}），下次保存时重试。`;
   }
@@ -67,7 +73,7 @@ export function loadModelPrices(home: string): void {
 /** 把原数据文件改名保留，返回写进 notice 的说明。 */
 function keepAside(file: string, reason: string, version: string): string {
   const name = path.basename(file).replace(/\.json$/i, '');
-  const label = /版本/.test(reason) ? `v${version}` : 'unreadable';
+  const label = /版本/.test(reason) ? `v${version}` : /不合法/.test(reason) ? 'invalid' : 'unreadable';
   const target = path.join(path.dirname(file), `${name}.${label}-${stamp()}.json`);
   try {
     renameSync(file, target);
@@ -94,17 +100,20 @@ export function modelPriceTable(): ModelPriceTable {
   };
 }
 
-/** 写数据文件；失败时抛出，让接口把错误告诉用户（MODEL-21）。 */
-function saveVendors(vendors: ModelPriceVendor[]): void {
+/**
+ * 写数据文件；失败时抛出，让接口把错误告诉用户（MODEL-21）。
+ * 重建说明随文件一起写：同一进程再次加载同一个目录时还能读到它。
+ */
+function saveVendors(vendors: ModelPriceVendor[], notice?: string): void {
   if (!currentHome) throw new Error('价格表尚未加载（缺少数据目录）');
   const file = priceFileFor(currentHome);
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ version: VERSION, vendors }, null, 2), 'utf8');
+  writeFileSync(tmp, JSON.stringify({ version: VERSION, ...(notice ? { notice } : {}), vendors }, null, 2), 'utf8');
   renameSync(tmp, file);
 }
 
-/** 写入成功后清掉重建说明（MODEL-21）。 */
+/** 用户保存/写入成功：清掉重建说明（MODEL-21）。 */
 function commit(vendors: ModelPriceVendor[]): void {
   saveVendors(vendors);
   current = { version: VERSION, vendors };
@@ -137,6 +146,9 @@ export function applyVendorPrices(id: string, models: unknown): ModelPriceVendor
   if (!vendor || !Array.isArray(models)) return undefined;
   const entries = models.map(normalizeEntry).filter((entry): entry is ModelPriceEntry => !!entry);
   if (!entries.length) return undefined;
+  for (const entry of entries) {
+    if (!isValidModelName(entry.model)) throw new Error(`模型名不合法：${entry.model}`);
+  }
   const merged = mergeVendorModels(vendor, entries);
   assertUniqueModels(vendor, merged, vendors);
   vendor.models = merged;

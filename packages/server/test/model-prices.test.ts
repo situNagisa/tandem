@@ -1,6 +1,6 @@
 // 官方价格表：型号匹配与刷新合并写入（非验收用例）。
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -91,6 +91,25 @@ test('刷新预览按合并结果显示差异', async () => {
 });
 
 const fixture = (name: string) => path.join(import.meta.dirname, 'fixtures', name);
+
+/** 用本地服务器提供一段文本（Markdown 或 JSON），返回它的地址。 */
+async function withFixtureText(body: string, fn: (url: string) => Promise<void>) {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end(body);
+  });
+  const port = await new Promise<number>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolve(typeof address === 'object' && address ? address.port : 0);
+    });
+  });
+  try {
+    await fn(`http://127.0.0.1:${port}/pricing`);
+  } finally {
+    server.close();
+  }
+}
 
 /** 用本地服务器提供真实页面片段，把厂商的抓取地址换过去（规则本身用内置默认值）。 */
 async function withFixture(file: string, fn: (url: string) => Promise<void>) {
@@ -206,3 +225,88 @@ test('默认规则解析 Kimi 页面脚本里内嵌的表格：K3 有缓存写 5
       });
     });
   }));
+
+test('解析：模型名取不干净的行进 skipped，不产出带括号或空格的名字', () =>
+  withHome(async () => {
+    const markdown = `| Model                                  | Input     | Output    |
+| -------------------------------------- | --------- | --------- |
+| Claude Opus 4.1 ([retired on (some) platform](https://example.test/x)) | $15 / MTok | $75 / MTok |
+| Claude Broken (no closing             | $1 / MTok | $2 / MTok |
+`;
+    await withFixtureText(markdown, async (url) => {
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'markdown-table', url, header: 'Model', columns: { model: 0, input: 1, output: 2 } }],
+      });
+      const preview = await refreshVendorPrices('anthropic');
+      assert.ok(preview.models.some((entry) => entry.model === 'claude-opus-4-1'), '干净的展示名没有转成型号');
+      assert.equal(
+        preview.models.some((entry) => /[()\s]/.test(entry.model)),
+        false,
+        `models 里有带括号或空格的模型名：${JSON.stringify(preview.models.map((entry) => entry.model))}`,
+      );
+      const row = preview.skipped.find((item) => item.text.includes('Claude Broken'));
+      assert.ok(row, `取不干净的行没有进 skipped：${JSON.stringify(preview.skipped)}`);
+      assert.match(row.reason, /模型名不合法/, 'skipped 没有说明模型名不合法');
+    });
+  }));
+
+test('写入：模型名不合法时 apply 报错，表保持原样', () =>
+  withHome(() => {
+    const before = modelPriceTable().vendors.find((vendor) => vendor.id === 'anthropic')!.models;
+    assert.throws(
+      () => applyVendorPrices('anthropic', [{ model: 'Bad Name)', input: 1, output: 2 }]),
+      /模型名不合法/,
+      '不合法的模型名没有被拒绝',
+    );
+    assert.deepEqual(modelPriceTable().vendors.find((vendor) => vendor.id === 'anthropic')!.models, before);
+  }));
+
+test('数据文件里单条条目不合法：原文件改名保留、按快照重建，notice 写明原因', () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-model-prices-invalid-'));
+  try {
+    writeFileSync(
+      path.join(home, 'model-prices.json'),
+      JSON.stringify({
+        version: 2,
+        vendors: [
+          {
+            id: 'broken-vendor',
+            label: '坏厂商',
+            source: 'https://example.test/pricing',
+            rules: [{ type: 'json', url: 'https://example.test/pricing', path: 'models' }],
+            models: [{ model: 'ok-model', input: 1, output: 2 }, { model: 'bad model)', input: 1, output: 2 }],
+          },
+        ],
+      }),
+    );
+    loadModelPrices(home);
+    const backup = readdirSync(home).find((name) => /^model-prices\.invalid-.*\.json$/.test(name));
+    assert.ok(backup, `不合法条目没有把原文件改名保留：${JSON.stringify(readdirSync(home))}`);
+    assert.equal(existsSync(path.join(home, 'model-prices.json')), true, '没有按快照重建数据文件');
+    const table = modelPriceTable();
+    assert.equal(table.version, 2);
+    assert.match(String(table.notice), new RegExp(`坏厂商|bad model`), `notice 没有写明原因：${table.notice}`);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('重建说明随数据文件保存：同一目录连续加载两次 notice 仍在，保存一次后清空', () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-model-prices-notice-'));
+  try {
+    writeFileSync(path.join(home, 'model-prices.json'), '{ 读不出来');
+    loadModelPrices(home);
+    const first = modelPriceTable().notice;
+    assert.ok(first, '第一次加载没有记下重建说明');
+    loadModelPrices(home);
+    assert.equal(modelPriceTable().notice, first, '第二次加载把重建说明丢了');
+    const vendorId = modelPriceTable().vendors[0]!.id;
+    updateVendorConfig(vendorId, { source: 'https://example.test/pricing' });
+    assert.equal(modelPriceTable().notice, undefined, '保存后没有清空重建说明');
+    loadModelPrices(home);
+    assert.equal(modelPriceTable().notice, undefined, '清空后的说明又出现在下一次加载里');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

@@ -790,6 +790,8 @@ export async function runTurn(
         if (!profile.proxied) {
           host.profiles.recordOutputLimit(requestProfileId, requestGroupId, model, limitCorrected);
         }
+        // 纠正值已落盘（主机或工作站）：让客户端重新取账号数据。
+        host.notifyProfilesChanged();
         host.appendNotice(
           rec,
           `已按上游上限重试成功。本次实际使用 ${limitCorrected} tokens，并写入分组的输出上限。`,
