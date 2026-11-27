@@ -362,9 +362,9 @@ const DECISIONS = [
   {
     id: 'message-queued-replace',
     source: '反馈16#11',
-    decision: '排队气泡原位显示，被 agent 读取后按内容原位替换，不消失/不跑到末尾',
+    decision: '运行中 Enter 发出的插队消息不因工具返回消失，送达后留在所在轮次并显示已插队',
     files: [F.serverMessages, F.messagesSlice, F.userMessage],
-    need: [/sameLocalContent/, /locals\.length === 1/, /queued: wasRunning/, /已排队，当前回合结束后发送/],
+    need: [/sameLocalContent/, /delivery: 'pending-steer'/, /data-conv-steer-actions/, /data-conv-steer-delivered/],
   },
   {
     id: 'message-actions-below',
