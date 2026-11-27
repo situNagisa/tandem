@@ -24,7 +24,7 @@ export interface TurnResult {
 }
 
 export interface TurnOptions {
-  /** 子代理会话里不再暴露 Task，防止递归。 */
+  /** 子代理会话里不暴露 Task，防止递归。 */
   allowTask?: boolean;
   /** Host 重启后的续跑：补完悬空 tool_use（重新请求审批/只读重放）后继续。 */
   resume?: { pendingPermissions: PermissionRequest[] };

@@ -45,7 +45,7 @@ export async function runTurn(
   return turnResult(run);
 }
 
-/** 轮的主干：续跑、便宜直做，然后「一次请求 + 它的工具执行」重复，直到不再需要请求。 */
+/** 轮的主干：续跑、便宜直做，然后「一次请求 + 它的工具执行」重复到本轮结束。 */
 async function runLoop(ctx: TurnContext): Promise<void> {
   const { host, rec, options } = ctx;
   // Host 重启后：先把上一条 assistant 里悬空的 tool_use 处理掉（只读重放/补错误结果/恢复审批）
