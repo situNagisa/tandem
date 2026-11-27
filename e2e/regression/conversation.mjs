@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284, 290, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311]
+export const order = [1, 2, 4, 5, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284, 290, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -406,30 +406,6 @@ desktop('轮次大纲滚轮只预览、点击未加载轮能定位（反馈10#01
 
 
 
-
-desktop('跳到未加载的轮只取目标附近的一段（CONV-32）', async (page) => {
-      const asked = []
-      page.on('request', (request) => {
-        const url = request.url()
-        if (url.includes('/api/sessions/huge/messages')) asked.push(url)
-      })
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      await page.waitForTimeout(400)
-      const before = asked.length
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('Home')
-      await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 25_000 })
-      await page.waitForTimeout(600)
-      const fetched = asked.slice(before)
-      assert.equal(fetched.length, 1, `跳转未加载的轮请求了 ${fetched.length} 次（应只取一次）`)
-      assert.match(fetched[0], /around=hu1(&|$)/, `不是按目标取段：${fetched[0]}`)
-      assert.doesNotMatch(fetched[0], /before=/, '点击未加载的轮却按翻页取了一整段历史')
-    })
 
 desktop('跳转统一：会话图与轮次大纲调用同一个实现（反馈0220#03）', async (page) => {
       await openSession(page, 'long')
@@ -4365,4 +4341,27 @@ desktop('[CONV-19] 刷新页面后待送达消息仍在，仍可取消 / 编辑 
   await swrStop(page)
 })
 
+desktop('跳到未加载的轮只取目标附近的一段（CONV-32）', async (page) => {
+    const asked = []
+    page.on('request', (request) => {
+      const url = request.url()
+      if (url.includes('/api/sessions/huge/messages')) asked.push(url)
+    })
+    await openSession(page, 'huge')
+    await page.waitForFunction(
+      () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
+      null,
+      { timeout: 15_000 },
+    )
+    await page.waitForTimeout(400)
+    const before = asked.length
+    await page.locator('.turn-hit').focus()
+    await page.keyboard.press('Home')
+    await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 25_000 })
+    await page.waitForTimeout(600)
+    const fetched = asked.slice(before)
+    assert.equal(fetched.length, 1, `跳转未加载的轮请求了 ${fetched.length} 次（应只取一次）`)
+    assert.match(fetched[0], /around=hu1(&|$)/, `不是按目标取段：${fetched[0]}`)
+    assert.doesNotMatch(fetched[0], /before=/, '点击未加载的轮却按翻页取了一整段历史')
+  })
 }
