@@ -58,17 +58,31 @@ function parseHeader(line: string | undefined, file: string): LineHeader {
   };
 }
 
-function readLineFileAt(file: string): LineFile {
+interface InspectedLine {
+  header: LineHeader;
+  /** 能解析出来的消息；内容有无法解析的行时是其中可用的部分。 */
+  messages: Message[];
+  /** 第一处无法解析的消息行；有值时这条线按文件头登记，读取内容时报错。 */
+  contentError?: string;
+}
+
+function inspectLineFileAt(file: string): InspectedLine {
   const rows = readFileSync(file, 'utf8')
     .split('\n')
     .filter((row) => row.trim().length > 0);
   const header = parseHeader(rows.shift(), file);
   const messages: Message[] = [];
   const index = new Map<string, number>();
+  let contentError: string | undefined;
   for (const row of rows) {
-    for (const message of parseLogLine(row)) {
-      if (!message || typeof message !== 'object') continue;
-      if (typeof message.id !== 'string') continue;
+    const batch = parseLogLine(row).filter(
+      (message): message is Message => !!message && typeof message === 'object' && typeof message.id === 'string',
+    );
+    if (batch.length === 0) {
+      contentError ??= `无法解析的消息行：${row.slice(0, 80)}`;
+      continue;
+    }
+    for (const message of batch) {
       const at = index.get(message.id);
       if (at === undefined) {
         index.set(message.id, messages.length);
@@ -78,14 +92,27 @@ function readLineFileAt(file: string): LineFile {
       }
     }
   }
-  return { header, messages };
+  return { header, messages, ...(contentError ? { contentError } : {}) };
 }
 
-/** 读一条原线；文件不存在时返回 undefined。 */
+/** 读一条原线；文件不存在时返回 undefined，文件头或内容读不出时抛出带会话 id、线 id 与原因的错误。 */
 export function readLineFile(home: string, sessionId: string, lineId: string): LineFile | undefined {
   const file = lineFileOf(home, sessionId, lineId);
   if (!existsSync(file)) return undefined;
-  return readLineFileAt(file);
+  let inspected: InspectedLine;
+  try {
+    inspected = inspectLineFileAt(file);
+  } catch (error) {
+    throw new Error(
+      `原线无法读取（会话 ${sessionId}，线 ${lineId}，文件 ${file}）：${(error as Error).message}`,
+    );
+  }
+  if (inspected.contentError) {
+    throw new Error(
+      `原线内容无法读取（会话 ${sessionId}，线 ${lineId}，文件 ${file}）：${inspected.contentError}`,
+    );
+  }
+  return { header: inspected.header, messages: inspected.messages };
 }
 
 export function sessionLineOf(line: LineFile): SessionLine {
@@ -99,32 +126,48 @@ export function sessionLineOf(line: LineFile): SessionLine {
 }
 
 /**
- * 加载会话时得出原线登记（按冻结时间排序）。接替它的摘要不在下一条线里的原线文件
- * 是断电或撤销留下的半成品，删除后不作为原线。
+ * 加载会话时得出原线登记，按冻结时间排序。原线按冻结顺序连成一条链：最后一条的摘要必须在当前线里，
+ * 其余每条的摘要必须在它的下一条原线里；摘要不在下一条线里的文件是压缩中止留下的残留，删除。
+ * 文件头读不出：不列出、不删除，记 console.error。内容读不出：照常按文件头登记，读取内容时报错。
  */
 export function loadLines(home: string, sessionId: string, currentMessages: readonly Message[]): SessionLine[] {
   const dir = sessionsDir(home);
   if (!existsSync(dir)) return [];
   const prefix = `${safeId(sessionId)}.line-`;
-  const ids = new Set(currentMessages.map((message) => message.id));
-  const lines: SessionLine[] = [];
+  const candidates: (InspectedLine & { file: string; name: string })[] = [];
   for (const name of readdirSync(dir)) {
     if (!name.startsWith(prefix) || !name.endsWith('.jsonl')) continue;
     const file = path.join(dir, name);
-    let line: LineFile;
     try {
-      line = readLineFileAt(file);
+      candidates.push({ ...inspectLineFileAt(file), file, name });
     } catch (error) {
-      console.warn(`[tandem] 跳过损坏的原线文件 ${name}:`, (error as Error).message);
-      continue;
+      console.error(
+        `[tandem] 原线文件头无法读取，未删除也未列出（会话 ${sessionId}，文件 ${name}）：${(error as Error).message}`,
+      );
     }
-    if (!ids.has(line.header.summaryId)) {
-      rmSync(file, { force: true });
-      continue;
-    }
-    lines.push(sessionLineOf(line));
   }
-  return lines.sort((a, b) => a.frozenAt - b.frozenAt || a.id.localeCompare(b.id));
+  candidates.sort(
+    (a, b) => a.header.frozenAt - b.header.frozenAt || a.header.id.localeCompare(b.header.id),
+  );
+  const currentIds = new Set(currentMessages.map((message) => message.id));
+  const lines: SessionLine[] = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i]!;
+    const next = candidates[i + 1];
+    // 下一条原线的内容读不出时无法核对，保留这条线，不删。
+    const nextIds = next ? (next.contentError ? undefined : new Set(next.messages.map((m) => m.id))) : currentIds;
+    if (nextIds && !nextIds.has(candidate.header.summaryId)) {
+      rmSync(candidate.file, { force: true });
+      continue;
+    }
+    if (candidate.contentError) {
+      console.error(
+        `[tandem] 原线内容无法读取，仍按文件头列出（会话 ${sessionId}，线 ${candidate.header.id}，文件 ${candidate.name}）：${candidate.contentError}`,
+      );
+    }
+    lines.push(sessionLineOf({ header: candidate.header, messages: candidate.messages }));
+  }
+  return lines;
 }
 
 /** 把当前线完整写成一个原线文件；先写临时文件并 fsync，再原子替换。 */
