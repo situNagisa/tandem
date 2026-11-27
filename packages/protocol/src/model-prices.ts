@@ -60,11 +60,15 @@ export type ModelPriceRule = {
       type: 'html-table';
       /** 表格的 CSS 选择器。 */
       table: string;
+      /** 选择器匹配到多张表时取第几张（从 1 起）；匹配到多张而没有写时这条规则失败。 */
+      nth?: number;
     } & ModelPriceTableShape)
   | ({
       type: 'markdown-table';
-      /** 表头包含这段文字的那张 Markdown 表格。 */
+      /** 表头包含这段文字的 Markdown 表格。 */
       header: string;
+      /** 表头匹配到多张表时取第几张（从 1 起）；匹配到多张而没有写时这条规则失败。 */
+      nth?: number;
     } & ModelPriceTableShape)
   | {
       /** 页面脚本里以 JSX `rows:[[…]]` 内嵌的表格（Mintlify DocTable）。 */
