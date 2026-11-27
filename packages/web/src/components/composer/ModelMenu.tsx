@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type {
   DelegationStrategy,
-  LongContextCapability,
+  LongContextChoice,
   ModelPriceInfo,
   Profile,
   ReasoningEffort,
@@ -65,12 +65,13 @@ interface ModelPanelProps {
   defaultEffort?: ReasoningEffort
   /** 该协议下思考强度是否真的生效的说明（如 OpenAI 兼容中转）。 */
   effortNote?: string
-  /** 会话显式选择的长上下文；缺省按能力默认。 */
+  /** 会话选了只用 200K 时为 false；缺省或 true 按来源值（MODEL-26）。 */
   longContext?: boolean
-  /** 支持 1M 时显示「上下文」开关。 */
-  longContextInfo?: LongContextCapability
-  /** 上下文提示（如 Haiku 5.5 超 100K 价更高）。 */
-  contextNote?: string
+  /** 当前模型的上下文长度与来源（MODEL-23）；没有返回时显示「未知」。 */
+  contextWindow?: number
+  contextWindowSource?: 'group' | 'official'
+  /** 上下文长度超过 200K 时才有：可以选只用 200K（MODEL-26）。 */
+  longContextInfo?: LongContextChoice
   /** 当前模型的单次输出上限与来源（MODEL-19）；没有返回时显示「未知」。 */
   outputLimit?: ModelOutputLimit
   /** 分工与取向：与模型设置放在同一个菜单里，选择即写入当前会话。 */
@@ -108,8 +109,9 @@ function useModelPanel({
   defaultEffort,
   effortNote,
   longContext,
+  contextWindow,
+  contextWindowSource,
   longContextInfo,
-  contextNote,
   outputLimit,
   delegation,
   routeBias,
@@ -135,8 +137,8 @@ function useModelPanel({
   // 未选过或该型号不支持所存档位时，不假装选中某一档：显示模型官方默认。
   const selectedEffort = effort && efforts.includes(effort) ? effort : undefined
   const defaultEffortLabel = defaultEffort ? EFFORT_LABEL[defaultEffort] : undefined
-  // 没显式选过时按型号/分组默认显示，选中即写入会话。
-  const effectiveLongContext = longContext ?? longContextInfo?.default ?? false
+  // 只有「按来源值」与「只用 200K」两种；没选过按来源值。
+  const effectiveLongContext = longContext !== false
 
   useEffect(() => {
     // 按会话实际使用的分组取价：没有分组时按账号级（官方价）计费，不能用展示用的首个分组兜底。
@@ -219,6 +221,11 @@ function useModelPanel({
               ? `输出 ${formatTokens(outputLimit.maxOutputTokens)}（${outputLimit.source === 'group' ? '分组' : '官方'}）`
               : '输出 未知'
             : undefined
+        const contextText = current
+          ? contextWindow !== undefined
+            ? `上下文 ${formatTokens(contextWindow)}（${contextWindowSource === 'group' ? '分组' : '官方'}）`
+            : '上下文 未知'
+          : undefined
         const baseHint = price
           ? `${pick.model} · ${priceText(price)}`
           : isCurrent(pick) && pricesLoading
@@ -226,7 +233,7 @@ function useModelPanel({
             : isCurrent(pick)
               ? `${pick.model} · 该型号尚未收录官方价，可在分组里设置单价`
               : `${pick.model} · ${profile?.name ?? ''}${groupLabel ? ` › ${groupLabel}` : ''}`
-        const hint = limitText ? `${baseHint} · ${limitText}` : baseHint
+        const hint = [baseHint, limitText, contextText].filter(Boolean).join(' · ')
         return (
           <Menu.Item
             key={`${pick.profileId}:${pick.groupId ?? ''}:${pick.model}`}
@@ -342,34 +349,28 @@ function useModelPanel({
       {!autoRoute && longContextInfo && (
         <Menu.Sub>
           <Menu.SubTrigger
-            trailing={effectiveLongContext ? '1M' : '200K'}
+            trailing={effectiveLongContext ? '完整' : '200K'}
             hint="上下文窗口：只影响压缩阈值与上下文卡，不改请求"
           >
             上下文
           </Menu.SubTrigger>
           <Menu.SubContent className="w-[250px]" aria-label="上下文">
             <Menu.RadioGroup
-              value={effectiveLongContext ? '1m' : '200k'}
-              onValueChange={(next) => onLongContextChange(next === '1m')}
+              value={effectiveLongContext ? 'full' : '200k'}
+              onValueChange={(next) => onLongContextChange(next === 'full')}
             >
-              <Menu.RadioItem value="200k" hint="压缩阈值与上下文卡按 200K 计算">
-                200K
+              <Menu.RadioItem value="full" hint="按模型的上下文长度计算">
+                跟随模型
               </Menu.RadioItem>
-              <Menu.RadioItem
-                value="1m"
-                hint={
-                  longContextInfo.beta
-                    ? `需要 beta 头 ${longContextInfo.beta}，不支持的中转会报错`
-                    : contextNote
-                      ? '由中转决定是否生效'
-                      : '原生 1M，无需 beta'
-                }
-              >
-                1M
+              <Menu.RadioItem value="200k" hint="压缩阈值与上下文卡按 200K 计算">
+                只用 200K
               </Menu.RadioItem>
             </Menu.RadioGroup>
-            {longContextInfo.note && <Menu.Label>{longContextInfo.note}</Menu.Label>}
-            {contextNote && <Menu.Label>{contextNote}</Menu.Label>}
+            {longContextInfo.threshold !== undefined && (
+              <Menu.Label>
+                超过 {formatTokens(longContextInfo.threshold)} token 的提示按更高价格计费
+              </Menu.Label>
+            )}
           </Menu.SubContent>
         </Menu.Sub>
       )}
@@ -418,8 +419,9 @@ export function ModelMenu({
   defaultEffort,
   effortNote,
   longContext,
+  contextWindow,
+  contextWindowSource,
   longContextInfo,
-  contextNote,
   outputLimit,
   delegation,
   routeBias,
@@ -489,8 +491,9 @@ export function ModelMenu({
     defaultEffort,
     effortNote,
     longContext,
+    contextWindow,
+    contextWindowSource,
     longContextInfo,
-    contextNote,
     outputLimit,
     delegation,
     routeBias,

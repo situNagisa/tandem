@@ -76,6 +76,9 @@ export function useContextBreakdown() {
     return JSON.stringify([group?.modelCapabilities ?? profile?.modelCapabilities ?? null])
   }, [profiles, profileId, groupId])
   const [outputLimit, setOutputLimit] = useState<ModelOutputLimit | undefined>(undefined)
+  const [contextLimit, setContextLimit] = useState<
+    { contextWindow: number; source: 'group' | 'official' } | undefined
+  >(undefined)
   const messageCount = messages?.length ?? 0
   const turns = turnMarks?.length ?? 0
   const cacheKey = hostId && sessionId ? `${hostId}:${sessionId}` : ''
@@ -85,6 +88,7 @@ export function useContextBreakdown() {
 
   useEffect(() => {
     setOutputLimit(undefined)
+    setContextLimit(undefined)
     if (!hostId || !profileId || !model || model === 'auto') {
       return
     }
@@ -98,6 +102,11 @@ export function useContextBreakdown() {
         setOutputLimit(
           info.maxOutputTokens && info.maxOutputTokensSource
             ? { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource }
+            : undefined,
+        )
+        setContextLimit(
+          info.contextWindow && info.contextWindowSource
+            ? { contextWindow: info.contextWindow, source: info.contextWindowSource }
             : undefined,
         )
       })
@@ -156,6 +165,7 @@ export function useContextBreakdown() {
     pct: Math.round(rate * 100),
     turns,
     outputLimit,
+    contextLimit,
   }
 }
 
@@ -293,9 +303,6 @@ export function ContextMeter({ compactDisabled }: { compactDisabled?: boolean })
             </div>
             <div className="mt-2.5 border-t border-border pt-2">
               <AutoCompactLine context={context} />
-              {context.contextNote && (
-                <div className="mt-1 text-[12px] leading-4 text-muted">{context.contextNote}</div>
-              )}
             </div>
             <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-2 text-[12px] text-muted">
               <span>

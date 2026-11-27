@@ -19,11 +19,40 @@ function contextRows(context: NonNullable<ContextBreakdownData['context']>, free
   }))
 }
 
+/** 能力行：上下文长度与单次输出上限；没有来源时显示「未知」（MODEL-19/23）。 */
+function LimitRow({
+  label,
+  value,
+  attr,
+}: {
+  label: string
+  value?: { contextWindow?: number; maxOutputTokens?: number; source: 'group' | 'official' }
+  attr?: 'data-output-limit' | 'data-context-limit'
+}) {
+  const amount = value?.contextWindow ?? value?.maxOutputTokens
+  return (
+    <div
+      {...(attr ? { [attr]: true } : {})}
+      className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-1.5 text-[12px] leading-4 text-muted"
+    >
+      <span>{label}</span>
+      <span className="font-mono tabular-nums text-text-soft">
+        {amount !== undefined && value ? `${formatTokens(amount)}（${value.source === 'group' ? '分组' : '官方'}）` : '未知'}
+      </span>
+    </div>
+  )
+}
+
 /** 右侧栏上下文卡片：与输入框上下文环同源，紧凑展示占用与分类（缓存指标只在用量卡）。 */
 export function ContextCard({ data }: { data: ContextBreakdownData }) {
   const { context, noData, window, used, pct, turns } = data
   if (noData || !context) {
-    return <EmptyState variant="plain" title={<>暂无上下文数据</>} />
+    return (
+      <div data-context-card>
+        <EmptyState variant="plain" title={<>暂无上下文数据</>} />
+        <LimitRow label="上下文长度" value={data.contextLimit} attr="data-context-limit" />
+      </div>
+    )
   }
   const quota = quotaLine(context.quota)
   const free = Math.max(0, window - used)
@@ -105,17 +134,8 @@ export function ContextCard({ data }: { data: ContextBreakdownData }) {
           )
         })}
       </div>
-      <div
-        data-output-limit
-        className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-1.5 text-[12px] leading-4 text-muted"
-      >
-        <span>单次输出上限</span>
-        <span className="font-mono tabular-nums text-text-soft">
-          {data.outputLimit
-            ? `${formatTokens(data.outputLimit.maxOutputTokens)}（${data.outputLimit.source === 'group' ? '分组' : '官方'}）`
-            : '未知'}
-        </span>
-      </div>
+      <LimitRow label="上下文长度" value={data.contextLimit} attr="data-context-limit" />
+      <LimitRow label="单次输出上限" value={data.outputLimit} attr="data-output-limit" />
       {quota && (
         <div
           className="mt-2 border-t border-border pt-1.5 text-[12px] leading-4 text-muted"

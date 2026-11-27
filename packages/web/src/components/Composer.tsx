@@ -233,10 +233,10 @@ export function Composer({
     modelEfforts,
     modelEffortLabels,
     modelContextWindow,
+    modelContextWindowSource,
     modelDefaultEffort,
     modelEffortNote,
     modelLongContext,
-    modelContextNote,
     modelOutputLimit,
     supportedEfforts,
     modelPrices,
@@ -448,11 +448,8 @@ export function Composer({
       void updateSession(activeHostId, summary.id, { longContext: next })
     }
   }
-  const longContextInfo = modelLongContext
-    ? longContextDefault !== undefined
-      ? { ...modelLongContext, default: longContextDefault }
-      : modelLongContext
-    : undefined
+  // 分组只设置新会话的默认选择；会话里没选过时按分组默认（MODEL-26）。
+  const effectiveLongContext = longContext ?? longContextDefault
 
   useComposerVoiceShortcut({ disabled, scopeTarget, editorRef, voiceRef })
 
@@ -568,9 +565,10 @@ export function Composer({
           effortLabels={modelEffortLabels}
           defaultEffort={modelDefaultEffort}
           effortNote={modelEffortNote}
-          longContext={longContext}
-          longContextInfo={longContextInfo}
-          contextNote={modelContextNote}
+          longContext={effectiveLongContext}
+          contextWindow={modelContextWindow}
+          contextWindowSource={modelContextWindowSource}
+          longContextInfo={modelLongContext}
           outputLimit={modelOutputLimit}
           profilesLoading={profilesLoading}
           modelDisabled={disabled || (!sessionless && !summary)}

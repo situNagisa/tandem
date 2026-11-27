@@ -5,7 +5,7 @@ import { Button, IconButton } from '../ui/Button'
 import { formatTokens } from '../../lib/format'
 import type {
   DelegationStrategy,
-  LongContextCapability,
+  LongContextChoice,
   ModelPriceInfo,
   PermissionMode,
   Profile,
@@ -59,8 +59,9 @@ interface ComposerFooterProps {
   defaultEffort: ReasoningEffort | undefined
   effortNote: string | undefined
   longContext: boolean | undefined
-  longContextInfo: LongContextCapability | undefined
-  contextNote: string | undefined
+  contextWindow: number | undefined
+  contextWindowSource: 'group' | 'official' | undefined
+  longContextInfo: LongContextChoice | undefined
   outputLimit: ModelOutputLimit | undefined
   profilesLoading: boolean
   modelDisabled: boolean
@@ -116,8 +117,9 @@ export function ComposerFooter({
   defaultEffort,
   effortNote,
   longContext,
+  contextWindow,
+  contextWindowSource,
   longContextInfo,
-  contextNote,
   outputLimit,
   profilesLoading,
   modelDisabled,
@@ -198,8 +200,9 @@ export function ComposerFooter({
             defaultEffort={defaultEffort}
             effortNote={effortNote}
             longContext={longContext}
+            contextWindow={contextWindow}
+            contextWindowSource={contextWindowSource}
             longContextInfo={longContextInfo}
-            contextNote={contextNote}
             outputLimit={outputLimit}
             delegation={effectiveDelegation}
             routeBias={effectiveRouteBias}

@@ -57,8 +57,8 @@ function mapRowsFromDraft(draft: GroupDraft | undefined): ModelMapRow[] {
   return Object.entries(draft?.modelMap ?? {}).map(([name, upstream]) => ({ name, upstream }))
 }
 
-function longContextOf(draft: GroupDraft | undefined): 'auto' | '1m' | '200k' {
-  return draft?.longContext === undefined ? 'auto' : draft.longContext ? '1m' : '200k'
+function longContextOf(draft: GroupDraft | undefined): 'auto' | '200k' {
+  return draft?.longContext === false ? '200k' : 'auto'
 }
 
 export function GroupEditor({
@@ -116,11 +116,12 @@ export function GroupEditor({
   const [fallbackIds, setFallbackIds] = useState<string[]>(existing?.fallbackGroupIds ?? [])
   const [multiplier, setMultiplier] = useState(String(existing?.multiplier ?? 1))
   const [price, setPrice] = useState<PriceMap>(existing?.price ?? {})
-  /** 分组的模型能力覆盖：当前只为单次输出上限写入 maxOutputTokens（MODEL-18）。 */
+  /** 分组的模型能力覆盖：单次输出上限（MODEL-18）与上下文长度（MODEL-24）。 */
   const [caps, setCaps] = useState<Record<string, ModelCapabilities>>(existing?.modelCapabilities ?? {})
-  /** 每个已选模型在官方模型表里的输出上限，用作输入框占位符；表里没有的模型不在其中。 */
+  /** 已选模型在官方模型表里的输出上限与上下文长度，用作输入框占位符；表里没有的模型不在其中。 */
   const [officialLimits, setOfficialLimits] = useState<Record<string, number>>({})
-  const [longContext, setLongContext] = useState<'auto' | '1m' | '200k'>(
+  const [officialContexts, setOfficialContexts] = useState<Record<string, number>>({})
+  const [longContext, setLongContext] = useState<'auto' | '200k'>(
     longContextOf(existing),
   )
 
@@ -217,11 +218,12 @@ export function GroupEditor({
     ? defaultModel
     : (selectedNames[0] ?? '')
 
-  // 已选模型在官方模型表里的输出上限（留空时显示为占位符）；只在模型集合或分组变化时重拉。
+  // 已选模型在官方模型表里的输出上限与上下文长度（留空时显示为占位符）；只在模型集合或分组变化时重拉。
   const selectedSignature = selectedNames.join('\u0000')
   useEffect(() => {
     if (!profileId || !selectedSignature) {
       setOfficialLimits({})
+      setOfficialContexts({})
       return
     }
     let cancelled = false
@@ -229,32 +231,37 @@ export function GroupEditor({
       selectedSignature.split('\u0000').map(async (name) => {
         try {
           const info = await api.modelCapabilities(host, profileId, existing?.id, name)
-          return info.officialMaxOutputTokens !== undefined
-            ? ([name, info.officialMaxOutputTokens] as const)
-            : null
+          return [name, info] as const
         } catch {
           return null
         }
       }),
     ).then((rows) => {
       if (cancelled) return
-      const next: Record<string, number> = {}
-      for (const row of rows) if (row) next[row[0]] = row[1]
-      setOfficialLimits(next)
+      const limits: Record<string, number> = {}
+      const contexts: Record<string, number> = {}
+      for (const row of rows) {
+        if (!row) continue
+        const [name, info] = row
+        if (info.officialMaxOutputTokens !== undefined) limits[name] = info.officialMaxOutputTokens
+        if (info.officialContextWindow !== undefined) contexts[name] = info.officialContextWindow
+      }
+      setOfficialLimits(limits)
+      setOfficialContexts(contexts)
     })
     return () => {
       cancelled = true
     }
   }, [host, profileId, existing?.id, selectedSignature])
 
-  /** 写入/清除某个模型的输出上限；留空 = 不覆盖。 */
-  const setOutputLimit = (model: string, raw: string) => {
+  /** 写入/清除某个模型的输出上限或上下文长度；留空 = 不覆盖。 */
+  const setCapabilityNumber = (model: string, field: 'maxOutputTokens' | 'contextWindow', raw: string) => {
     const n = raw.trim() === '' ? undefined : Number(raw)
     setCaps((prev) => {
       const next = { ...prev }
       const item = { ...(next[model] ?? {}) }
-      if (n !== undefined && Number.isInteger(n) && n > 0) item.maxOutputTokens = n
-      else delete item.maxOutputTokens
+      if (n !== undefined && Number.isInteger(n) && n > 0) item[field] = n
+      else delete item[field]
       if (Object.keys(item).length) next[model] = item
       else delete next[model]
       return next
@@ -395,7 +402,7 @@ export function GroupEditor({
       ...(Object.keys(price).length ? { price } : {}),
       ...(Object.keys(caps).length ? { modelCapabilities: caps } : {}),
       modelMap,
-      ...(longContext === 'auto' ? {} : { longContext: longContext === '1m' }),
+      ...(longContext === 'auto' ? {} : { longContext: false }),
       ...(fallbackIds.length
         ? { fallbackGroupIds: fallbackIds.filter((id) => id !== existing?.id) }
         : {}),
@@ -540,17 +547,16 @@ export function GroupEditor({
           label="新会话上下文"
           stacked
           wide
-          hint="只影响压缩阈值与上下文卡分母；「跟随模型」按型号能力（原生 1M 默认 1M）。"
+          hint="只影响压缩阈值与上下文卡分母；「跟随模型」按模型的上下文长度。"
         >
           <MenuSelect
             value={longContext}
-            onChange={(next) => setLongContext(next as 'auto' | '1m' | '200k')}
+            onChange={(next) => setLongContext(next as 'auto' | '200k')}
             aria-label="新会话上下文"
             size="sm"
             options={[
               { value: 'auto', label: '跟随模型' },
-              { value: '1m', label: '1M' },
-              { value: '200k', label: '200K' },
+              { value: '200k', label: '只用 200K' },
             ]}
             wrapperClassName="w-28"
           />
@@ -563,13 +569,17 @@ export function GroupEditor({
 
       {selectedNames.length > 0 && (
         <div className="mt-3 rounded-lg border border-border bg-bg/40 px-2.5 py-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[13px] font-medium text-text-soft">输出上限</span>
+          <div className="flex items-center gap-1.5">
+            <span className="min-w-0 flex-1 text-[13px] font-medium text-text-soft">模型</span>
+            <span className="w-20 text-right text-[13px] font-medium text-text-soft">输出上限</span>
+            <span className="w-20 text-right text-[13px] font-medium text-text-soft">上下文长度</span>
           </div>
           <div className="mt-1.5 space-y-1">
             {selectedNames.map((model) => {
               const value = caps[model]?.maxOutputTokens
               const official = officialLimits[model]
+              const context = caps[model]?.contextWindow
+              const officialContext = officialContexts[model]
               return (
                 <div key={model} className="flex items-center gap-1.5">
                   <span
@@ -583,9 +593,19 @@ export function GroupEditor({
                     min={1}
                     step={1}
                     value={value ?? ''}
-                    onChange={(e) => setOutputLimit(model, e.target.value)}
+                    onChange={(e) => setCapabilityNumber(model, 'maxOutputTokens', e.target.value)}
                     aria-label={`${model} 的输出上限`}
                     placeholder={official !== undefined ? formatTokens(official) : '未知'}
+                    className="h-6 w-20 rounded border border-border bg-surface px-1 text-right font-mono text-[13px] outline-none focus:border-border-strong"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={context ?? ''}
+                    onChange={(e) => setCapabilityNumber(model, 'contextWindow', e.target.value)}
+                    aria-label={`${model} 的上下文长度`}
+                    placeholder={officialContext !== undefined ? formatTokens(officialContext) : '未知'}
                     className="h-6 w-20 rounded border border-border bg-surface px-1 text-right font-mono text-[13px] outline-none focus:border-border-strong"
                   />
                 </div>

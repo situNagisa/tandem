@@ -383,6 +383,7 @@ export function ModelPricesSection() {
                 <tr className="border-b border-border text-[12px] text-muted">
                   <th className="px-2 py-1.5 text-left font-medium">模型</th>
                   <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
+                  <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
                   {modelColumns.map((column) => (
                     <th key={column.key} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
                       {column.label}
@@ -407,6 +408,9 @@ export function ModelPricesSection() {
                         <td className={rateCellClass(entry.maxOutputTokens === undefined ? 'text-muted' : 'text-text-soft')}>
                           {tokenText(entry.maxOutputTokens)}
                         </td>
+                        <td className={rateCellClass(entry.contextWindow === undefined ? 'text-muted' : 'text-text-soft')}>
+                          {tokenText(entry.contextWindow)}
+                        </td>
                         {modelColumns.map((column) => (
                           <td key={column.key} className={rateCellClass('text-text-soft')}>
                             <RateValue label={column.label} value={entry[column.key]} />
@@ -416,6 +420,7 @@ export function ModelPricesSection() {
                       {entry.longPrompt ? (
                         <tr className="border-b border-border/60 bg-bg/30 last:border-0">
                           <td className="py-1 pl-5 pr-2 text-[12px] text-muted">&gt; {threshold} 提示</td>
+                          <td />
                           <td />
                           {modelColumns.map((column) => (
                             <td key={column.key} className={rateCellClass('py-1 text-[12px] text-muted')}>
@@ -467,6 +472,7 @@ export function ModelPricesSection() {
                     <th className="px-2 py-1.5 text-left font-medium">模型</th>
                     <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">变化</th>
                     <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
+                    <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
                     {previewColumns.map((column) => (
                       <th key={column.key} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
                         {column.label}
@@ -512,6 +518,15 @@ export function ModelPricesSection() {
                               format={tokenText}
                             />
                           </td>
+                          <td className={rateCellClass()}>
+                            <ValueDiff
+                              before={before?.contextWindow}
+                              after={after?.contextWindow}
+                              changed={normal || change.fields.includes('contextWindow')}
+                              normal={normal}
+                              format={tokenText}
+                            />
+                          </td>
                           {previewColumns.map((column) => (
                             <td key={column.key} className={rateCellClass()}>
                               <ValueDiff
@@ -528,6 +543,7 @@ export function ModelPricesSection() {
                             <td className="py-1 pl-5 pr-2 text-[12px] text-muted">
                               &gt; {Math.round(longThreshold / 1000)}K 提示
                             </td>
+                            <td />
                             <td />
                             <td />
                             {previewColumns.map((column) => (

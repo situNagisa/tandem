@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type {
   DelegationStrategy,
-  LongContextCapability,
+  LongContextChoice,
   ModelPriceInfo,
   PermissionMode,
   Profile,
@@ -91,10 +91,10 @@ export function useComposerModelControls({
     Partial<Record<ReasoningEffort, string>> | undefined
   >(undefined)
   const [modelContextWindow, setModelContextWindow] = useState<number | undefined>(undefined)
+  const [modelContextWindowSource, setModelContextWindowSource] = useState<'group' | 'official' | undefined>(undefined)
   const [modelDefaultEffort, setModelDefaultEffort] = useState<ReasoningEffort | undefined>(undefined)
   const [modelEffortNote, setModelEffortNote] = useState<string | undefined>(undefined)
-  const [modelLongContext, setModelLongContext] = useState<LongContextCapability | undefined>(undefined)
-  const [modelContextNote, setModelContextNote] = useState<string | undefined>(undefined)
+  const [modelLongContext, setModelLongContext] = useState<LongContextChoice | undefined>(undefined)
   const [modelOutputLimit, setModelOutputLimit] = useState<ModelOutputLimit | undefined>(undefined)
   const supportedEfforts = modelEfforts ?? offlineEffortsFor(currentKind)
   const capabilitiesKey = `${currentProfileId}:${currentGroupId ?? ''}:${currentModel}`
@@ -115,10 +115,10 @@ export function useComposerModelControls({
     setModelEffortsKey(undefined)
     setModelEffortLabels(undefined)
     setModelContextWindow(undefined)
+    setModelContextWindowSource(undefined)
     setModelDefaultEffort(undefined)
     setModelEffortNote(undefined)
     setModelLongContext(undefined)
-    setModelContextNote(undefined)
     setModelOutputLimit(undefined)
     if (!effectiveHostId || !currentProfileId || !currentModel || autoRoute) return
     const host = useAppStore.getState().hosts.find((h) => h.id === effectiveHostId)
@@ -132,10 +132,10 @@ export function useComposerModelControls({
         setModelEffortsKey(capabilitiesKey)
         setModelEffortLabels(info.effortLabels)
         setModelContextWindow(info.contextWindow)
+        setModelContextWindowSource(info.contextWindowSource)
         setModelDefaultEffort(info.defaultEffort)
         setModelEffortNote(info.effortNote)
         setModelLongContext(info.longContext)
-        setModelContextNote(info.contextNote)
         setModelOutputLimit(
           info.maxOutputTokens && info.maxOutputTokensSource
             ? { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource }
@@ -326,10 +326,10 @@ export function useComposerModelControls({
     modelEfforts,
     modelEffortLabels,
     modelContextWindow,
+    modelContextWindowSource,
     modelDefaultEffort,
     modelEffortNote,
     modelLongContext,
-    modelContextNote,
     modelOutputLimit,
     supportedEfforts,
     modelPrices,
