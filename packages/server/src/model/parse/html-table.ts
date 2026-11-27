@@ -1,14 +1,15 @@
 // HTML 表格解析规则：table 选择器 + 列映射（一行一个模型）或转置（一列一个模型）。
 import type { ModelPriceRule } from '@tandem/protocol';
 import { plainText } from './plain.js';
-import { columnsRows, transposeRows, type RuleRows } from './table.js';
+import { columnsRows, pickMatch, transposeRows, type RuleRows } from './table.js';
 
 type HtmlTableRule = Extract<ModelPriceRule, { type: 'html-table' }>;
 
 /** 在 HTML 里按规则解析价格行；单价单元格可写成 "$x / MTok"。 */
 export function parseHtmlTable(text: string, rule: HtmlTableRule): RuleRows {
-  const table = findTable(text, rule.table);
-  if (!table) throw new Error(`没有找到价格表格（${rule.table}）`);
+  const matches = findTables(text, rule.table);
+  if (!matches.length) throw new Error(`没有找到价格表格（${rule.table}）`);
+  const table = pickMatch(matches, rule.nth);
   const grid = tableGrid(table);
   return 'transpose' in rule ? transposeRows(grid, rule, 'id') : columnsRows(grid, rule.columns);
 }
@@ -50,15 +51,16 @@ function spanOf(attrs: string, name: 'colspan' | 'rowspan'): number {
 }
 
 /** 只接受 table 选择器：`table`、`table#id`、`#id`、`table.class`。 */
-function findTable(text: string, selector: string): string | undefined {
+function findTables(text: string, selector: string): string[] {
   const value = selector.trim();
   const id = value.match(/#([\w-]+)/)?.[1];
   const cls = value.match(/\.([\w-]+)/)?.[1];
+  const out: string[] = [];
   for (const match of text.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)) {
     const open = match[0].slice(0, match[0].indexOf('>') + 1);
     if (id && !new RegExp(`\\bid=["']${id}["']`).test(open)) continue;
     if (cls && !new RegExp(`\\bclass=["'][^"']*\\b${cls}\\b`).test(open)) continue;
-    return match[0];
+    out.push(match[0]);
   }
-  return undefined;
+  return out;
 }

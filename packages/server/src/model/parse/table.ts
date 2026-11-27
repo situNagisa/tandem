@@ -21,6 +21,16 @@ export interface RuleRows {
   skipped: SkippedRow[];
 }
 
+/** 从匹配到的多张表里取第 nth 张（从 1 起）；多张而未指定、或 nth 超范围都失败。 */
+export function pickMatch<T>(matches: T[], nth: number | undefined): T {
+  if (matches.length === 1 && nth === undefined) return matches[0]!;
+  if (nth === undefined) throw new Error(`匹配到 ${matches.length} 张表，请写 nth 指定第几张`);
+  if (!Number.isInteger(nth) || nth < 1 || nth > matches.length) {
+    throw new Error(`匹配到 ${matches.length} 张表，没有第 ${nth} 张`);
+  }
+  return matches[nth - 1]!;
+}
+
 export interface TransposeShape {
   modelRow: string;
   rows: ModelPriceRows;

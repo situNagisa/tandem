@@ -1,13 +1,15 @@
 // Markdown 表格解析规则：按表头文字选表；「over N tokens」档合并为该型号的分段价。
 import type { ModelPriceRule, UnitPrice } from '@tandem/protocol';
 import { cleanCellText, displayModelName, entryFromCells, type PartialEntry } from './cells.js';
-import { transposeRows, type RuleRows, type SkippedRow } from './table.js';
+import { pickMatch, transposeRows, type RuleRows, type SkippedRow } from './table.js';
 
 type MarkdownTableRule = Extract<ModelPriceRule, { type: 'markdown-table' }>;
 
 /** Markdown 表格：按表头文字选表；列映射一行一个模型，转置表一列一个模型。 */
 export function parseMarkdownTable(text: string, rule: MarkdownTableRule): RuleRows {
-  const grid = markdownGrid(text, rule.header);
+  const matches = markdownTables(text, rule.header);
+  if (!matches.length) throw new Error(`没有找到 Markdown 价格表格（表头含「${rule.header}」）`);
+  const grid = pickMatch(matches, rule.nth);
   if ('transpose' in rule) return transposeRows(grid, rule, 'display');
   return columnRows(grid, rule);
 }
@@ -60,30 +62,29 @@ function columnRows(grid: string[][], rule: Extract<MarkdownTableRule, { columns
   return { rows, skipped };
 }
 
-/** 找到表头含 header 的那张表，返回它的行（每行是去掉链接与标签后的单元格）。 */
-function markdownGrid(text: string, header: string): string[][] {
+/** 找出表头含 header 的所有 Markdown 表，每张返回它的行（去掉链接与标签后的单元格）。 */
+function markdownTables(text: string, header: string): string[][][] {
   const lines = text.split(/\r?\n/);
   const needle = header.toLowerCase();
-  let start = -1;
+  const tables: string[][][] = [];
   for (let i = 0; i < lines.length - 1; i++) {
     const line = lines[i]!.trim();
     if (!line.startsWith('|')) continue;
     if (!line.toLowerCase().includes(needle)) continue;
     const next = lines[i + 1] ?? '';
     if (!/^\s*\|?[\s:|-]+\|?\s*$/.test(next) || !next.includes('-')) continue;
-    start = i;
-    break;
+    const grid: string[][] = [];
+    for (let j = i; j < lines.length; j++) {
+      const row = lines[j]!;
+      if (!row.trim().startsWith('|')) break;
+      const cells = splitMarkdownRow(row);
+      if (cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()))) continue;
+      grid.push(cells.map(markdownText));
+    }
+    tables.push(grid);
+    i += grid.length - 1;
   }
-  if (start < 0) throw new Error(`没有找到 Markdown 价格表格（表头含「${header}」）`);
-  const grid: string[][] = [];
-  for (let i = start; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.trim().startsWith('|')) break;
-    const cells = splitMarkdownRow(line);
-    if (cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()))) continue;
-    grid.push(cells.map(markdownText));
-  }
-  return grid;
+  return tables;
 }
 
 function splitMarkdownRow(line: string): string[] {
