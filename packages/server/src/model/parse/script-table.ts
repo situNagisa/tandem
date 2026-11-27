@@ -1,14 +1,15 @@
 // 页面脚本内嵌表格的解析规则：Mintlify DocTable 把行写在 JS 的 `rows:[[…]]` 里，
 // 取每行里的型号与单价字面量。
-import type { ModelPriceEntry, ModelPriceRule } from '@tandem/protocol';
-import { normalizeEntry } from '../normalize.js';
-import { ratesFromCells } from './cells.js';
+import type { ModelPriceRule } from '@tandem/protocol';
+import { entryFromCells, modelNameFromText, type PartialEntry } from './cells.js';
+import type { RuleRows, SkippedRow } from './table.js';
 
 type ScriptTableRule = Extract<ModelPriceRule, { type: 'script-table' }>;
 
-/** 页面脚本里以 `rows:[[…]]` 内嵌的表格（Mintlify DocTable）：取每行里的型号与单价字面量。 */
-export function parseScriptTable(text: string, rule: ScriptTableRule): ModelPriceEntry[] {
-  const rows = new Map<string, ModelPriceEntry>();
+/** 页面脚本里以 `rows:[[…]]` 内嵌的表格：取每行里的型号与单价字面量。 */
+export function parseScriptTable(text: string, rule: ScriptTableRule): RuleRows {
+  const rows: PartialEntry[] = [];
+  const skipped: SkippedRow[] = [];
   for (const payload of embeddedRows(text)) {
     for (const element of splitTopLevel(payload, ',')) {
       if (!element.trim().startsWith('[')) continue;
@@ -16,15 +17,19 @@ export function parseScriptTable(text: string, rule: ScriptTableRule): ModelPric
       for (const match of element.matchAll(/`([^`]*)`|'([^']*)'|"([^"]*)"/g)) {
         const value = (match[1] ?? match[2] ?? match[3] ?? '').trim();
         if (!value || value.startsWith('/')) continue;
-        if (isScriptModelToken(value) || isPriceText(value)) cells.push(value);
+        if (isModelToken(value) || isPriceText(value)) cells.push(value);
       }
-      if (cells.length < 2 || !isScriptModelToken(cells[0]!)) continue;
-      const entry = normalizeEntry({ model: cells[0]!, ...ratesFromCells(cells, rule.columns) });
-      if (entry) rows.set(entry.model, entry);
+      if (cells.length < 2 || !isModelToken(cells[0]!)) continue;
+      const model = modelNameFromText(cells[0]!);
+      if (!model) continue;
+      const text = cells.join(' | ');
+      const parsed = entryFromCells(model, cells, rule.columns);
+      if (parsed.entry) rows.push(parsed.entry);
+      else skipped.push({ text, reason: parsed.problems.join('；') });
     }
   }
-  if (!rows.size) throw new Error('没有解析到价格行，请检查解析规则');
-  return [...rows.values()];
+  if (!rows.length && !skipped.length) throw new Error('没有解析到价格行，请检查解析规则');
+  return { rows, skipped };
 }
 
 /** 找出页面脚本里所有 `rows:[…]` 数组的内容。 */
@@ -86,7 +91,7 @@ function splitTopLevel(text: string, separator: string): string[] {
   return out;
 }
 
-function isScriptModelToken(value: string): boolean {
+function isModelToken(value: string): boolean {
   return /^[A-Za-z][\w.-]*$/.test(value) && !isPriceText(value);
 }
 

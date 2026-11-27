@@ -1,15 +1,81 @@
-// 刷新结果的合并与差异：新解析出的条目覆盖同名旧条目，页面没解析到的字段与旧型号保留；
-// 差异按字段列出，供刷新前预览。
+// 多条规则的结果按模型名合并（后面的规则补充前面没有的字段；同字段不同值即失败），
+// 与已收录数据合并，并给出刷新预览的差异。
 import type {
   ModelPriceChange,
   ModelPriceEntry,
   ModelPriceVendor,
-  UnitPrice,
 } from '@tandem/protocol';
+import { FIELD_KEYS, stableJson } from './fields.js';
+import type { PartialEntry } from './parse/cells.js';
+import type { SkippedRow } from './parse/table.js';
+
+export interface RuleOutcome {
+  rule: number;
+  rows: PartialEntry[];
+  skipped: SkippedRow[];
+}
+
+export interface CombinedRows {
+  models: ModelPriceEntry[];
+  skipped: Array<{ rule: number; text: string; reason: string }>;
+}
+
+/** 各条规则的结果按模型名合并；仍没有输入或输出单价的模型进 skipped。 */
+export function combineRules(outcomes: RuleOutcome[]): CombinedRows {
+  const merged = new Map<string, { entry: PartialEntry; rule: number }>();
+  const skipped: CombinedRows['skipped'] = [];
+  for (const outcome of outcomes) {
+    for (const row of outcome.skipped) skipped.push({ rule: outcome.rule, ...row });
+    for (const row of outcome.rows) {
+      const current = merged.get(row.model);
+      if (!current) {
+        merged.set(row.model, { entry: { ...row }, rule: outcome.rule });
+        continue;
+      }
+      for (const key of FIELD_KEYS) {
+        const next = row[key];
+        if (next === undefined) continue;
+        const previous = current.entry[key];
+        if (previous === undefined) current.entry[key] = next;
+        else if (previous !== next) {
+          throw new Error(
+            `模型 ${row.model} 的 ${key} 在不同规则里给出不同值（${previous} / ${next}）`,
+          );
+        }
+      }
+      if (row.longPrompt) {
+        const previous = current.entry.longPrompt;
+        if (!previous) current.entry.longPrompt = row.longPrompt;
+        else if (stableJson(previous) !== stableJson(row.longPrompt)) {
+          throw new Error(`模型 ${row.model} 的 longPrompt 在不同规则里给出不同值`);
+        }
+      }
+    }
+  }
+  const models: ModelPriceEntry[] = [];
+  for (const { entry, rule } of merged.values()) {
+    if (entry.input === undefined || entry.output === undefined) {
+      skipped.push({ rule, text: entry.model, reason: '没有单价（input / output）' });
+      continue;
+    }
+    models.push(toEntry(entry));
+  }
+  return { models, skipped };
+}
+
+function toEntry(entry: PartialEntry): ModelPriceEntry {
+  const out: ModelPriceEntry = { model: entry.model, input: entry.input!, output: entry.output! };
+  if (entry.cacheRead !== undefined) out.cacheRead = entry.cacheRead;
+  if (entry.cacheWrite5m !== undefined) out.cacheWrite5m = entry.cacheWrite5m;
+  if (entry.cacheWrite1h !== undefined) out.cacheWrite1h = entry.cacheWrite1h;
+  if (entry.maxOutputTokens !== undefined) out.maxOutputTokens = entry.maxOutputTokens;
+  if (entry.longPrompt) out.longPrompt = entry.longPrompt;
+  return out;
+}
 
 /**
- * 合并刷新结果：只覆盖解析结果里出现的字段，`cacheWrite1h` / `longPrompt` 等页面没解析到的
- * 字段保留原值；页面没出现的旧型号整体保留，避免旧会话所用型号突然变成未知单价。
+ * 与已收录的数据合并：只覆盖解析结果里出现的字段，页面没解析到的字段保留原值；
+ * 页面没出现的旧型号整体保留，避免旧会话所用型号突然变成未知单价。
  */
 export function mergeVendorModels(vendor: ModelPriceVendor, entries: ModelPriceEntry[]): ModelPriceEntry[] {
   const merged = vendor.models.map((entry) => ({ ...entry }));
@@ -21,8 +87,6 @@ export function mergeVendorModels(vendor: ModelPriceVendor, entries: ModelPriceE
   return merged;
 }
 
-const PRICE_FIELDS: Array<keyof UnitPrice> = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h'];
-
 export function diffVendor(vendor: ModelPriceVendor, next: ModelPriceEntry[]): ModelPriceChange[] {
   const changes: ModelPriceChange[] = [];
   const before = new Map(vendor.models.map((entry) => [entry.model, entry]));
@@ -30,22 +94,14 @@ export function diffVendor(vendor: ModelPriceVendor, next: ModelPriceEntry[]): M
   for (const [model, entry] of after) {
     const prev = before.get(model);
     if (!prev) {
-      changes.push({ model, status: 'added', after: entry, fields: PRICE_FIELDS.filter((key) => entry[key] !== undefined).map(String) });
+      changes.push({ model, status: 'added', after: entry, fields: FIELD_KEYS.filter((key) => entry[key] !== undefined).map(String) });
       continue;
     }
-    const fields = PRICE_FIELDS.filter((key) => prev[key] !== entry[key]).map(String);
+    const fields = FIELD_KEYS.filter((key) => prev[key] !== entry[key]).map(String);
     const longChanged = stableJson(prev.longPrompt ?? null) !== stableJson(entry.longPrompt ?? null);
     if (fields.length || longChanged) {
       changes.push({ model, status: 'changed', before: prev, after: entry, fields: longChanged ? [...fields, 'longPrompt'] : fields });
     }
   }
   return changes;
-}
-
-/** 与键顺序无关的 JSON（比较分段价时，解析顺序不同不算调价）。 */
-function stableJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
-  const obj = value as Record<string, unknown>;
-  return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(',')}}`;
 }

@@ -9,13 +9,13 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     label: 'Anthropic',
     source: 'https://platform.claude.com/docs/en/about-claude/pricing',
     // 文档站是客户端渲染，价格表在 llms-full.txt 的 Markdown 里；读到后半段就停，避免下载整站。
-    rule: {
+    rules: [{
       type: 'markdown-table',
       url: 'https://platform.claude.com/llms-full.txt',
       until: 'All other models use the standard 0.1x multiplier',
       header: '5m cache writes',
       columns: { model: 0, input: 1, cacheWrite: 2, cacheWrite1h: 3, cacheRead: 4, output: 5 },
-    },
+    }],
     updatedAt: '2026-11-17',
     models: [
       { model: 'claude-2', input: 8, output: 24 },
@@ -55,7 +55,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     id: 'openai',
     label: 'OpenAI',
     source: 'https://developers.openai.com/api/docs/pricing',
-    rule: { type: 'html-table', table: 'table', columns: { model: 0, input: 1, cacheRead: 2, output: 3 } },
+    rules: [{ url: 'https://developers.openai.com/api/docs/pricing', type: 'html-table', table: 'table', columns: { model: 0, input: 1, cacheRead: 2, output: 3 } }],
     updatedAt: '2026-11-17',
     models: [
       { model: 'gpt-6.1-sol', input: 2, output: 10, cacheRead: 0.1 },
@@ -93,7 +93,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     id: 'gemini',
     label: 'Google Gemini',
     source: 'https://ai.google.dev/gemini-api/docs/pricing',
-    rule: { type: 'html-table', table: 'table', columns: { model: 0, input: 1, output: 2 } },
+    rules: [{ url: 'https://ai.google.dev/gemini-api/docs/pricing', type: 'html-table', table: 'table', columns: { model: 0, input: 1, output: 2 } }],
     updatedAt: '2026-11-17',
     models: [
       { model: 'gemini-3.1-pro', input: 2, output: 12, longPrompt: {threshold: 200000, rates: {input: 4, output: 18}} },
@@ -112,14 +112,15 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     label: 'DeepSeek',
     source: 'https://api-docs.deepseek.com/quick_start/pricing',
     // 价格表是转置的：型号为列、价格项为行，同一项分 PEAK / OFF-PEAK 两行。
-    rule: {
+    rules: [{
+      url: 'https://api-docs.deepseek.com/quick_start/pricing',
       type: 'html-table',
       table: 'table',
       transpose: true,
       modelRow: 'MODEL',
       rows: { input: 'INPUT TOKENS (CACHE MISS)', cacheRead: 'INPUT TOKENS (CACHE HIT)', output: 'OUTPUT TOKENS' },
       variant: 'PEAK',
-    },
+    }],
     updatedAt: '2026-11-17',
     models: [
       { model: 'deepseek-v4-pro', input: 1.32, output: 3.96, cacheRead: 0.044 },
@@ -136,7 +137,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     id: 'glm',
     label: 'Z.AI GLM',
     source: 'https://docs.z.ai/guides/overview/pricing',
-    rule: { type: 'html-table', table: 'table', columns: { model: 0, input: 1, cacheRead: 2, output: 4 } },
+    rules: [{ url: 'https://docs.z.ai/guides/overview/pricing', type: 'html-table', table: 'table', columns: { model: 0, input: 1, cacheRead: 2, output: 4 } }],
     updatedAt: '2026-11-17',
     models: [
       { model: 'glm-5.3-flashx-legal', input: 0.37, output: 1.25, cacheRead: 0.075 },
@@ -167,10 +168,11 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     label: 'Kimi（Moonshot）',
     // 价格表由页面脚本里的 DocTable 数据渲染，没有 <table>；用英文站（美元，与价格表一致）。
     source: 'https://platform.moonshot.ai/docs/pricing/chat',
-    rule: {
+    rules: [{
+      url: 'https://platform.moonshot.ai/docs/pricing/chat',
       type: 'script-table',
       columns: { model: 0, input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cacheWrite1h: 5 },
-    },
+    }],
     updatedAt: '2026-11-17',
     models: [
       { model: 'kimi-k2', input: 0.6, output: 2.5 },
@@ -184,7 +186,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     id: 'qwen',
     label: 'Qwen（阿里云）',
     source: 'https://help.aliyun.com/zh/model-studio/models',
-    rule: { type: 'html-table', table: 'table', columns: { model: 0, input: 1, output: 2 } },
+    rules: [{ url: 'https://help.aliyun.com/zh/model-studio/models', type: 'html-table', table: 'table', columns: { model: 0, input: 1, output: 2 } }],
     updatedAt: '2026-11-17',
     models: [
       { model: 'qwen3-max', input: 1.2, output: 6 },

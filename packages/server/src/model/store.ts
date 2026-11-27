@@ -1,16 +1,18 @@
-// 价格表的读写：模块内保存当前表，读取工作站数据目录下的 model-prices.json，
-// 文件不存在时用内置表初始化并落盘；厂商配置与刷新结果的写入也在这里。
+// 官方模型表的读写：模块内保存当前表，读写工作站数据目录下的 model-prices.json；
+// 文件缺失、读不出来或格式版本不符时，原文件改名保留并按内置快照重建（MODEL-21）。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
 import { mergeVendorModels } from './merge.js';
-import { normalizeEntry, normalizeRule, normalizeVendor } from './normalize.js';
+import { normalizeEntry, normalizeVendor } from './normalize.js';
+import { parseRules } from './rules.js';
 import { DEFAULT_VENDORS } from './seed.generated.js';
-import { upgradeVendorDefaults } from './upgrade-builtin-rules.js';
 
 const PRICE_FILE = 'model-prices.json';
+/** 数据文件的格式版本。 */
+const VERSION = 2;
 
-let current: ModelPriceTable = { version: 1, vendors: structuredClone(DEFAULT_VENDORS) };
+let current: ModelPriceTable = { version: VERSION, vendors: structuredClone(DEFAULT_VENDORS) };
 let currentHome: string | undefined;
 
 /** 价格数据文件：工作站数据目录下的 model-prices.json。 */
@@ -23,50 +25,94 @@ export function currentTable(): ModelPriceTable {
   return current;
 }
 
-/** 读价格表；文件不存在时用内置表初始化并落盘。 */
+/** 读价格表；文件不存在时用内置快照建立，读不出来或版本不符时改名保留后重建。 */
 export function loadModelPrices(home: string): void {
   currentHome = home;
   const file = priceFileFor(home);
+  let notice: string | undefined;
   if (existsSync(file)) {
+    let data: { version?: unknown; vendors?: unknown } | undefined;
+    let reason = '';
     try {
-      const data = JSON.parse(readFileSync(file, 'utf8')) as { vendors?: unknown };
-      const vendors = Array.isArray(data.vendors)
-        ? data.vendors.map(normalizeVendor).filter((vendor): vendor is ModelPriceVendor => !!vendor)
-        : [];
-      if (vendors.length) {
-        current = { version: 1, vendors };
-        if (upgradeVendorDefaults(current.vendors)) saveModelPrices();
-        return;
-      }
-      console.warn('[tandem] 价格表为空，按内置表重建');
+      data = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; vendors?: unknown };
     } catch (err) {
-      console.warn(`[tandem] 无法解析价格表 ${file}，按内置表重建：`, (err as Error).message);
+      reason = `不是合法 JSON（${(err as Error).message}）`;
     }
+    if (!reason && data?.version !== VERSION) reason = `格式版本为 ${String(data?.version ?? '无')}，需要 ${VERSION}`;
+    const vendors = reason
+      ? []
+      : (Array.isArray(data?.vendors) ? data!.vendors : [])
+          .map(normalizeVendor)
+          .filter((vendor): vendor is ModelPriceVendor => !!vendor);
+    if (!reason && vendors.length) {
+      current = { version: VERSION, vendors };
+      return;
+    }
+    if (!reason) reason = '没有可用的厂商数据';
+    notice = keepAside(file, reason);
   }
-  current = { version: 1, vendors: structuredClone(DEFAULT_VENDORS) };
-  saveModelPrices();
+  const vendors = structuredClone(DEFAULT_VENDORS);
+  try {
+    saveVendors(vendors);
+  } catch (err) {
+    notice = `${notice ? `${notice} ` : ''}写盘失败（${(err as Error).message}），下次保存时重试。`;
+  }
+  current = { version: VERSION, vendors, ...(notice ? { notice } : {}) };
 }
 
-/** 当前价格表（副本）；带上文件位置供设置页显示。 */
+/** 把原数据文件改名保留，返回写进 notice 的说明。 */
+function keepAside(file: string, reason: string): string {
+  const name = path.basename(file).replace(/\.json$/i, '');
+  const label = /版本/.test(reason) ? `v${readVersionLabel(file)}` : 'unreadable';
+  const target = path.join(path.dirname(file), `${name}.${label}-${stamp()}.json`);
+  try {
+    renameSync(file, target);
+    return `数据文件「${path.basename(file)}」${reason}，已改名为「${path.basename(target)}」，按内置快照重建。`;
+  } catch (err) {
+    return `数据文件「${path.basename(file)}」${reason}，改名失败（${(err as Error).message}），按内置快照重建。`;
+  }
+}
+
+function readVersionLabel(file: string): string {
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown };
+    const version = Number(data?.version);
+    return Number.isFinite(version) ? String(version) : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+function stamp(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+}
+
+/** 当前价格表（副本）；带上文件位置与重建说明供设置页显示。 */
 export function modelPriceTable(): ModelPriceTable {
   return {
     version: current.version,
     vendors: structuredClone(current.vendors),
     ...(currentHome ? { file: priceFileFor(currentHome) } : {}),
+    ...(current.notice ? { notice: current.notice } : {}),
   };
 }
 
-function saveModelPrices(): void {
-  if (!currentHome) return;
+/** 写数据文件；失败时抛出，让接口把错误告诉用户（MODEL-21）。 */
+function saveVendors(vendors: ModelPriceVendor[]): void {
+  if (!currentHome) throw new Error('价格表尚未加载（缺少数据目录）');
   const file = priceFileFor(currentHome);
-  try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ version: current.version, vendors: current.vendors }, null, 2), 'utf8');
-    renameSync(tmp, file);
-  } catch (err) {
-    console.error('[tandem] 保存价格表失败：', (err as Error).message);
-  }
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ version: VERSION, vendors }, null, 2), 'utf8');
+  renameSync(tmp, file);
+}
+
+/** 写入成功后清掉重建说明（MODEL-21）。 */
+function commit(vendors: ModelPriceVendor[]): void {
+  saveVendors(vendors);
+  current = { version: VERSION, vendors };
 }
 
 function today(): string {
@@ -77,29 +123,41 @@ function today(): string {
 /** 改厂商的定价页地址与解析规则（不重算已记账的花费）。 */
 export function updateVendorConfig(
   id: string,
-  patch: { source?: string; rule?: unknown },
+  patch: { source?: string; rules?: unknown },
 ): ModelPriceVendor | undefined {
-  const vendor = current.vendors.find((item) => item.id === id);
+  const vendors = structuredClone(current.vendors);
+  const vendor = vendors.find((item) => item.id === id);
   if (!vendor) return undefined;
   const source = typeof patch.source === 'string' ? patch.source.trim() : '';
   if (source) vendor.source = source;
-  if (patch.rule !== undefined) {
-    const rule = normalizeRule(patch.rule);
-    if (rule) vendor.rule = rule;
-    else delete vendor.rule;
-  }
-  saveModelPrices();
+  if (patch.rules !== undefined) vendor.rules = parseRules(patch.rules);
+  commit(vendors);
   return structuredClone(vendor);
 }
 
-/** 写入刷新后的价格（用户在预览里确认后调用）。 */
+/** 写入刷新后的价格（用户在预览里确认后调用）；与其它厂商的模型重名即报错（MODEL-22）。 */
 export function applyVendorPrices(id: string, models: unknown): ModelPriceVendor | undefined {
-  const vendor = current.vendors.find((item) => item.id === id);
+  const vendors = structuredClone(current.vendors);
+  const vendor = vendors.find((item) => item.id === id);
   if (!vendor || !Array.isArray(models)) return undefined;
   const entries = models.map(normalizeEntry).filter((entry): entry is ModelPriceEntry => !!entry);
   if (!entries.length) return undefined;
-  vendor.models = mergeVendorModels(vendor, entries);
+  const merged = mergeVendorModels(vendor, entries);
+  assertUniqueModels(vendor, merged, vendors);
+  vendor.models = merged;
   vendor.updatedAt = today();
-  saveModelPrices();
+  commit(vendors);
   return structuredClone(vendor);
+}
+
+/** 模型名在整张表里唯一：与其它厂商的模型重名时报错，写明模型与两个厂商。 */
+function assertUniqueModels(owner: ModelPriceVendor, models: ModelPriceEntry[], vendors: ModelPriceVendor[]): void {
+  for (const other of vendors) {
+    if (other.id === owner.id) continue;
+    for (const entry of models) {
+      if (other.models.some((item) => item.model === entry.model)) {
+        throw new Error(`模型 ${entry.model} 重名：「${other.label}」与「${owner.label}」都有它`);
+      }
+    }
+  }
 }
