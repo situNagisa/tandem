@@ -273,7 +273,7 @@ export function ModelPricesSection() {
       <Card className="px-3 py-2.5">
         {table?.notice ? (
           <SettingNote tone="warning" icon={<TriangleAlert size={13} />}>
-            <span data-price-notice>{table.notice}</span>
+            <span data-model-prices-notice>{table.notice}</span>
           </SettingNote>
         ) : null}
         <p className="text-[13px] leading-5 text-text-soft">

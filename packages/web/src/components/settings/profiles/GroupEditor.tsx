@@ -19,7 +19,7 @@ import { cn } from '../../../lib/cn'
 import { formatTokens } from '../../../lib/format'
 import { nodeContains } from '../../../lib/overlay'
 import { selectLatestModels } from '../../../lib/modelSelection'
-import type { HostConfig, ModelOutputLimit } from '../../../lib/types'
+import type { HostConfig } from '../../../lib/types'
 import { Button, IconButton } from '../../ui/Button'
 import { MenuSelect } from '../../ui/Menu'
 import { ModelMapList, type ModelMapRow } from './ModelMapList'
@@ -114,8 +114,8 @@ export function GroupEditor({
   const [price, setPrice] = useState<PriceMap>(existing?.price ?? {})
   /** 分组的模型能力覆盖：当前只为单次输出上限写入 maxOutputTokens（MODEL-18）。 */
   const [caps, setCaps] = useState<Record<string, ModelCapabilities>>(existing?.modelCapabilities ?? {})
-  /** 每个已选模型当前生效的输出上限与来源，用作输入框占位符。 */
-  const [effectiveLimits, setEffectiveLimits] = useState<Record<string, ModelOutputLimit>>({})
+  /** 每个已选模型在官方模型表里的输出上限，用作输入框占位符；表里没有的模型不在其中。 */
+  const [officialLimits, setOfficialLimits] = useState<Record<string, number>>({})
   const [longContext, setLongContext] = useState<'auto' | '1m' | '200k'>(
     existing?.longContext === undefined ? 'auto' : existing.longContext ? '1m' : '200k',
   )
@@ -172,11 +172,11 @@ export function GroupEditor({
     ? defaultModel
     : (selectedNames[0] ?? '')
 
-  // 已选模型当前生效的输出上限（留空时显示为占位符）；只在模型集合或分组变化时重拉。
+  // 已选模型在官方模型表里的输出上限（留空时显示为占位符）；只在模型集合或分组变化时重拉。
   const selectedSignature = selectedNames.join('\u0000')
   useEffect(() => {
     if (!profileId || !selectedSignature) {
-      setEffectiveLimits({})
+      setOfficialLimits({})
       return
     }
     let cancelled = false
@@ -184,8 +184,8 @@ export function GroupEditor({
       selectedSignature.split('\u0000').map(async (name) => {
         try {
           const info = await api.modelCapabilities(host, profileId, existing?.id, name)
-          return info.maxOutputTokens && info.maxOutputTokensSource
-            ? ([name, { maxOutputTokens: info.maxOutputTokens, source: info.maxOutputTokensSource }] as const)
+          return info.officialMaxOutputTokens !== undefined
+            ? ([name, info.officialMaxOutputTokens] as const)
             : null
         } catch {
           return null
@@ -193,9 +193,9 @@ export function GroupEditor({
       }),
     ).then((rows) => {
       if (cancelled) return
-      const next: Record<string, ModelOutputLimit> = {}
+      const next: Record<string, number> = {}
       for (const row of rows) if (row) next[row[0]] = row[1]
-      setEffectiveLimits(next)
+      setOfficialLimits(next)
     })
     return () => {
       cancelled = true
@@ -524,7 +524,7 @@ export function GroupEditor({
           <div className="mt-1.5 space-y-1">
             {selectedNames.map((model) => {
               const value = caps[model]?.maxOutputTokens
-              const effective = effectiveLimits[model]
+              const official = officialLimits[model]
               return (
                 <div key={model} className="flex items-center gap-1.5">
                   <span
@@ -541,7 +541,7 @@ export function GroupEditor({
                     onChange={(e) => setOutputLimit(model, e.target.value)}
                     aria-label={`${model} 的输出上限`}
                     data-group-output-limit={model}
-                    placeholder={effective?.source === 'official' ? formatTokens(effective.maxOutputTokens) : '未知'}
+                    placeholder={official !== undefined ? formatTokens(official) : '未知'}
                     className="h-6 w-20 rounded border border-border bg-surface px-1 text-right font-mono text-[13px] outline-none focus:border-border-strong"
                   />
                 </div>

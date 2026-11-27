@@ -235,29 +235,22 @@ function useModelPanel({
             hint={hint}
             onSelect={() => onSelect(pick.profileId, pick.groupId, pick.model)}
             trailing={
-              current ? (
-                <>
-                  {isCurrent(pick) && !price && !pricesLoading ? (
-                    <button data-raw-button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={`为 ${pick.model} 设置单价`}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onPointerUp={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        onSetupPrice(pick.model, pick.groupId)
-                      }}
-                      className="pointer-events-none rounded px-0.5 text-[12px] text-muted opacity-0 outline-none transition-opacity duration-[120ms] hover:text-text group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-                    >
-                      去设置
-                    </button>
-                  ) : null}
-                  <span hidden data-model-output-limit="">
-                    {limitText}
-                  </span>
-                </>
+              isCurrent(pick) && !price && !pricesLoading ? (
+                <button data-raw-button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`为 ${pick.model} 设置单价`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    onSetupPrice(pick.model, pick.groupId)
+                  }}
+                  className="pointer-events-none rounded px-0.5 text-[12px] text-muted opacity-0 outline-none transition-opacity duration-[120ms] hover:text-text group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                >
+                  去设置
+                </button>
               ) : undefined
             }
           >
