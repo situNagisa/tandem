@@ -5,7 +5,8 @@ import { autoCompactDue, autoCompactTriggerTokens } from '../src/context.js';
 import { subagentListing } from '../src/agent/prompt.js';
 
 test('上下文分类：自定义 agents 从系统提示里拆出，单独成项且不重复计数（反馈13#05）', async () => {
-  const { estimateBreakdown, estimateTokens } = await import('../src/context.js');
+  const { estimateBreakdown } = await import('../src/context.js');
+  const { estimateTokens } = await import('../src/util/tokens.js');
   const agents = [
     { name: 'explore', description: '只读探索代码结构' },
     { name: 'reviewer', description: '审阅改动并给出行级建议' },
@@ -54,7 +55,8 @@ test('自动压缩：本轮估算已达到阈值时触发', () => {
 });
 
 test('最占空间按用户轮次聚合：该轮总量 + 轮内最大项（反馈8#10）', async () => {
-  const { estimateBreakdown, estimateMessagesTokens } = await import('../src/context.js');
+  const { estimateBreakdown } = await import('../src/context.js');
+  const { estimateMessagesTokens } = await import('../src/util/tokens.js');
   const messages = [
     {
       id: 'u1',

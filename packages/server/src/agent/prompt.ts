@@ -8,10 +8,7 @@ import {
   READONLY_PROMPTS,
   type ReadonlyPromptDef,
 } from '../prompts/registry.js';
-
-function estimateTokens(text: string): number {
-  return text ? Math.ceil(text.length / 3.5) : 0;
-}
+import { estimateTokens } from '../util/tokens.js';
 
 function readInstructionFile(file: string): string | undefined {
   try {

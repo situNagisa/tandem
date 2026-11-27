@@ -13,15 +13,17 @@ import type {
 import { BUILTIN_NAMES, findCommandBody, parseSlashCommand } from '../agent/commands.js';
 import { isCommandLikeContent } from '@tandem/protocol';
 import { runTurn, type TurnResult } from '../agent/loop.js';
-import { estimateTokens } from '../context.js';
+import { estimateTokens } from '../util/tokens.js';
 import { planTurnRoute, routePlanInjection, routePlanText } from '../model-routing.js';
 import { completeText } from '../providers/index.js';
 import { costOf, priceForModel } from '../usage.js';
 import { errorMessage } from '../util/text.js';
 import type { QueuedUserInput, SessionRecord, SessionRuntime } from '../types.js';
 import type { Host } from '../host.js';
-import { turnMarks, turnsOf } from '../conversation/index.js';
+import { turnsOf } from '../conversation/index.js';
 import { compactLine } from './compaction.js';
+import { broadcastMessageEnd, broadcastMessageStart } from './commands.js';
+import { turnStatsOptions } from './sessions.js';
 import { cleanTitle, isContentBlock, rememberTextOf } from './helpers.js';
 
 export function ensureRuntime(host: Host, id: string): SessionRuntime {
@@ -136,8 +138,8 @@ export async function send(
       delivery: 'pending-steer',
     };
     rec.messages.push(message);
-    host.hub.broadcastSession(rec.id, { type: 'message_start', sessionId: rec.id, message });
-    host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message });
+    broadcastMessageStart(host, rec, message);
+    broadcastMessageEnd(host, rec, message);
     host.store.markDirty(rec.id, true);
     host.broadcastSummary(rec);
     broadcastPending(host, rec);
@@ -276,21 +278,9 @@ export async function sendToModel(
   rec.messages.push(message);
   // 每轮开始创建检查点：本轮 Write/Edit 执行前把原文件快照进去
   rt.checkpoint = host.checkpoints.create(rec.id, message.id);
-  // 这条消息开一轮时带上轮次标记；插队消息送达（delivery 有值）、摘要与系统注入不带。
-  const opened = message.delivery
-    ? undefined
-    : turnMarks(rec.messages).find((mark) => mark.messageId === message.id);
-  host.hub.broadcastSession(rec.id, {
-    type: 'message_start',
-    sessionId: rec.id,
-    message,
-    ...(opened ? { turn: opened } : {}),
-  });
-  host.hub.broadcastSession(rec.id, {
-    type: 'message_end',
-    sessionId: rec.id,
-    message,
-  });
+  // 这条消息开一轮时带上轮次标记（插队消息送达作为新一轮时同样带）；摘要与系统注入不带。
+  broadcastMessageStart(host, rec, message);
+  broadcastMessageEnd(host, rec, message);
   host.store.markDirty(rec.id, true);
   host.broadcastSummary(rec);
   // 分工×取向：一次性覆盖只作用于本轮；规则分类（零模型调用）后，提示行先插入，再开始本轮。
@@ -414,7 +404,7 @@ export function deliverSteerMessages(host: Host, rec: SessionRecord): void {
     message.inTurn = true;
   }
   for (const message of pending) {
-    host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message });
+    broadcastMessageEnd(host, rec, message);
   }
   host.store.markDirty(rec.id, true);
   host.broadcastSummary(rec);

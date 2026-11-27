@@ -12,7 +12,8 @@
       "path": "packages/server/src/conversation",
       "entry": "index.ts",
       "imports": [
-        "@tandem/protocol"
+        "@tandem/protocol",
+        "packages/server/src/util"
       ]
     }
   ],
@@ -144,15 +145,15 @@
           "pattern": "function\\s+keepFromIndex\\s*\\("
         },
         {
-          "what": "单条消息是否开一轮（旧入口）",
+          "what": "单条消息是否开一轮",
           "pattern": "function\\s+isTurnStart\\s*\\("
         },
         {
-          "what": "每条消息的轮号（旧入口）",
+          "what": "每条消息的轮号",
           "pattern": "function\\s+turnNumbers\\s*\\("
         },
         {
-          "what": "轮次大纲（旧入口）",
+          "what": "轮次大纲",
           "pattern": "function\\s+sessionTurns\\s*\\("
         }
       ],

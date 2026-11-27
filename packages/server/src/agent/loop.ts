@@ -45,7 +45,7 @@ import {
   routingSettingsOf,
   type RouteSignals,
 } from '../model-routing.js';
-import { appendNotice } from '../host/commands.js';
+import { appendNotice, broadcastMessageEnd, broadcastMessageStart } from '../host/commands.js';
 import { deliverSteerMessages } from '../host/turns.js';
 import { handoffSettings } from '../handoff.js';
 import {
@@ -186,16 +186,8 @@ export async function runTurn(
           ...(routePlan.executorModel ? { model: routePlan.executorModel } : {}),
         };
         rec.messages.push(assistant);
-        host.hub.broadcastSession(rec.id, {
-          type: 'message_start',
-          sessionId: rec.id,
-          message: assistant,
-        });
-        host.hub.broadcastSession(rec.id, {
-          type: 'message_end',
-          sessionId: rec.id,
-          message: assistant,
-        });
+        broadcastMessageStart(host, rec, assistant);
+        broadcastMessageEnd(host, rec, assistant);
         host.store.markDirty(rec.id, true);
         host.broadcastSummary(rec);
         reason = 'done';
@@ -407,11 +399,7 @@ export async function runTurn(
         model,
       };
       rec.messages.push(assistant);
-      host.hub.broadcastSession(rec.id, {
-        type: 'message_start',
-        sessionId: rec.id,
-        message: assistant,
-      });
+      broadcastMessageStart(host, rec, assistant);
       setAssistantMessage(host, rec, assistant.id);
 
       // 记录本轮实际注入的段落；变化时随 WS 推送，会话开头可展开查看
@@ -547,11 +535,7 @@ export async function runTurn(
               () => {
                 // 重试前清空这一条 assistant 的流式内容并让客户端覆盖显示，成功时不重复输出
                 assistant.content.length = 0;
-                host.hub.broadcastSession(rec.id, {
-                  type: 'message_start',
-                  sessionId: rec.id,
-                  message: assistant,
-                });
+                broadcastMessageStart(host, rec, assistant);
                 setAssistantMessage(host, rec, assistant.id);
               },
             );
@@ -590,11 +574,7 @@ export async function runTurn(
             requestMessages = buildRequestMessages(assistant.id);
             contextEstimate = measure(system, requestMessages);
             host.setContext(rec, contextEstimate, false);
-            host.hub.broadcastSession(rec.id, {
-              type: 'message_start',
-              sessionId: rec.id,
-              message: assistant,
-            });
+            broadcastMessageStart(host, rec, assistant);
             setAssistantMessage(host, rec, assistant.id);
           }
         }
@@ -728,11 +708,7 @@ export async function runTurn(
         : false;
 
       // 无论成功失败都下发最终消息（失败时可能是部分内容）；成功时带上本次用量
-      host.hub.broadcastSession(rec.id, {
-        type: 'message_end',
-        sessionId: rec.id,
-        message: assistant,
-      });
+      broadcastMessageEnd(host, rec, assistant);
       host.store.markDirty(rec.id, true);
       host.broadcastSummary(rec);
       if (result) {
@@ -762,8 +738,8 @@ export async function runTurn(
           const pendingIndex = rec.messages.findIndex((message) => message.delivery === 'pending-steer');
           if (pendingIndex >= 0) rec.messages.splice(pendingIndex, 0, orphanMessage);
           else rec.messages.push(orphanMessage);
-          host.hub.broadcastSession(rec.id, { type: 'message_start', sessionId: rec.id, message: orphanMessage });
-          host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message: orphanMessage });
+          broadcastMessageStart(host, rec, orphanMessage);
+          broadcastMessageEnd(host, rec, orphanMessage);
           host.store.markDirty(rec.id, true);
           host.broadcastSummary(rec);
         }
@@ -804,16 +780,8 @@ export async function runTurn(
             createdAt: Date.now(),
           };
           rec.messages.push(orphanMessage);
-          host.hub.broadcastSession(rec.id, {
-            type: 'message_start',
-            sessionId: rec.id,
-            message: orphanMessage,
-          });
-          host.hub.broadcastSession(rec.id, {
-            type: 'message_end',
-            sessionId: rec.id,
-            message: orphanMessage,
-          });
+          broadcastMessageStart(host, rec, orphanMessage);
+          broadcastMessageEnd(host, rec, orphanMessage);
           host.store.markDirty(rec.id, true);
           host.broadcastSummary(rec);
           // 工具卡默认折叠：把「未执行」如实告诉用户（CONV-21）。
@@ -844,16 +812,8 @@ export async function runTurn(
             createdAt: Date.now(),
           };
           rec.messages.push(orphanMessage);
-          host.hub.broadcastSession(rec.id, {
-            type: 'message_start',
-            sessionId: rec.id,
-            message: orphanMessage,
-          });
-          host.hub.broadcastSession(rec.id, {
-            type: 'message_end',
-            sessionId: rec.id,
-            message: orphanMessage,
-          });
+          broadcastMessageStart(host, rec, orphanMessage);
+          broadcastMessageEnd(host, rec, orphanMessage);
           host.store.markDirty(rec.id, true);
           host.broadcastSummary(rec);
         }
@@ -902,16 +862,8 @@ export async function runTurn(
               createdAt: Date.now(),
             };
             rec.messages.push(feedback);
-            host.hub.broadcastSession(rec.id, {
-              type: 'message_start',
-              sessionId: rec.id,
-              message: feedback,
-            });
-            host.hub.broadcastSession(rec.id, {
-              type: 'message_end',
-              sessionId: rec.id,
-              message: feedback,
-            });
+            broadcastMessageStart(host, rec, feedback);
+            broadcastMessageEnd(host, rec, feedback);
             host.store.markDirty(rec.id, true);
             host.broadcastSummary(rec);
             continue;
@@ -990,16 +942,8 @@ export async function runTurn(
               divisionPlan: request,
             };
             rec.messages.push(planMessage);
-            host.hub.broadcastSession(rec.id, {
-              type: 'message_start',
-              sessionId: rec.id,
-              message: planMessage,
-            });
-            host.hub.broadcastSession(rec.id, {
-              type: 'message_end',
-              sessionId: rec.id,
-              message: planMessage,
-            });
+            broadcastMessageStart(host, rec, planMessage);
+            broadcastMessageEnd(host, rec, planMessage);
             host.store.markDirty(rec.id, true);
             host.broadcastSummary(rec);
             host.pushInbox(host.inbox.recordDivisionPlan(request, rec.title));
@@ -1090,16 +1034,8 @@ export async function runTurn(
       const pendingSteerIndex = rec.messages.findIndex((message) => message.delivery === 'pending-steer');
       if (pendingSteerIndex >= 0) rec.messages.splice(pendingSteerIndex, 0, toolMessage);
       else rec.messages.push(toolMessage);
-      host.hub.broadcastSession(rec.id, {
-        type: 'message_start',
-        sessionId: rec.id,
-        message: toolMessage,
-      });
-      host.hub.broadcastSession(rec.id, {
-        type: 'message_end',
-        sessionId: rec.id,
-        message: toolMessage,
-      });
+      broadcastMessageStart(host, rec, toolMessage);
+      broadcastMessageEnd(host, rec, toolMessage);
       host.store.markDirty(rec.id, true);
       host.broadcastSummary(rec);
       noteMessageCompleted(host, rec, toolMessage.id, 'model');

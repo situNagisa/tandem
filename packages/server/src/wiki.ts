@@ -39,6 +39,7 @@ import { toPosix } from './util/path.js';
 import { costOfUsage, priceForModel } from './usage.js';
 import { candidateMetas, routingSettingsOf } from './model-routing.js';
 import { runTurn } from './agent/loop.js';
+import { broadcastMessageEnd, broadcastMessageStart } from './host/commands.js';
 import type { SessionRecord } from './types.js';
 import type { Host } from './host.js';
 
@@ -819,8 +820,8 @@ export class WikiManager {
           createdAt: Date.now(),
         };
         rec.messages.push(message);
-        this.host.hub.broadcastSession(rec.id, { type: 'message_start', sessionId: rec.id, message });
-        this.host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message });
+        broadcastMessageStart(this.host, rec, message);
+        broadcastMessageEnd(this.host, rec, message);
         const result = await runTurn(this.host, rec, { allowTask: false });
         if (active.abort.signal.aborted) throw new Error('已取消');
         if (result.reason === 'error') throw new Error(result.error ?? '模型请求失败');

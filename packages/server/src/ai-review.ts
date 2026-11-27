@@ -19,6 +19,7 @@ import { getChanges, getFileDiff, repoRootOf } from './changes.js';
 import { effectiveProfile } from './config.js';
 import { bodyOfMemory } from './memory.js';
 import { subagentConfig } from './host/subagents.js';
+import { broadcastMessageEnd, broadcastMessageStart } from './host/commands.js';
 import { errorMessage } from './util/text.js';
 import type { SessionRecord } from './types.js';
 import type { Host } from './host.js';
@@ -538,8 +539,8 @@ export class AiReviewManager {
       createdAt: Date.now(),
     };
     rec.messages.push(message);
-    this.host.hub.broadcastSession(rec.id, { type: 'message_start', sessionId: rec.id, message });
-    this.host.hub.broadcastSession(rec.id, { type: 'message_end', sessionId: rec.id, message });
+    broadcastMessageStart(this.host, rec, message);
+    broadcastMessageEnd(this.host, rec, message);
     this.host.store.markDirty(rec.id, true);
     this.host.broadcastSummary(rec);
     const timer = setTimeout(() => this.host.interrupt(rec.id), REVIEW_TIMEOUT_MS);

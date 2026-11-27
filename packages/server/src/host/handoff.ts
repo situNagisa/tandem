@@ -2,7 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import type { HandoffAction, HandoffReason, HandoffState } from '@tandem/protocol';
 import { normalizeContextSettings } from '../context-settings.js';
-import { contextWindowForModel, estimateMessagesTokens, estimateTokens } from '../context.js';
+import { contextWindowForModel } from '../context.js';
+import { estimateMessagesTokens, estimateTokens } from '../util/tokens.js';
 import {
   groupUsable,
   handoffMessage,

@@ -1,5 +1,5 @@
 // 上下文占用估算：请求前按字符数粗估各部分，收到真实 usage 后按比例校准。
-// 参考 Claude Code /context 的分类；token 估算使用字符数 / 3.5。
+// 参考 Claude Code /context 的分类；token 估算用 util/tokens.ts。
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type {
@@ -16,6 +16,7 @@ import type { ToolDefinition } from './types.js';
 import { builtinCapabilities, contextNoteOf, contextWindowWithChoice, overrideFor } from './providers/capabilities.js';
 import { subagentListing } from './agent/prompt.js';
 import { turnsOf } from './conversation/index.js';
+import { estimateMessagesTokens, estimateTokens } from './util/tokens.js';
 
 type PartKind = ContextBreakdown['parts'][number]['kind'];
 
@@ -68,12 +69,6 @@ function fallbackWindowFor(name: string): number {
   return 200_000;
 }
 
-/** 粗略 token 估算：英文约 3.5 字符/token，中文按字计更接近；统一用字符数/3.5。 */
-export function estimateTokens(text: string): number {
-  if (!text) return 0;
-  return Math.ceil(text.length / 3.5);
-}
-
 function readMemory(cwd: string): string {
   const parts: string[] = [];
   for (const name of ['AGENTS.md', 'CLAUDE.md']) {
@@ -123,22 +118,6 @@ function previewOf(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim();
   if (!line) return '';
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
-}
-
-/** 消息整体 token 估算（与 estimateBreakdown 的 messages/tool_results 口径一致）。 */
-export function estimateMessagesTokens(messages: Message[]): number {
-  let total = 0;
-  for (const message of messages) {
-    total += 4;
-    for (const block of message.content) {
-      if (block.type === 'text') total += estimateTokens(block.text);
-      else if (block.type === 'thinking') total += estimateTokens(block.text);
-      else if (block.type === 'image') total += 1_200;
-      else if (block.type === 'tool_use') total += estimateTokens(JSON.stringify(block.input ?? {}));
-      else if (block.type === 'tool_result') total += estimateTokens(block.content);
-    }
-  }
-  return total;
 }
 
 export interface TrimmedMessages {
