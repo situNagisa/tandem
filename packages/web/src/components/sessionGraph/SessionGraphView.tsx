@@ -198,11 +198,30 @@ export function SessionGraphView({
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el) return
-    const measure = () => setViewport({ top: el.scrollTop, height: el.clientHeight })
+    const measure = () =>
+      setViewport((prev) => {
+        const top = el.scrollTop
+        const next = el.clientHeight
+        return prev.top === top && prev.height === next ? prev : { top, height: next }
+      })
     measure()
+    // 挂载范围跟随卡片自己的滚动：同一帧内的多次 scroll 只量一次，卸载时清掉监听。
+    let frame = 0
+    const onScroll = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        measure()
+      })
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
     const observer = new ResizeObserver(measure)
     observer.observe(el)
-    return () => observer.disconnect()
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      el.removeEventListener('scroll', onScroll)
+      observer.disconnect()
+    }
   }, [height])
 
   /** 每个会话最新一轮的轮号：运行中的会话只在这一轮上显示动画。 */
