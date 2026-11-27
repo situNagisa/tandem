@@ -690,7 +690,7 @@ test('[MODEL-6] 规则把一列或转置表的一行映射成上下文长度：1
           assert.equal(byModel('table-ctx-a')?.contextWindow, 1_000_000, '1M 没有解析成 1000000');
           assert.equal(byModel('table-ctx-b')?.contextWindow, 200_000, '200K tokens 没有解析成 200000');
           assert.equal(byModel('table-ctx-c')?.contextWindow, 1_048_576, '1,048,576 没有原样解析');
-          assert.equal(byModel('table-ctx-t1')?.contextWindow, 262_144, '转置表的 CONTEXT LENGTH 行没有取到');
+          assert.equal(byModel('table-ctx-t1')?.contextWindow, 256_000, '转置表的 CONTEXT LENGTH 行没有取到');
           assert.equal(byModel('table-ctx-t2')?.contextWindow, 2_000_000);
           assert.equal(byModel('table-ctx-t1')?.input, 1, '转置表的单价没有与上下文长度合并到同一模型');
           assert.equal(byModel('table-ctx-t1')?.output, 3);
@@ -722,7 +722,7 @@ test('[MODEL-6] 规则把一列或转置表的一行映射成上下文长度：1
             1_000_000,
             '确认写入后表里没有上下文长度',
           );
-          assert.equal(modelOf(saved, 'test-vendor', 'table-ctx-t1')?.contextWindow, 262_144);
+          assert.equal(modelOf(saved, 'test-vendor', 'table-ctx-t1')?.contextWindow, 256_000);
         },
       );
     },

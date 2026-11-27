@@ -399,13 +399,16 @@ function assistantMessage(id: string, text: string): Message {
 const BIG_TURN = '需要压缩的早期对话。'.repeat(8_000);
 
 /** 五轮对话：第一轮很长（把上下文推过 20000 窗口的自动压缩阈值），其后四轮很短。 */
-function turnsWithBigFirst(): Message[] {
-  const messages: Message[] = [userMessage('t1u', BIG_TURN), assistantMessage('t1a', '第一轮处理完了。')];
+function turnsWithBigFirst(first: string = BIG_TURN): Message[] {
+  const messages: Message[] = [userMessage('t1u', first), assistantMessage('t1a', '第一轮处理完了。')];
   for (let i = 2; i <= 5; i += 1) {
     messages.push(userMessage(`t${i}u`, `第 ${i} 轮：继续`), assistantMessage(`t${i}a`, `第 ${i} 轮的回答`));
   }
   return messages;
 }
+
+/** 约 15 万 token 的一轮：阈值 0.5 时超过 200000 窗口的触发点（10 万），不到 1000000 窗口的触发点（50 万）。 */
+const HUGE_TURN = '需要压缩的早期对话。'.repeat(52_500);
 
 function hasBetaHeader(captured: Captured[]): Captured[] {
   return chatRequests(captured).filter((item) =>
@@ -1027,8 +1030,8 @@ test('[MODEL-26] 会话选只用 200K：占用分母与自动压缩按 200000；
         ],
       },
       configure: (host) => {
-        // 阈值调小，让同一段历史在小分母下触发、在大分母下不触发。
-        host.config.context = { ...DEFAULT_CONTEXT_SETTINGS, autoCompactThreshold: 0.1 };
+        // 阈值取设置允许的下限 0.5，让同一段历史在小分母下触发、在大分母下不触发。
+        host.config.context = { ...DEFAULT_CONTEXT_SETTINGS, autoCompactThreshold: 0.5 };
       },
     },
     async (fixture) => {
@@ -1040,7 +1043,7 @@ test('[MODEL-26] 会话选只用 200K：占用分母与自动压缩按 200000；
         text: '[#choose-200k] 请回答',
         groupId: 'g-ctx',
         longContext: false,
-        history: turnsWithBigFirst(),
+        history: turnsWithBigFirst(HUGE_TURN),
       });
       assert.equal(chose.result.reason, 'done', chose.result.error);
       assert.equal((await contextOf(fixture, chose.session.id)).contextWindow, 200_000, '选了 200K 后分母不是 200000');
@@ -1050,7 +1053,7 @@ test('[MODEL-26] 会话选只用 200K：占用分母与自动压缩按 200000；
       const unset = await turn(fixture, {
         text: '[#unset] 请回答',
         groupId: 'g-ctx',
-        history: turnsWithBigFirst(),
+        history: turnsWithBigFirst(HUGE_TURN),
       });
       assert.equal(unset.result.reason, 'done', unset.result.error);
       assert.equal((await contextOf(fixture, unset.session.id)).contextWindow, 1_000_000, '不设时没有按来源值');
@@ -1062,7 +1065,7 @@ test('[MODEL-26] 会话选只用 200K：占用分母与自动压缩按 200000；
         text: '[#explicit-true] 请回答',
         groupId: 'g-ctx',
         longContext: true,
-        history: turnsWithBigFirst(),
+        history: turnsWithBigFirst(HUGE_TURN),
       });
       assert.equal(explicit.result.reason, 'done', explicit.result.error);
       assert.equal((await contextOf(fixture, explicit.session.id)).contextWindow, 1_000_000);
