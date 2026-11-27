@@ -3,8 +3,8 @@
  * 生成官方模型表的内置快照 packages/server/src/model/seed.generated.ts。
  *
  * 用刷新所用的同一套代码（model/refresh.ts 的 fetchVendorModels）逐条抓取厂商官方页面、解析、
- * 按模型名合并，然后与快照里已收录的数据合并（刷新只覆盖页面提供的字段与型号）。抓取或解析
- * 失败的厂商保留快照里的数据，脚本以非零退出并列出原因；不手填任何数字。
+ * 按模型名合并；抓取成功的厂商，快照里的模型就是各条规则合并后的结果。抓取或解析失败的厂商
+ * 保留快照里的数据与日期，脚本以非零退出并列出原因；不手填任何数字。
  *
  * 用法：
  *   node scripts/model-table-snapshot.mjs                # 全部厂商
@@ -29,7 +29,6 @@ if (!process.env.TANDEM_SNAPSHOT_TSX) {
 const { fetchVendorModels, defaultVendors } = await import(
   path.join(ROOT, 'packages/server/src/model/index.ts')
 )
-const { mergeVendorModels } = await import(path.join(ROOT, 'packages/server/src/model/merge.ts'))
 const { writeFileSync } = await import('node:fs')
 
 const argv = process.argv.slice(2)
@@ -57,10 +56,10 @@ for (const vendor of vendors) {
   }
   try {
     const result = await fetchVendorModels(vendor)
-    vendor.models = mergeVendorModels(vendor, result.models)
+    vendor.models = result.models
     vendor.updatedAt = today()
     changed++
-    console.log(`${vendor.id}: ${result.models.length} 个型号来自官方页面，合并后 ${vendor.models.length} 个`)
+    console.log(`${vendor.id}: ${result.models.length} 个型号来自官方页面`)
     for (const row of result.skipped) {
       console.log(`  跳过（第 ${row.rule} 条规则）：${row.text} —— ${row.reason}`)
     }
