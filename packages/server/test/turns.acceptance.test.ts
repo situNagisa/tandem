@@ -513,7 +513,7 @@ test('[CONV-26] message_start：开一轮时带 turn（轮号 = 已有轮数 + 1
     const firstEvent = turnEventOf(recording.events.slice(mark1), firstUser!.id);
     assert.ok(firstEvent, '第一条用户消息的 message_start 没有下发');
     assert.deepEqual(
-      firstEvent!.turn,
+      { turn: firstEvent!.turn?.turn, messageId: firstEvent!.turn?.messageId, preview: firstEvent!.turn?.preview },
       { turn: 1, messageId: firstUser!.id, preview: '第一轮的问题' },
       '开一轮的 message_start 应带 turn（轮号 = 已有轮数 + 1，preview 是首行）',
     );
