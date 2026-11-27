@@ -8,6 +8,7 @@ import { useCopy } from '../../lib/useCopy'
 import { api } from '../../lib/api'
 import { useIsMobile } from '../../lib/hooks'
 import { stripMemoryMeta } from '../../lib/memory'
+import { isDraftSession } from '../../lib/draftSession'
 import { useContextBreakdown } from '../chat/ContextMeter'
 import { rememberWikiHost, useWikiStore } from '../../store/useWikiStore'
 import { loadCollapsedGroups, loadPanelWidth, usePanelGroups, type GroupId } from './shared'
@@ -156,7 +157,8 @@ export function useRightPanelData() {
   // 整个会话每个 Key 的调用次数由服务端按整条线汇总（不随挂载的窗口变化）。
   const [keyCalls, setKeyCalls] = useState<Array<{ keyId: string; calls: number }> | null>(null)
   useEffect(() => {
-    if (!host || !sessionId) {
+    // 草稿会话在服务端还不存在：不去取用量（会 404）。
+    if (!host || !sessionId || isDraftSession(sessionId)) {
       setKeyCalls(null)
       return
     }
