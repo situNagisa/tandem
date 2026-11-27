@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284]
+export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284, 290]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -4349,5 +4349,209 @@ desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，�
       assert.equal(requests[0].max_tokens, 128000, '首次请求应使用模型输出上限')
       assert.equal(requests[1].max_tokens, 64000, '重试应使用上游给出的最大值')
     })
+
+desktop('思考签名经工作站代理与真实工具循环原样保存并带回上游', async (page) => {
+  // 真实链路：主机循环 → 工作站代理（另一个进程）→ 本地假 Anthropic 上游。
+  // 假上游第一次回带签名的思考 + 加密块 + 工具调用；第二次请求必须原样带回带签名的思考块，
+  // 否则 400。回合结束后从落盘会话文件里确认块上的签名还在。
+  const SIGNATURE = `sig_${'aB12'.repeat(200)}`
+  const REDACTED = `enc_${'Zm9vYmFy'.repeat(64)}`
+  const TOOL_ID = 'toolu_e2e_replay'
+  const TEXT = '先看看目录，再决定下一步。'
+  const requests = []
+  const writeSse = (res, events) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (const event of events) res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    res.end()
+  }
+  const textReply = (res, value) =>
+    writeSse(res, [
+      { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 0 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: value } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 6 } },
+      { type: 'message_stop' },
+    ])
+  const server = http.createServer((req, res) => {
+    let raw = ''
+    req.on('data', (chunk) => (raw += chunk))
+    req.on('end', () => {
+      let body = {}
+      try {
+        body = raw ? JSON.parse(raw) : {}
+      } catch {
+        body = {}
+      }
+      requests.push(body)
+      if (isTitleRequest(body)) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ content: [{ type: 'text', text: '回传验证' }] }))
+        return
+      }
+      const messages = Array.isArray(body.messages) ? body.messages : []
+      const assistant = messages.find((message) => message.role === 'assistant')
+      if (!assistant) {
+        writeSse(res, [
+          { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 0 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: TEXT } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: SIGNATURE } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'content_block_start', index: 1, content_block: { type: 'redacted_thinking', data: REDACTED } },
+          { type: 'content_block_stop', index: 1 },
+          {
+            type: 'content_block_start',
+            index: 2,
+            content_block: { type: 'tool_use', id: TOOL_ID, name: 'Bash', input: {} },
+          },
+          { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"command":"echo replay-ok"}' } },
+          { type: 'content_block_stop', index: 2 },
+          { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 20 } },
+          { type: 'message_stop' },
+        ])
+        return
+      }
+      const content = Array.isArray(assistant.content) ? assistant.content : []
+      const thinking = content.find((block) => block?.type === 'thinking')
+      const redacted = content.find((block) => block?.type === 'redacted_thinking')
+      const hasResult = messages.some(
+        (message) => message.role === 'user' && Array.isArray(message.content)
+          && message.content.some((block) => block?.type === 'tool_result' && block.tool_use_id === TOOL_ID),
+      )
+      if (!hasResult || thinking?.signature !== SIGNATURE || redacted?.data !== REDACTED) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: '思考块没有带签名回来' } }))
+        return
+      }
+      textReply(res, '目录看完了。')
+    })
+  })
+  const port = await listen(server)
+  let profileId
+  let sessionId
+  let ws
+  try {
+    const profile = await api(wsBase, token, '/api/workstation/profiles', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '回传验证假上游',
+        kind: 'anthropic',
+        baseUrl: `http://127.0.0.1:${port}`,
+        apiKey: 'sk-e2e-history-replay',
+        models: ['claude-sonnet-4-5'],
+        defaultModel: 'claude-sonnet-4-5',
+      }),
+    })
+    profileId = profile.id
+    const created = await api(base, token, '/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        cwd: repo,
+        profileId,
+        model: 'claude-sonnet-4-5',
+        permissionMode: 'bypassPermissions',
+        title: '回传验证',
+      }),
+    })
+    sessionId = created.id
+    const socket = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`)
+    ws = socket
+    let wsError = ''
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`连接主机超时${wsError}`)), 10_000)
+        ws.on('open', () => {
+          ws.send(JSON.stringify({ type: 'subscribe', sessionId }))
+          ws.send(JSON.stringify({ type: 'send', sessionId, content: [{ type: 'text', text: `[#e2e-replay] ${TEXT}` }] }))
+          clearTimeout(timer)
+          resolve()
+        })
+        ws.on('message', (raw) => {
+          let message
+          try {
+            message = JSON.parse(String(raw))
+          } catch {
+            return
+          }
+          if (message.type === 'error') wsError = `：${message.message}`
+        })
+        ws.on('error', reject)
+      })
+    } catch (err) {
+      throw new Error(`发送消息失败${wsError}：${err.message}`)
+    }
+    const deadline = Date.now() + 30_000
+    let session
+    for (;;) {
+      const rec = await api(base, token, `/api/sessions/${sessionId}`)
+      if (rec.status !== 'running' && rec.messages?.some((message) => message.role === 'assistant')) {
+        session = rec
+        break
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`回传验证回合超时（状态 ${rec.status}，消息 ${rec.messages?.length ?? 0} 条）${wsError}`)
+      }
+      await sleep(500)
+    }
+    ws.close()
+    const assistant = session.messages.find((message) => message.role === 'assistant' && message.model === 'claude-sonnet-4-5')
+    assert.ok(assistant, '会话里没有这一轮 assistant 消息')
+    const thinking = assistant.content.find((block) => block.type === 'thinking' && block.signature)
+    const encrypted = assistant.content.find((block) => block.type === 'thinking' && block.redacted)
+    assert.equal(thinking?.signature, SIGNATURE, '主机保存的思考块没有签名')
+    assert.equal(encrypted?.redacted, REDACTED, '主机保存的加密块没有数据')
+    assert.ok(assistant.content.some((block) => block.type === 'tool_use' && block.id === TOOL_ID), '没有工具调用块')
+
+    const loopRequests = requests.filter((body) => !isTitleRequest(body))
+    assert.equal(loopRequests.length, 2, `工具循环向假上游发起的请求数不对：${loopRequests.length}`)
+    const replay = loopRequests[1].messages.find((message) => message.role === 'assistant')
+    assert.equal(replay?.content?.[0]?.type, 'thinking', '第二次请求的思考块不在工具调用之前')
+    assert.equal(replay?.content?.[0]?.signature, SIGNATURE, '第二次请求没有原样带回思考签名')
+    assert.ok(
+      replay?.content?.some((block) => block.type === 'redacted_thinking' && block.data === REDACTED),
+      '第二次请求没有原样带回加密块',
+    )
+
+    // 落盘：消息在线程日志里，等节流写盘后读取。
+    const logFile = path.join(configDir, 'sessions', `${sessionId}.jsonl`)
+    const stored = await waitForValue(() => {
+      let lines = []
+      try {
+        lines = readFileSync(logFile, 'utf8').split('\n').filter(Boolean)
+      } catch {
+        return undefined
+      }
+      const messages = new Map()
+      for (const line of lines) {
+        let entry
+        try {
+          entry = JSON.parse(line)
+        } catch {
+          continue
+        }
+        for (const message of Array.isArray(entry.messages) ? entry.messages : [entry]) {
+          if (message?.id) messages.set(message.id, message)
+        }
+      }
+      const record = messages.get(assistant.id)
+      return record?.content?.some((block) => block.type === 'thinking' && block.signature === SIGNATURE)
+        ? record
+        : undefined
+    }, 15_000, '会话文件写入思考签名')
+    const storedThinking = stored.content.find((block) => block.type === 'thinking' && block.signature)
+    assert.equal(storedThinking?.signature, SIGNATURE, '落盘会话里的思考签名不完整')
+    assert.equal(
+      stored.content.find((block) => block.type === 'thinking' && block.redacted)?.redacted,
+      REDACTED,
+      '落盘会话里的加密块数据不完整',
+    )
+  } finally {
+    ws?.close()
+    server.close()
+    if (sessionId) await api(base, token, `/api/sessions/${sessionId}`, { method: 'DELETE' }).catch(() => undefined)
+    if (profileId) await api(wsBase, token, `/api/workstation/profiles/${profileId}`, { method: 'DELETE' }).catch(() => undefined)
+  }
+})
 
 }
