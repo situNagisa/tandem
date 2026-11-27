@@ -57,6 +57,7 @@
 - Haiku 5.5 按单次请求的提示 token 数分段计价：不超过 100K 用低价档，超过 100K 整条请求用高价档（输入 0.5 / 输出 2.5 美元每百万 token），上下文面板同时显示提示。
 - provider 返回的 `contextWindow` 仍优先：比 1M 小的窗口把默认改成 200K，但仍可手动切 1M。
 - 验证：单测 `capabilities`、`context`、`anthropic-long-context`；回归「1M 上下文开关按型号能力显示，切换后上下文卡分母变化」「旧上下文快照的分母按当前型号与 1M 开关实时计算」。
+- 单次输出上限（模型一次回复最多输出多少 token）与上下文窗口同级，见 [output-limit.md](output-limit.md)。
 
 ## 模型映射表（MODEL-9…13）
 
