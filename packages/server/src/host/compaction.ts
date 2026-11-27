@@ -267,7 +267,8 @@ function fitForCompactor(messages: Message[], contextWindow: number, reservedTok
           return { ...block, text: `${block.text.slice(0, clip)}\n…（压缩前已截断）` };
         }
         if (block.type === 'thinking' && block.text.length > clip) {
-          return { ...block, text: block.text.slice(0, clip) };
+          // 截断后的思考与签名不再对应，去掉签名与加密数据。
+          return { type: 'thinking', text: block.text.slice(0, clip) };
         }
         return block;
       }),

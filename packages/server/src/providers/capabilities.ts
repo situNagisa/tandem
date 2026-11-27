@@ -411,12 +411,15 @@ export const ANTHROPIC_THINKING_BUDGETS: Partial<Record<ReasoningEffort, number>
 /**
  * 历史回复里要原样带回的思考凭证：按上游家族决定字段名。
  * DeepSeek（OpenAI 兼容）要 reasoning_content；Gemini 3 要 tool_calls 的 thought_signature。
+ * `upstreamModel` 是映射后的上游 id：会话里的模型名可能被用户改名或经模型映射转发。
  */
 export function reasoningReplayFor(
   kind: ProviderKind,
   model: string,
+  upstreamModel?: string,
 ): 'reasoning_content' | 'thought_signature' | undefined {
   if (kind === 'gemini') return 'thought_signature';
-  if ((kind === 'openai' || kind === 'openai-compatible') && /^deepseek/i.test(model)) return 'reasoning_content';
-  return undefined;
+  if (kind !== 'openai' && kind !== 'openai-compatible') return undefined;
+  const deepseek = [model, upstreamModel].some((name) => !!name && /deepseek/i.test(name));
+  return deepseek ? 'reasoning_content' : undefined;
 }
