@@ -5,7 +5,7 @@ import type { Host } from '../../host.js';
 import type { SessionRecord } from '../../types.js';
 import { executeTool } from '../../tools/index.js';
 import { isReadOnlySubagentInput } from '../../tools/task.js';
-import { errorMessage, truncateMiddle } from '../../util/text.js';
+import { truncateMiddle } from '../../util/text.js';
 import { toolFinished, toolStarted } from '../../run-state.js';
 
 /** 这些工具之间没有副作用，可以并行执行。 */

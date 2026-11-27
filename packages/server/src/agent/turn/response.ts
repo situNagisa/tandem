@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { ContentBlock, Message } from '@tandem/protocol';
 import type { TurnContext } from './context.js';
 import type { RequestTarget } from './route.js';
-import type { RequestState } from './request.js';
+import type { RequestState } from './request-build.js';
 import type { StepSignals } from './step.js';
 import { truncatedByLimit } from '../../providers/output-limit.js';
 import { costOfUsage, priceForModel } from '../../usage.js';

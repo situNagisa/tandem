@@ -28,7 +28,7 @@ export type ResolveOutcome =
   | { kind: 'break' };
 
 export async function resolveRequestTarget(ctx: TurnContext): Promise<ResolveOutcome> {
-  const { host, rec, rt, abort } = ctx;
+  const { host, rec, rt } = ctx;
   const routed = await routeModel(ctx);
   const requestProfileId = routed?.profileId ?? rec.profileId;
   const requestGroupId = routed?.groupId ?? (routed ? undefined : rec.groupId);
