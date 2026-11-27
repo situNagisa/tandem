@@ -83,7 +83,7 @@ const RULES = [
 
   // 会话与消息
   [/^packages\/server\/src\/conversation\//, ['conversation', 'turns-lines']],
-  // 轮、当前轮、窗口与跳转（CONV-26…34）的实现住在 conversation/ 与 lib/scroll/，消息列表与轮次条是入口。
+  // 轮、当前轮、窗口与跳转（CONV-26…34）的实现住在 conversation/，消息列表与轮次条是入口。
   [/^packages\/web\/src\/(conversation|lib\/scroll)\//, ['conversation', 'session-graph', 'shell', 'turns-lines', 'turn-jump']],
   [/^packages\/web\/src\/components\/(MessageList|chat\/TurnRail)\.tsx$/, ['conversation', 'turns-lines', 'turn-jump']],
   [/^packages\/server\/src\/(agent\/(loop|prompt|resume|retry|timing|commands)|external|context|context-settings|checkpoints|changes|vcs|worktree|tasks|redact|search)\.ts$/, ['conversation']],

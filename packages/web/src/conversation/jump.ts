@@ -22,6 +22,8 @@ export function sessionJumpKey(hostId: string, sessionId: string): string {
   return `${hostId}:${sessionId}`
 }
 
+/** 每次跳转发一次的窗口事件（观察者据此知道正在跳转）。 */
+export const JUMP_EVENT = 'tandem-jump-message'
 /** 高亮停留时长（CONV-29 要求短暂高亮）。 */
 const HIGHLIGHT_MS = 1200
 
@@ -44,6 +46,11 @@ export function jumpTo(target: JumpTarget, options: { key: string; align?: JumpA
     target,
     align: options.align === 'start' ? 'start' : 'center',
   }
+  window.dispatchEvent(
+    new CustomEvent(JUMP_EVENT, {
+      detail: { key: options.key, token, messageId: target.messageId, toolUseId: target.toolUseId },
+    }),
+  )
   if (expireTimer) window.clearTimeout(expireTimer)
   // 目标一直挂不上（网络失败、视图已切走）：自动失效，别让下一次挂载去领旧跳转。
   expireTimer = window.setTimeout(() => {

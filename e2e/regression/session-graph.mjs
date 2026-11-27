@@ -104,7 +104,7 @@ fb2102('反馈2102#02：会话图快速连点两个节点，最终停在第二�
       const firstId = await nodes.nth(Math.floor(count * 0.3)).getAttribute('data-graph-turn-id')
       const secondId = await nodes.nth(Math.floor(count * 0.6)).getAttribute('data-graph-turn-id')
       const scrollTop = () => page.evaluate(() => document.querySelector('.chat-scroll').scrollTop)
-      // 跳转落点是目标轮居中（scrollIntoView block: center）：返回目标中心相对视口中心的偏移。
+      // 跳转落点是目标轮开头贴顶（CONV-28）：返回目标行顶部到对话区顶部的距离。
       const centerOffset = (id) =>
         page.evaluate((id) => {
           const root = document.querySelector('.chat-scroll')
@@ -112,7 +112,7 @@ fb2102('反馈2102#02：会话图快速连点两个节点，最终停在第二�
           if (!el) return null
           const box = root.getBoundingClientRect()
           const target = el.getBoundingClientRect()
-          return target.top + target.height / 2 - (box.top + box.height / 2)
+          return target.top - box.top
         }, id)
       await page.evaluate(() => {
         window.__fb02 = { on: true, samples: [] }
@@ -140,8 +140,8 @@ fb2102('反馈2102#02：会话图快速连点两个节点，最终停在第二�
       const final = await scrollTop()
       assert.ok(offset !== null, `找不到第二个目标 ${secondId}`)
       assert.ok(
-        Math.abs(offset) < 60,
-        `快速连点后第二个目标没有居中，偏移 ${Math.round(offset)}px（起点 ${Math.round(beforeClicks)}，停在 ${Math.round(final)}）`,
+        offset !== null && offset >= 0 && offset <= 24,
+        `快速连点后第二个目标没有贴顶，偏移 ${Math.round(offset ?? -1)}px（起点 ${Math.round(beforeClicks)}，停在 ${Math.round(final)}）`,
       )
       // 第二次点击之后，滚动只能朝第二个目标单调前进：不能先冲到第一个目标再回弹。
       const after = samples.slice(clickedAt ?? 0)
@@ -831,6 +831,9 @@ desktop('会话图：时间倒序、子代理始终展开、悬停会话线高�
       await graph.locator('div[data-kind="turn"]').first().click()
       await breadcrumb.waitFor({ state: 'detached', timeout: 10_000 })
       await page.locator('[data-turn-id]').first().waitFor({ state: 'visible', timeout: 10_000 })
+      await page
+        .waitForFunction(() => document.querySelectorAll('.msg-jump-hit').length === 0, null, { timeout: 5_000 })
+        .catch(() => {})
       assert.equal(await page.locator('.msg-jump-hit').count(), 0, '从子代理视图返回后消息仍被高亮')
 
       // 卡片右上角可全高展开，顶部返回恢复面板；全高页头不再有汇总。
@@ -1259,7 +1262,9 @@ desktop('反馈2156#01：会话图跳转只定位，目标消息没有高亮背�
         messageId,
         { timeout: 12_000 },
       )
-      await page.waitForTimeout(500)
+      await page
+        .waitForFunction(() => document.querySelectorAll('.msg-jump-hit').length === 0, null, { timeout: 5_000 })
+        .catch(() => {})
       assert.equal(await page.locator('.msg-jump-hit').count(), 0, '跳转后消息仍被加上高亮类')
       const style = await page.evaluate((id) => {
         const row = document
