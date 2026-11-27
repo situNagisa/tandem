@@ -1,5 +1,6 @@
 // 消息区滚动：唯一写 scrollTop 的地方。跟随 / 贴底由控制器写，阅读按视口首行保持位置，
 // 跳转只做定长缓动。
+import { isJumpPending } from './jump'
 import { JumpMotion } from './jumpMotion'
 import { ScrollAnchor, pinLanding } from './scrollAnchor'
 import { bindScrollInput, revealElement } from './scrollInput'
@@ -81,9 +82,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   }
 
   destroy(): void {
-    this.teardown()
-    this.box = null
-    this.content = null
+    this.detachDom()
     this.listeners.clear()
     this.jumpEndListeners.clear()
     this.state = { kind: 'idle' }
@@ -95,7 +94,8 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.heightAtFrame = -1
     this.anchor.clear()
     this.spring = null
-    this.abandonJump()
+    // 这个视图自己的跳转还没结算（打开另一个会话后立刻跳到某一轮）时保留它，只放弃别的视图的。
+    if (!isJumpPending(key)) this.abandonJump()
     this.settleFrames = 0
     this.setState({ kind: 'settling' })
     this.writeBottom()
@@ -178,7 +178,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   setIntent(intent: 'up' | 'down' | null): void {
     this.intent = intent
   }
-
   userTakeover(): void {
     if (this.motion) {
       this.cancelJump()
@@ -216,11 +215,12 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     const cause = classifyScroll(this.prev, sample, this.mark)
     this.prev = sample
     if (cause === 'user') {
+      // 跳转途中的位置变化来自布局与钳制（刚换窗口、落点那几行排版），用户输入
+      // 由 userTakeover 结束跳转；这里继续按落点写，不把它当成用户接管。
+      if (this.motion) return
       this.anchor.release()
       this.anchor.capture()
-      if (this.motion) {
-        this.cancelJump()
-      } else if (this.tail && atBottom(sample) && this.intent === 'down') {
+      if (this.tail && atBottom(sample) && this.intent === 'down') {
         this.setState({ kind: 'following' })
       } else {
         this.setState({ kind: 'detached' })
@@ -232,8 +232,8 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
 
   /** 用户接管：退出跟随（跳转由 cancelJump 单独结算）。 */
   private leaveFollow(): void {
-    if (!this.box) return
-    if (this.state.kind !== 'following' && this.state.kind !== 'settling') return
+    const box = this.box
+    if (!box || (this.state.kind !== 'following' && this.state.kind !== 'settling')) return
     this.anchor.release()
     this.spring = null
     this.setState({ kind: 'detached' })
