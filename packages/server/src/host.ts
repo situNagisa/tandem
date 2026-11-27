@@ -103,10 +103,14 @@ import {
   ensureRuntime,
   handleUserContent,
   interrupt,
+  pendingOf,
+  removePending,
   resumeAfterHandoff,
   send,
+  sendPendingNow,
   sendToModel,
   updateTodos,
+  type SendOptions,
 } from './host/turns.js';
 import {
   appendLocalAssistant,
@@ -852,8 +856,24 @@ export class Host {
     content: ContentBlock[],
     route?: TurnRouteOverride,
     quotes?: ConversationQuote[],
+    options: SendOptions = {},
   ): Promise<void> {
-    return send(this, sessionId, content, route, quotes);
+    return send(this, sessionId, content, route, quotes, options);
+  }
+
+  /** 待送达的插队 / 排队消息（按发送顺序）。 */
+  pendingOf(sessionId: string): import('@tandem/protocol').PendingSends {
+    return pendingOf(this, sessionId);
+  }
+
+  /** 取消一条待送达消息，返回内容供回填输入框。 */
+  removePending(sessionId: string, pendingId: string): Promise<import('@tandem/protocol').PendingSend | undefined> {
+    return removePending(this, sessionId, pendingId);
+  }
+
+  /** 立即插队 / 立即发送。 */
+  sendPendingNow(sessionId: string, pendingId: string): Promise<void> {
+    return sendPendingNow(this, sessionId, pendingId);
   }
 
   handleUserContent(
@@ -861,8 +881,9 @@ export class Host {
     content: ContentBlock[],
     route?: TurnRouteOverride,
     quotes?: ConversationQuote[],
+    options: { delivery?: import('@tandem/protocol').Message['delivery'] } = {},
   ): Promise<void> {
-    return handleUserContent(this, rec, content, route, quotes);
+    return handleUserContent(this, rec, content, route, quotes, options);
   }
 
   sendToModel(
@@ -870,8 +891,9 @@ export class Host {
     content: ContentBlock[],
     route?: TurnRouteOverride,
     quotes?: ConversationQuote[],
+    options: { delivery?: import('@tandem/protocol').Message['delivery'] } = {},
   ): Promise<void> {
-    return sendToModel(this, rec, content, route, quotes);
+    return sendToModel(this, rec, content, route, quotes, options);
   }
 
   autoTitle(rec: SessionRecord, firstText: string, baseTitle: string): Promise<void> {

@@ -6,6 +6,7 @@ import type {
   HostInfo,
   InjectionSnapshot,
   Message,
+  PendingSends,
   PermissionRequest,
   Profile,
   SessionPlan,
@@ -108,7 +109,6 @@ export interface MessageGap {
 /** 界面上的消息：多出本地乐观状态字段。 */
 export interface UiMessage extends Message {
   local?: boolean
-  queued?: boolean
   /** 分页缺口占位（不是真实消息，不参与工具结果与轮次统计）。 */
   gap?: MessageGap
 }
@@ -173,6 +173,8 @@ export interface ActiveSession {
   summary: SessionSummary | null
   messages: UiMessage[]
   pending: PermissionRequest[]
+  /** 待送达的插队 / 排队消息（服务端权威状态，随 session.pending 与 pending 事件同步）。 */
+  pendingSends?: PendingSends
   /** 已处理的审批（客户端本地记录）：在对话流里留一行结果。 */
   permissionTrail?: PermissionTrailEntry[]
   todos: Todo[]

@@ -186,6 +186,7 @@ export function registerWsRoutes(app: FastifyInstance, deps: RouteDeps): void {
               msg.content,
               normalizeRouteOverride(msg.route),
               msg.quotes,
+              msg.mode === 'queue' ? { mode: 'queue' } : { mode: 'steer' },
             );
           })()
             .catch((err: Error) => sendError(err.message));
@@ -197,6 +198,22 @@ export function registerWsRoutes(app: FastifyInstance, deps: RouteDeps): void {
             return;
           }
           host.interrupt(msg.sessionId);
+          break;
+        }
+        case 'cancel_pending': {
+          if (!canSend(principal.role) || !canSee(msg.sessionId)) {
+            sendError('没有编辑该会话待送达消息的权限');
+            return;
+          }
+          void host.removePending(msg.sessionId, msg.pendingId).catch((err: Error) => sendError(err.message));
+          break;
+        }
+        case 'send_pending_now': {
+          if (!canSend(principal.role) || !canSee(msg.sessionId)) {
+            sendError('没有发送该会话待送达消息的权限');
+            return;
+          }
+          void host.sendPendingNow(msg.sessionId, msg.pendingId).catch((err: Error) => sendError(err.message));
           break;
         }
         case 'retry_now': {

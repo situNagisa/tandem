@@ -22,7 +22,11 @@ interface Options {
   setCompletion: Dispatch<SetStateAction<Completion | null>>
   sessionId: string | null
   composerResetNonce: number
-  seed: { text: string } | null
+  seed: {
+    text: string
+    images?: Array<{ mediaType: string; dataBase64: string }>
+    quotes?: ConversationQuote[]
+  } | null
   clearPromptSeed: () => void
   scopeTarget: SessionTarget | undefined
   disabled: boolean
@@ -102,6 +106,18 @@ export function useComposerDraft({
   useEffect(() => {
     if (!seed || !isTargetFocused(scopeTarget ?? null)) return
     setText(seed.text)
+    setPasted([])
+    if (seed.images?.length) {
+      setAttachments(
+        seed.images.map((image, i) => ({
+          id: `seed-${Date.now()}-${i}`,
+          mediaType: image.mediaType,
+          dataBase64: image.dataBase64,
+          name: `图片 ${i + 1}`,
+        })),
+      )
+    }
+    if (seed.quotes?.length) setReplies(seed.quotes)
     clearPromptSeed()
     window.requestAnimationFrame(() => {
       const editor = editorRef.current

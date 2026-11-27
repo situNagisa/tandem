@@ -853,6 +853,24 @@ export interface Message {
   ttftMs?: number;
   /** 工具结果消息：执行该批工具的耗时（毫秒，含审批等待）。 */
   toolDurationMs?: number;
+  /** 插队消息：'pending-steer' 待送达（气泡下带操作）；'steered' 已送达（显示「已插队」）。 */
+  delivery?: 'pending-steer' | 'steered';
+  /** 插队消息在送达时并入正在进行的那一轮：轮次条、大纲、会话图不为它新增条目。 */
+  inTurn?: true;
+}
+
+/** 待送达的插队 / 排队消息（Session.pending 与 WS pending 事件共用）。 */
+export interface PendingSend {
+  /** 插队条目的 id 与它作为待送达消息出现在对话里的消息 id 相同。 */
+  id: string;
+  content: ContentBlock[];
+  quotes?: ConversationQuote[];
+  createdAt: number;
+}
+
+export interface PendingSends {
+  steer: PendingSend[];
+  queued: PendingSend[];
 }
 
 export interface CompactionNotice {
@@ -873,6 +891,10 @@ export interface TurnMessageLike {
   /** 只有引用条目、没有正文的消息同样算一次用户发言。 */
   quotes?: ConversationQuote[];
   content: Array<{ type: string; text?: string }>;
+  /** 插队消息的送达状态（待送达 / 已送达）。 */
+  delivery?: 'pending-steer' | 'steered';
+  /** 插队消息并入正在进行的那一轮。 */
+  inTurn?: true;
 }
 
 /**
@@ -898,12 +920,21 @@ export function isSystemInjectionText(text: string): boolean {
 }
 
 /**
+ * 插队消息的轮次口径：待送达的插队消息与并入进行中那一轮的插队消息都不算新一轮。
+ * 轮次条、大纲、会话图与上下文面板共用这一个判断。
+ */
+export function isSteerDelivery(message: TurnMessageLike): boolean {
+  return message.delivery === 'pending-steer' || message.inTurn === true;
+}
+
+/**
  * 是否是真实用户轮次的开始：纯 tool_result 的 user 消息、压缩摘要、分页缺口、
- * 外部会话注入的系统提示都不算一轮。
+ * 外部会话注入的系统提示、待送达或并入当前轮的插队消息都不算一轮。
  * 轮次大纲、压缩确认、评测与上下文面板共用这一个口径。
  */
 export function isUserTurnMessage(message: TurnMessageLike): boolean {
   if (message.role !== 'user' || message.summary || message.gap) return false;
+  if (isSteerDelivery(message)) return false;
   if (message.quotes?.some((quote) => quote.text.trim())) return true;
   return message.content.some(
     (block) =>
@@ -928,6 +959,8 @@ export interface Session extends SessionSummary {
   messages: Message[];
   todos: Todo[];
   plan?: SessionPlan;
+  /** 待送达的插队 / 排队消息：刷新页面后据此恢复气泡下的操作与输入框上方的队列条。 */
+  pending?: PendingSends;
   /** 分页视图（subscribe 带 tail / GET ?tail=）：会话消息总数。 */
   totalMessages?: number;
   /** 分页视图：本次下发消息的第一条 id；客户端用它作为向前翻页的 before 锚点。 */
@@ -1895,8 +1928,10 @@ export type ClientMsg =
   | { type: 'unsubscribe'; sessionId: string }
   | { type: 'subscribe_inbox'; sinceSeq?: number } // 订阅全 Host 收件箱；带 sinceSeq 时先补发
   | { type: 'unsubscribe_inbox' }
-  | { type: 'send'; sessionId: string; content: ContentBlock[]; route?: TurnRouteOverride; quotes?: ConversationQuote[] }  // 发送用户消息；route 为本次覆盖；quotes 为引用回复条目；运行中发送则排队
+  | { type: 'send'; sessionId: string; content: ContentBlock[]; route?: TurnRouteOverride; quotes?: ConversationQuote[]; mode?: 'steer' | 'queue' }  // 发送用户消息；运行中 mode 缺省为插队、'queue' 为排队
   | { type: 'interrupt'; sessionId: string }        // 中断当前轮（Esc）
+  | { type: 'cancel_pending'; sessionId: string; pendingId: string }       // 取消一条待送达消息（取消并编辑 / 编辑 / 删除）
+  | { type: 'send_pending_now'; sessionId: string; pendingId: string }     // 立即插队 / 立即发送
   | { type: 'retry_now'; sessionId: string }        // 等待网络重试期间立即重试
   | { type: 'permission'; requestId: string; decision: PermissionDecision; reason?: string } // reason 仅用于 ExitPlanMode 的“继续完善”反馈
   | { type: 'ping' };
@@ -1918,6 +1953,8 @@ export type ServerMsg =
   | { type: 'message_start'; sessionId: string; message: Message }       // 新消息（用户消息也走这里，用于多端同步）
   | { type: 'block_delta'; sessionId: string; messageId: string; index: number; delta: BlockDelta }
   | { type: 'message_end'; sessionId: string; message: Message }         // 最终完整消息，客户端以此为准覆盖
+  | { type: 'message_removed'; sessionId: string; messageId: string }    // 消息被收回（取消待送达的插队消息等）
+  | { type: 'pending'; sessionId: string; pending: PendingSends }        // 待送达消息变化（跨端同步气泡操作与队列条）
   | { type: 'permission_request'; request: PermissionRequest; sessionId?: string } // sessionId=广播所属会话（子代理冒泡时为主会话），供客户端按会话 seq 排序
   | { type: 'permission_resolved'; requestId: string; sessionId: string; decision: PermissionDecision }
   | { type: 'todos'; sessionId: string; todos: Todo[] }

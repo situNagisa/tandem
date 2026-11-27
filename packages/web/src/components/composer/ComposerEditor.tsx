@@ -160,7 +160,7 @@ export function ComposerEditor({
   }, [disabled])
 
   const placeholderText =
-    placeholder ?? (running ? '运行中，可继续输入，消息会排队发送…' : '给 Tandem 发消息…')
+    placeholder ?? (running ? '运行中，可继续输入…' : '给 Tandem 发消息…')
 
   useEffect(() => {
     viewRef.current?.contentDOM.setAttribute('data-placeholder', placeholderText)

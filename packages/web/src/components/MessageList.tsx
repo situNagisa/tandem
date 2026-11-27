@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ContentBlock, InjectionChange, PermissionRequest, SessionSummary } from '@tandem/protocol'
+import { isUserTurnMessage } from '@tandem/protocol'
 import { GitFork } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useSessionView } from './session/SessionScope'
@@ -223,8 +224,8 @@ const UserRow = memo(function UserRow({
     <div
       className="msg-row"
       data-message-id={message.id}
-      data-turn-id={message.id}
-      data-turn-index={turnIndex}
+      data-turn-id={isUserTurnMessage(message) ? message.id : undefined}
+      data-turn-index={isUserTurnMessage(message) ? turnIndex : undefined}
       data-actions={
         message.content.some((b) => b.type === 'text' && b.text.trim()) ? 'true' : undefined
       }
@@ -339,6 +340,29 @@ const ToolRunRow = memo(function ToolRunRow({
   )
 })
 
+/**
+ * 并入本轮送达的插队消息在服务端历史里排在工具结果之后、下一次回复之前；
+ * 渲染时放到所在那一轮的末尾，让这一轮的回答先出现、插队消息随后标「已插队」。
+ */
+function orderSteerMessages(messages: UiMessage[]): UiMessage[] {
+  if (!messages.some((message) => message.inTurn)) return messages
+  const out: UiMessage[] = []
+  let buffered: UiMessage[] = []
+  for (const message of messages) {
+    if (message.inTurn) {
+      buffered.push(message)
+      continue
+    }
+    if (buffered.length > 0 && isUserTurnMessage(message)) {
+      out.push(...buffered)
+      buffered = []
+    }
+    out.push(message)
+  }
+  if (buffered.length > 0) out.push(...buffered)
+  return out
+}
+
 const INITIAL_WINDOW = 60
 const BACKFILL_STEP = 150
 // 常驻 DOM 上限：再往前的历史按需点按钮加载，保证 1000 轮会话也能流畅滚动。
@@ -390,7 +414,8 @@ function MessageListInner({
   const storeRunning = useSessionView((s) => (messagesProp ? false : (s?.running ?? false)))
   const storeSummaryUpdatedAt = useSessionView((s) => s?.summary?.updatedAt ?? 0)
   const storeHooks = useSessionView((s) => s?.hookEvents ?? EMPTY_HOOKS)
-  const messages = messagesProp ?? storeMessages
+  const rawMessages = messagesProp ?? storeMessages
+  const messages = useMemo(() => orderSteerMessages(rawMessages), [rawMessages])
   const hooks = messagesProp ? EMPTY_HOOKS : storeHooks
   const storeTrail = useSessionView((s) => (messagesProp ? undefined : s?.permissionTrail))
   const permissionResults = storeTrail ?? EMPTY_TRAIL

@@ -1779,63 +1779,45 @@ desktop('反馈16#10：等首个 token / 工具运行时显示 spinner 与已运
       await page.screenshot({ path: '/tmp/fb16-after/regression-activity.png' }).catch(() => {})
     })
 
-desktop('反馈16#11：排队消息被读取后按原位置出现在对话流里', async (page) => {
+desktop('反馈16#11：运行中 Enter 发出的插队消息送达后留在所在轮次里', async (page) => {
       await openSession(page, 'slow2')
       const input = page.locator('[aria-label="消息输入框"]')
       await input.fill('SLOW_E2E 先跑一轮')
       await input.press('Enter')
-      // 等工具开始运行（这时再排队，旧实现会被随后的 tool_result 消息误删）。
+      // 等工具开始运行（这时再发送，旧实现会被随后的 tool_result 消息误删）。
       await page.locator('[data-tool-elapsed]').first().waitFor({ state: 'visible', timeout: 20_000 })
-      await input.fill('排队中的第二条')
+      await input.fill('插队中的第二条')
       await input.press('Enter')
-      const queued = page.locator('.msg-row').filter({ hasText: '排队中的第二条' })
-      await queued.first().waitFor({ state: 'visible', timeout: 5_000 })
-      assert.match(await queued.first().innerText(), /已排队/, '排队消息没有排队提示')
-      // 工具返回（user 角色的 tool_result 消息）后，排队气泡不能被删掉。
+      const steer = page.locator('.msg-row').filter({ hasText: '插队中的第二条' })
+      await steer.first().waitFor({ state: 'visible', timeout: 5_000 })
+      // 运行中 Enter 是插队消息：气泡下有复制 / 取消并编辑 / 立即插队。
+      await steer.first().locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 8_000 })
+      // 工具返回（user 角色的 tool_result 消息）后，插队气泡不能被删掉。
       await page.waitForTimeout(1200)
-      assert.equal(await queued.count(), 1, '工具返回后排队消息从对话流里消失了')
-      // 队列被 agent 读取后：作为普通用户消息留在流里，位置在下一条 assistant 回复之前。
+      assert.equal(await steer.count(), 1, '工具返回后插队消息从对话流里消失了')
+      // 送达：操作消失、显示「已插队」，消息留在它所在的那一轮里。
+      await page.getByText('插队已送达', { exact: false }).first().waitFor({ timeout: 40_000 })
       await page.waitForFunction(
-        () =>
-          [...document.querySelectorAll('.msg-row')].filter((row) =>
-            row.textContent?.includes('排队中的第二条'),
-          ).length === 1 &&
-          ![...document.querySelectorAll('.msg-row')].some((row) =>
-            row.textContent?.includes('已排队，当前回合结束后发送'),
-          ),
+        () => document.querySelectorAll('[data-conv-steer-actions]').length === 0,
         null,
-        { timeout: 40_000 },
+        { timeout: 10_000 },
       )
-      // 等这一轮（被读取的排队消息）也拿到回复，再检查位置。
-      await page.waitForFunction(
-        () =>
-          [...document.querySelectorAll('.msg-row')].filter((row) =>
-            row.textContent?.includes('慢速回复开始'),
-          ).length >= 2,
-        null,
-        { timeout: 40_000 },
-      )
+      assert.match(await steer.last().innerText(), /已插队/, '送达后没有显示「已插队」')
       const rows = await page.locator('.msg-row').evaluateAll((els) =>
         els.map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim()),
       )
-      const queuedIndex = rows.findIndex((text) => text.includes('排队中的第二条'))
-      assert.ok(queuedIndex >= 0, '排队消息被读取后没有出现在对话流里')
       assert.equal(
-        rows.filter((text) => text.includes('排队中的第二条')).length,
+        rows.filter((text) => text.includes('插队中的第二条')).length,
         1,
-        '排队消息被读取后出现了重复',
-      )
-      assert.ok(
-        rows.slice(queuedIndex + 1).some((text) => text.includes('慢速回复开始')),
-        '排队消息没有被放到本轮用户消息的正确位置',
+        '插队消息送达后出现了重复',
       )
       const saved = await api(base, token, '/api/sessions/slow2')
-      assert.ok(
-        saved.messages.some((m) =>
-          m.content?.some((block) => block.type === 'text' && block.text.includes('排队中的第二条')),
-        ),
-        '排队消息没有被持久化到会话里',
+      const found = saved.messages.filter((m) =>
+        m.content?.some((block) => block.type === 'text' && block.text.includes('插队中的第二条')),
       )
+      assert.equal(found.length, 1, '插队消息没有被持久化到会话里')
+      assert.equal(found[0].delivery, 'steered', '送达后没有标记 delivery="steered"')
+      assert.equal(found[0].inTurn, true, '插队消息没有并入送达时所在的那一轮')
     })
 
 desktop('反馈16#01：用量行默认隐藏、悬停显示、左缘一致、时间用相对格式', async (page) => {

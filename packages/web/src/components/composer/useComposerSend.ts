@@ -136,7 +136,7 @@ export function useComposerSend({
     pushSentHistory(draftKey, value)
   }
 
-  const handleSend = async () => {
+  const handleSend = async (mode?: 'steer' | 'queue') => {
     if (!canSend) return
     // 记录常用模型（跨账号分组排序；自动路由下实际模型由路由决定，不记这里）。
     if (!autoRoute && currentProfileId && currentModel) {
@@ -202,7 +202,7 @@ export function useComposerSend({
         decide(request.id, 'deny', outgoingText || undefined, scopeTarget)
       }
     }
-    if (!send(blocks, scopeTarget, undefined, quotes)) return
+    if (!send(blocks, scopeTarget, undefined, quotes, mode)) return
     rememberSent(outgoingText)
     resetInput()
   }
@@ -343,9 +343,10 @@ export function useComposerSend({
     }
     if (e.key === 'Enter') {
       if (composing) return
+      // 运行中：Enter = 插队，Ctrl+Enter = 排队；空闲时两者都是普通发送
       if (e.metaKey || e.ctrlKey) {
         e.preventDefault()
-        void handleSend()
+        void handleSend(running ? 'queue' : undefined)
         return
       }
       // Markdown：代码块内换行、列表续项；其余位置保持 Enter 发送。
@@ -360,7 +361,7 @@ export function useComposerSend({
       }
       if (isMobile || e.shiftKey) return
       e.preventDefault()
-      void handleSend()
+      void handleSend(running ? 'steer' : undefined)
       return
     }
     // 不劫持 Shift+Tab：反向 Tab 必须能离开输入框（键盘可达性）。

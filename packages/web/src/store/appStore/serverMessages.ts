@@ -380,7 +380,8 @@ export function createServerMessageHandler(
             // 以前见到任何 user 角色消息（含 tool_result）就删掉第一条本地消息，
             // 排队中的气泡会在工具返回时凭空消失；排队多条时顺序也会乱。
             let localIndex = -1
-            if (message.role === 'user' && isUserTurnMessage(message)) {
+            // 插队消息（pending-steer / steered）同样有本地乐观气泡，按内容原位替换
+            if (message.role === 'user' && (isUserTurnMessage(message) || !!message.delivery)) {
               localIndex = messages.findIndex(
                 (m) => m.local && sameLocalContent(m.content, message.content),
               )
@@ -698,6 +699,23 @@ export function createServerMessageHandler(
         }
         break
       }
+      case 'pending': {
+        patchActive(hostId, msg.sessionId, (a) => ({ ...a, pendingSends: msg.pending }))
+        break
+      }
+      case 'message_removed': {
+        patchActive(hostId, msg.sessionId, (a) => {
+          const messages = a.messages.filter((m) => m.id !== msg.messageId)
+          return {
+            ...a,
+            messages,
+            toolResults: collectToolResults(messages, {}),
+            streamingMessageId:
+              a.streamingMessageId === msg.messageId ? undefined : a.streamingMessageId,
+          }
+        })
+        break
+      }
       case 'turn_end': {
         const isSubagentEvent = Object.values(get().sessionViews).some(
           (view) => view.hostId === hostId && !!view.subagents[msg.sessionId],
@@ -736,9 +754,7 @@ export function createServerMessageHandler(
             : a.liveToolInputs
           return {
             ...a,
-            messages: a.messages.map((m) =>
-              m.local && m.queued ? { ...m, queued: false } : m,
-            ),
+            messages: a.messages,
             running: false,
             stopping: false,
             pending: [],
