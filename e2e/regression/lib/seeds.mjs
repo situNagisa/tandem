@@ -14,6 +14,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { AxeBuilder } from '@axe-core/playwright'
 import WebSocket from 'ws'
 import { HOST_ENTRY, ROOT, sleep } from './common.mjs'
+import { jumpSessions } from './seeds-jump.mjs'
 
 // 原线文件用服务端自己的写入函数生成（构建产物），不手拼文件格式。
 const { writeLineFile } = await import(
@@ -2117,6 +2118,8 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       }),
     ]),
   )
+  // 窗口与跳转（CONV-28…33）：行高差异大的会话，全部内容确定。
+  sessions.push(...jumpSessions({ message, mk }))
   for (const session of sessions) writeJson(path.join(configDir, 'sessions', `${session.id}.json`), session)
 
   writeJson(path.join(configDir, 'usage.json'), {
