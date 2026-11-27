@@ -99,15 +99,11 @@ function markOfRange(
   const turns = turnsOf(messages.slice(0, range.start + 1));
   const turn = turns[turns.length - 1];
   if (!turn) throw new Error(`轮不存在：${messages[range.start]?.id ?? range.start}`);
-  const next = messages[range.end + 1];
   return {
     turn: turn.no,
     messageId: turn.id,
     preview: turn.preview,
-    stats: turnStats(messages.slice(range.start, range.end + 1), {
-      ...options,
-      ...(next ? { turnEndAt: next.createdAt } : {}),
-    }),
+    stats: turnStats(messages.slice(range.start, range.end + 1), options),
   };
 }
 

@@ -280,8 +280,6 @@ export function turnStatsOptions(host: Host, sessionId: string): TurnStatsOption
           id: rec.id,
           ...(rec.parentId ? { parentId: rec.parentId } : {}),
           ...(rec.parentToolUseId ? { parentToolUseId: rec.parentToolUseId } : {}),
-          title: rec.title,
-          createdAt: rec.createdAt,
           ...(usage ? { usage } : {}),
         };
       });

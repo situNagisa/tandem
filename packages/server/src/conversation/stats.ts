@@ -10,8 +10,6 @@ export interface TurnSubagent {
   parentId?: string;
   /** 派发它的 Task 工具 tool_use id。 */
   parentToolUseId?: string;
-  title: string;
-  createdAt: number;
   /** 该会话里助手消息的用量之和；没有带用量的回复时 undefined。 */
   usage?: Usage;
 }
@@ -20,12 +18,10 @@ export interface TurnSubagent {
 export type SubagentLookup = () => readonly TurnSubagent[];
 
 export interface TurnStatsOptions {
-  /** 当前会话 id：子代理按 parentId 归到本会话。 */
+  /** 当前会话 id：只并入 parentId 为本会话的子代理。 */
   sessionId?: string;
   /** 子代理会话的用量摘要。 */
   subagents?: SubagentLookup;
-  /** 这一轮之后第一条消息的时间（下一轮的用户消息）；没有下一轮时不填 = 不限。 */
-  turnEndAt?: number;
 }
 
 /** 一组消息里助手消息的用量之和；没有任何一条带用量时 undefined。 */
@@ -82,38 +78,16 @@ function buildUsage(acc: UsageAccumulator): Usage {
   };
 }
 
-interface TaskCall {
-  id: string;
-  description: string;
-}
-
-function taskCalls(messages: readonly Message[]): TaskCall[] {
-  const out: TaskCall[] = [];
+/** 这一轮里助手发出的 Task 工具调用的 id。 */
+function taskCallIds(messages: readonly Message[]): Set<string> {
+  const ids = new Set<string>();
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const block of message.content) {
-      if (block.type !== 'tool_use' || block.name !== 'Task') continue;
-      const input = block.input as Record<string, unknown> | undefined;
-      const description = typeof input?.description === 'string' ? input.description : '';
-      out.push({ id: block.id, description });
+      if (block.type === 'tool_use' && block.name === 'Task') ids.add(block.id);
     }
   }
-  return out;
-}
-
-/** 子代理的标题是 Task 描述的前 120 字；旧数据没有 parentToolUseId 时按标题 + 时间窗匹配。 */
-function matchesDispatch(
-  sub: TurnSubagent,
-  call: TaskCall,
-  sessionId: string,
-  window: { firstAt: number; lastAt: number },
-): boolean {
-  if (sub.parentToolUseId) return sub.parentToolUseId === call.id;
-  if (sub.parentId !== sessionId) return false;
-  if (!call.description) return false;
-  const title = call.description.length > 120 ? call.description.slice(0, 120) : call.description;
-  if (sub.title !== title) return false;
-  return sub.createdAt >= window.firstAt - 2_000 && sub.createdAt <= window.lastAt;
+  return ids;
 }
 
 /** 递归并入一个子代理会话及其所有后代的用量。 */
@@ -154,23 +128,16 @@ export function turnStats(messages: readonly Message[], options: TurnStatsOption
     }
   }
 
-  const calls = taskCalls(messages);
+  const dispatched = taskCallIds(messages);
   let subagents = false;
   const { sessionId, subagents: lookup } = options;
-  if (calls.length > 0 && sessionId && lookup) {
+  if (dispatched.size > 0 && sessionId && lookup) {
     const all = lookup();
-    const window = {
-      firstAt: messages.length > 0 ? messages[0]!.createdAt : 0,
-      lastAt: options.turnEndAt === undefined ? Number.MAX_SAFE_INTEGER : options.turnEndAt,
-    };
     const used = new Set<string>();
-    for (const call of calls) {
-      const match = all.find(
-        (sub) => !used.has(sub.id) && matchesDispatch(sub, call, sessionId, window),
-      );
-      if (!match) continue;
+    for (const sub of all) {
+      if (sub.parentId !== sessionId || !sub.parentToolUseId || !dispatched.has(sub.parentToolUseId)) continue;
       subagents = true;
-      addSubagentUsage(match, all, acc, used);
+      addSubagentUsage(sub, all, acc, used);
     }
   }
 

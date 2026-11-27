@@ -29,12 +29,16 @@ function assistant(id: string, createdAt: number, usage?: Usage, content?: Messa
   };
 }
 
-function subagent(id: string, parentId: string | undefined, title: string, createdAt: number, usage?: Usage): TurnSubagent {
+function subagent(
+  id: string,
+  parentId: string | undefined,
+  parentToolUseId: string | undefined,
+  usage?: Usage,
+): TurnSubagent {
   return {
     id,
     ...(parentId ? { parentId } : {}),
-    title,
-    createdAt,
+    ...(parentToolUseId ? { parentToolUseId } : {}),
     ...(usage ? { usage } : {}),
   };
 }
@@ -97,10 +101,12 @@ test('计入该轮 Task 子代理与孙代理的用量，并标注含子代理',
     assistant('a2', t + 8_010, { inputTokens: 1, outputTokens: 1, costUsd: 0 }),
   ];
   const subs: TurnSubagent[] = [
-    subagent('sub1', 's1', '跑测试', t + 20, { inputTokens: 50, outputTokens: 10, costUsd: 0.001 }),
-    subagent('sub2', 'sub1', '再查一下', t + 40, { inputTokens: 5, outputTokens: 5, costUsd: 0.0001 }),
-    // 其他轮的同类任务不应混入
-    subagent('sub3', 's1', '跑测试', t + 9_000, { inputTokens: 999, outputTokens: 999, costUsd: 9 }),
+    subagent('sub1', 's1', 'tool-task', { inputTokens: 50, outputTokens: 10, costUsd: 0.001 }),
+    subagent('sub2', 'sub1', undefined, { inputTokens: 5, outputTokens: 5, costUsd: 0.0001 }),
+    // 其他轮的派发不应混入
+    subagent('sub3', 's1', 'tool-later', { inputTokens: 999, outputTokens: 999, costUsd: 9 }),
+    // 没有 parentToolUseId 的子代理不归到任何一轮
+    subagent('sub4', 's1', undefined, { inputTokens: 777, outputTokens: 777, costUsd: 7 }),
   ];
   const usage = turnMarks(messages, { sessionId: 's1', subagents: () => subs })[0]!.stats.usage;
   assert.ok(usage);
@@ -110,6 +116,20 @@ test('计入该轮 Task 子代理与孙代理的用量，并标注含子代理',
   assert.equal(turnMarks(messages, { sessionId: 's1', subagents: () => subs })[0]!.stats.subagents, true);
   // 其它会话的子代理不并入
   assert.equal(turnMarks(messages, { sessionId: 'other', subagents: () => subs })[0]!.stats.subagents, undefined);
+});
+
+test('没有 parentToolUseId 的子代理会话不并入任何一轮', () => {
+  const t = 20_000;
+  const task: ContentBlock = { type: 'tool_use', id: 'tool-task', name: 'Task', input: { description: '跑测试' } };
+  const messages = [
+    user('u1', '派个子代理', t),
+    assistant('a1', t + 10, { inputTokens: 100, outputTokens: 20 }, [task]),
+  ];
+  const subs: TurnSubagent[] = [subagent('sub1', 's1', undefined, { inputTokens: 50, outputTokens: 10 })];
+  const stats = turnMarks(messages, { sessionId: 's1', subagents: () => subs })[0]!.stats;
+  assert.equal(stats.subagents, undefined);
+  assert.equal(stats.usage?.inputTokens, 100);
+  assert.equal(stats.usage?.outputTokens, 20);
 });
 
 test('上下文占用按「本次用户发言到下一条用户发言」之间的全部内容计（服务端估算口径）', () => {
