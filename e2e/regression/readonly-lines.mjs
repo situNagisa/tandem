@@ -21,6 +21,11 @@ export const feature = 'readonly-lines'
 export const order = [501, 502, 503, 504, 505, 506, 507]
 
 const CHAT = '.chat-scroll'
+
+/** 对话区里已挂载的全部文字：视口外的行浏览器不排版，按 DOM 文本读，才与滚动位置无关。 */
+async function chatText(page) {
+  return (await page.locator(CHAT).textContent()) ?? ''
+}
 const COUNT_RE = /第\s*(\d+)\s*\/\s*(\d+)\s*轮/
 const LAND_MIN = 0
 const LAND_MAX = 24
@@ -483,7 +488,7 @@ export function register(checks, ctx) {
       problems.push(`只读视图的 data-line-id 是 ${await root.getAttribute('data-line-id')}，期望 lt-line-1`)
     }
     if (await page.locator('[aria-label="消息输入框"]').count()) problems.push('看原线时仍显示输入框')
-    const lineText = await page.locator(CHAT).innerText()
+    const lineText = await chatText(page)
     for (const text of ['原线第一轮：梳理价格页', '原线第二轮：派子代理检查前端', '原线第二轮补：再看空态']) {
       if (!lineText.includes(text)) problems.push(`原线的对话区里看不到「${text}」`)
     }
@@ -567,7 +572,7 @@ export function register(checks, ctx) {
     if (firstId !== 'lw-line-1') problems.push(`更早的原线段打开的是 ${firstId}，期望 lw-line-1`)
     await landing(page, twoTurns1[0].messageId, '更早的原线段', problems)
     assertCurrent(await readIndicators(page), twoTurns1, 1, '更早的原线段', problems)
-    const firstText = await page.locator(CHAT).innerText()
+    const firstText = await chatText(page)
     if (!firstText.includes('两压线一：第一轮')) problems.push('更早的原线里看不到它自己的第一轮')
     if (firstText.includes('两压线二：保留轮')) problems.push('更早的原线里混进了后一条线的内容')
 
@@ -582,7 +587,7 @@ export function register(checks, ctx) {
     if (secondId !== 'lw-line-2') problems.push(`后一条原线段打开的是 ${secondId}，期望 lw-line-2`)
     await landing(page, twoTurns2[0].messageId, '后一条原线段', problems)
     assertCurrent(await readIndicators(page), twoTurns2, 1, '后一条原线段', problems, { allowSingle: true })
-    const secondText = await page.locator(CHAT).innerText()
+    const secondText = await chatText(page)
     if (!secondText.includes('两压线二：保留轮')) problems.push('后一条原线里看不到它自己的保留轮')
     if (secondText.includes('两压线一：第一轮')) problems.push('后一条原线里混进了更早那条线的内容')
     assert.equal(problems.length, 0, `会话图原线段的跳转不满足 TREE-31：\n- ${problems.join('\n- ')}`)
