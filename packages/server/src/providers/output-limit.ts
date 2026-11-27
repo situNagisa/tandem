@@ -30,6 +30,8 @@ export function allowedMaxTokens(text: string, current: number): number {
  * 之后同端点的请求直接用它，不再先挨一次 400；提示只在纠正发生那一次出。
  */
 const correctedLimits = new Map<string, number>();
+/** 纠正缓存的条目上限：避免长进程里按 端点+模型 无限增长。 */
+const CORRECTED_LIMIT_CAP = 200;
 
 export function correctedLimitKey(profile: StoredProfile, groupId: string | undefined, model: string): string {
   return [profile.kind, profile.baseUrl ?? '', groupId ?? '', model].join('|');
@@ -40,6 +42,10 @@ export function correctedLimitFor(key: string): number | undefined {
 }
 
 export function rememberCorrectedLimit(key: string, value: number): void {
+  if (!correctedLimits.has(key) && correctedLimits.size >= CORRECTED_LIMIT_CAP) {
+    const oldest = correctedLimits.keys().next().value;
+    if (oldest !== undefined) correctedLimits.delete(oldest);
+  }
   correctedLimits.set(key, value);
 }
 

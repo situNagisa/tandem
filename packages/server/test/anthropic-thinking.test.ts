@@ -185,3 +185,19 @@ test('与思考无关的 400（如 max_tokens 超限）不被当成思考不支�
   );
   assert.equal(dropped, 0);
 });
+
+test('手动思考型号：400 纠正到更小的上限后重夹 budget_tokens，避免二次 400', async () => {
+  const reject = '{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 128000 > 8000, which is the maximum allowed"}}';
+  await withServer(
+    (_captured, attempt) => (attempt === 1 ? { status: 400, body: reject } : { status: 200, body: OK_STREAM }),
+    async (baseUrl, captured) => {
+      await request(baseUrl, 'claude-sonnet-4-5', () => {}, [], 'medium', 128_000);
+      assert.equal(captured[0]!.body.max_tokens, 128_000);
+      assert.equal(captured[0]!.body.thinking.budget_tokens, 8192);
+      assert.equal(captured.length, 2);
+      assert.equal(captured[1]!.body.max_tokens, 8000);
+      // budget 必须仍小于重试后的 max_tokens（上限-1），且不小于 1024。
+      assert.equal(captured[1]!.body.thinking.budget_tokens, 7999);
+    },
+  );
+});

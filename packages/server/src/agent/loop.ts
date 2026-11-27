@@ -718,7 +718,7 @@ export async function runTurn(
 
       // 回复被输出上限截断（CONV-20）：本轮按出错结束。全是思考、没有回答时补一段说明，
       // 让这一轮 assistant 消息非空——思考块不回传给模型，空消息会被丢掉，
-      // 前后两条用户消息会被合并成一条。
+      // 前后两条用户消息会被合并成一条（[CONV-20] 依赖此边界）。
       const truncated = !!result && truncatedByLimit(result.stopReason);
       const truncatedMaxTokens = truncated ? (result!.maxTokens ?? MAX_TOKENS) : 0;
       const truncatedPartial = truncated

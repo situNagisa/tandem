@@ -196,10 +196,21 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
             typeof body.max_tokens === 'number' &&
             body.max_tokens > 1 &&
             /max_tokens|output tokens|maximum.*output/i.test(res.text),
-          drop: (body, rejected) => ({
-            ...body,
-            max_tokens: allowedMaxTokens(rejected.text, Number(body.max_tokens)),
-          }),
+          drop: (body, rejected) => {
+            const next: AnyBlock = {
+              ...body,
+              max_tokens: allowedMaxTokens(rejected.text, Number(body.max_tokens)),
+            };
+            // 手动思考型号要求 budget_tokens < max_tokens：纠正到更小的上限后按同一套规则重夹，
+            // 否则会二次 400（budget 夹到 上限-1，且不小于 1024）。
+            if (next.thinking?.type === 'enabled' && typeof next.thinking.budget_tokens === 'number') {
+              next.thinking = {
+                ...next.thinking,
+                budget_tokens: Math.max(1024, Math.min(next.thinking.budget_tokens, next.max_tokens - 1)),
+              };
+            }
+            return next;
+          },
         },
       ],
     });
