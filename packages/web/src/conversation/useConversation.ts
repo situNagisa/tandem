@@ -209,6 +209,11 @@ export function useJumpRunner(options: {
     }
     const current = phase.current
     const id = request.target.messageId
+    // 跳到一轮（点轮次图、会话图的节点）：刚跳转完的当前轮是跳转目标（CONV-27）。
+    if (id) {
+      const turn = conversation.turnOf(id)
+      if (turn) conversation.selectTurn(turn.id)
+    }
     const inWindow = id ? conversation.messages.some((message) => message.id === id) : false
     const el = targetElement(box, request.target)
     if (!el) {

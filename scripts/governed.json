@@ -283,6 +283,29 @@
       ],
       "note": "标题、压缩、评审、Wiki、评测这类单次请求只调用 streamChat 或 completeText，不执行工具，不算循环。",
       "enforced": true
+    },
+    {
+      "id": "viewed-line",
+      "name": "正在看哪条线（默认当前线；看原线时记下所属会话与线）",
+      "home": [
+        "packages/web/src/conversation/"
+      ],
+      "features": [
+        {
+          "what": "别处保存「正在看哪条线」的组件状态",
+          "pattern": "(?:const|let)\\s+\\[\\s*viewedLine"
+        },
+        {
+          "what": "别处改写正在看的线",
+          "pattern": "\\bsetViewedLine\\s*\\("
+        },
+        {
+          "what": "别处用另一个名字记正在看的线",
+          "pattern": "\\bviewedLineId\\b"
+        }
+      ],
+      "enforced": true,
+      "note": "消息列表、轮次图、顶栏与会话图都读 conversation 的 useViewedLine；切换会话或点「回到当前线」回到当前线，刷新页面回到当前线。"
     }
   ]
 }

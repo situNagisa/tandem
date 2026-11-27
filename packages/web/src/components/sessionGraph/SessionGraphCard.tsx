@@ -4,7 +4,18 @@ import { EmptyState } from '../ui/EmptyState'
 import { Button } from '../ui/Button'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
-import { jumpTo, sessionJumpKey, useCurrentTurn, useTurnList } from '../../conversation'
+import {
+  jumpTo,
+  leaveViewedLine,
+  lineConversationKey,
+  openViewedLine,
+  sessionJumpKey,
+  sessionKeyOf,
+  useCurrentTurn,
+  useTurnList,
+  useTurnNav,
+  useViewedLine,
+} from '../../conversation'
 import { useSessionView } from '../session/SessionScope'
 import { graphFromTree, graphFromTurns } from './data'
 import { graphCardHeight, layoutSessionGraph, type GraphNode } from './layout'
@@ -16,6 +27,23 @@ import { isExecutingStatus, isWaitingStatus } from '../../store/appStore/helpers
 function relationOf(tree: SessionGraphTree | null, sessionId: string): 'root' | 'fork' | 'subagent' {
   const kind = tree?.sessions.find((session) => session.id === sessionId)?.kind
   return kind === 'root' || kind === 'subagent' ? kind : 'fork'
+}
+
+/** 原线段节点的 sessionId 形如 `<会话id>#<线id>`：拆出所属会话与线 id。 */
+function lineOwnerOf(node: GraphNode): { sessionId: string; lineId: string } {
+  const at = node.sessionId.indexOf('#')
+  const sessionId = at < 0 ? '' : node.sessionId.slice(0, at)
+  const lineId = node.lineId ?? (at < 0 ? '' : node.sessionId.slice(at + 1))
+  if (!sessionId || !lineId) {
+    throw new Error(`会话图的原线段节点缺所属会话或线 id：${node.sessionId}`)
+  }
+  return { sessionId, lineId }
+}
+
+function kindOfOwner(ownerId: string): { sessionId: string; lineId: string } | null {
+  const at = ownerId.indexOf('#')
+  if (at < 0) return null
+  return { sessionId: ownerId.slice(0, at), lineId: ownerId.slice(at + 1) }
 }
 
 /** 会话信息面板里的「会话图」卡片：整棵树共用一张拓扑，当前会话的祖先链是主线。 */
@@ -35,6 +63,16 @@ export function SessionGraphCard({
   const agentSession = useUiStore((s) => s.agentSession)
   const conversation = useTurnList()
   const currentTurn = useCurrentTurn(conversation)
+  const viewedLine = useViewedLine(hostId && sessionId ? sessionKeyOf(hostId, sessionId) : null)
+  const viewingAgent = agentSession && agentSession.hostId === hostId ? agentSession : null
+  // 只读视图（子代理、原线）里的高亮按那个视图的当前轮（CONV-27、CONV-34）。
+  const readonlyKey = viewingAgent
+    ? `agent:${viewingAgent.id}`
+    : viewedLine && hostId && sessionId
+      ? lineConversationKey(sessionKeyOf(hostId, sessionId), viewedLine.lineId)
+      : null
+  const readonlyTurnId = useTurnNav((s) => (readonlyKey ? (s.progress[readonlyKey]?.currentId ?? null) : null))
+  const activeTurnId = readonlyKey ? (readonlyTurnId ?? undefined) : currentTurn?.id
   const running = isExecutingStatus(summary?.status)
   const waiting = isWaitingStatus(summary?.status)
   const tree = useSessionGraphTree(hostId, sessionId)
@@ -59,16 +97,49 @@ export function SessionGraphCard({
     [hostId, sessionId, tree, openAgentSession, openSession],
   )
 
+  /** 看一条原线：切到它的所属会话，再看这条线；给了轮就跳到那一轮（TREE-31）。 */
+  const openLine = useCallback(
+    (ownerId: string, lineId: string, turnId?: string) => {
+      if (!hostId) return
+      if (agentSession) closeAgentSession()
+      if (ownerId !== sessionId) openSession(hostId, ownerId)
+      openViewedLine(sessionKeyOf(hostId, ownerId), lineId)
+      if (turnId) {
+        jumpTo(
+          { messageId: turnId, highlight: false },
+          { key: lineConversationKey(sessionKeyOf(hostId, ownerId), lineId), align: 'start' },
+        )
+      }
+    },
+    [agentSession, closeAgentSession, hostId, openSession, sessionId],
+  )
+
   const open = useCallback(
     (node: GraphNode) => {
       if (!hostId) return
+      // 原线段：看那条线并跳到那一轮（TREE-31）。
+      if (node.relation === 'line') {
+        const owner = lineOwnerOf(node)
+        openLine(owner.sessionId, owner.lineId, node.turnId)
+        return
+      }
       if (node.sessionId !== sessionId) {
+        // 点别的会话的节点：打开那个会话并跳到那一轮（TREE-33）；子代理只读打开。
+        const subagent = relationOf(tree, node.sessionId) === 'subagent'
         openSessionNode(node.sessionId)
+        if (node.turnId) {
+          jumpTo(
+            { messageId: node.turnId, highlight: false },
+            { key: subagent ? `agent:${node.sessionId}` : sessionJumpKey(hostId, node.sessionId), align: 'start' },
+          )
+        }
         return
       }
       if (!node.turnId) return
       // 反馈1926#03：在子代理只读视图里点主线节点，先退回主会话再定位该轮。
       if (agentSession) closeAgentSession()
+      // 看原线时点当前线的节点：回到当前线再定位。
+      if (viewedLine) leaveViewedLine()
       // 这一轮在本会话的大纲里：当前轮随之变成它，落点是这一轮的顶部（CONV-28）。
       if (conversation.turns.some((turn) => turn.id === node.turnId)) {
         conversation.jumpToTurn(node.turnId)
@@ -76,7 +147,20 @@ export function SessionGraphCard({
       }
       if (hostId && sessionId) jumpTo({ messageId: node.turnId, highlight: false }, { key: sessionJumpKey(hostId, sessionId), align: 'start' })
     },
-    [agentSession, closeAgentSession, conversation, hostId, openSessionNode, sessionId],
+    [agentSession, closeAgentSession, conversation, hostId, openLine, openSessionNode, sessionId, tree, viewedLine],
+  )
+
+  /** 点连线：原线段的线看那条原线，其余打开该线归属的会话。 */
+  const openOwner = useCallback(
+    (ownerId: string) => {
+      const line = kindOfOwner(ownerId)
+      if (line) {
+        openLine(line.sessionId, line.lineId)
+        return
+      }
+      openSessionNode(ownerId)
+    },
+    [openLine, openSessionNode],
   )
 
   if (!layout) {
@@ -100,11 +184,11 @@ export function SessionGraphCard({
       ) : (
         <SessionGraphView
           layout={layout}
-          activeTurnId={currentTurn?.id}
+          activeTurnId={activeTurnId}
           running={running}
           waiting={waiting}
           onOpen={open}
-          onOpenSession={openSessionNode}
+          onOpenSession={openOwner}
           height={full ? 'full' : graphCardHeight(layout.rows)}
           className={full ? 'flex-1' : undefined}
         />
@@ -118,12 +202,15 @@ export function ReadOnlySessionGraph({
   turns,
   title,
   sessionId = 'external',
+  activeTurnId,
   onOpen: onOpenProp,
   height,
 }: {
   turns: readonly SessionTurnMark[]
   title?: string
   sessionId?: string
+  /** 这个只读视图的当前轮（CONV-27）：节点外圈高亮。 */
+  activeTurnId?: string
   onOpen?: (node: GraphNode) => void
   height?: number
 }) {
@@ -147,6 +234,7 @@ export function ReadOnlySessionGraph({
   return (
     <SessionGraphView
       layout={layout}
+      {...(activeTurnId ? { activeTurnId } : {})}
       onOpen={open}
       height={height ?? graphCardHeight(layout.rows)}
     />

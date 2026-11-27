@@ -35,7 +35,18 @@ export {
   useConversationScroll,
 } from './scrollScope'
 export { JUMP_MS, FOLLOW_MS, type ScrollSnapshot } from './scrollState'
-export { countAfter, sessionSource, type ConversationSource } from './fetch'
+export { countAfter, lineSource, sessionSource, type ConversationSource } from './fetch'
+export {
+  clearViewedLineUnless,
+  leaveViewedLine,
+  lineConversationKey,
+  openViewedLine,
+  sessionKeyOf,
+  useViewedLine,
+  viewedLineOf,
+  type ViewedLine,
+} from './viewedLine'
+export { prefetchLineSession, useLineSession, type LineSession } from './lineSession'
 export {
   JUMP_ROWS_ABOVE,
   JUMP_ROWS_BELOW,

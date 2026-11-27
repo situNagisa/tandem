@@ -272,18 +272,9 @@ export function SessionGraphView({
     [layout.nodes, startRow, endRow],
   )
 
-  /** 原线段泳道的归属 id（`<会话id>#<线id>`）：这一步点它们不打开任何会话。 */
-  const lineOwners = useMemo(
-    () =>
-      new Set(
-        layout.sessionOfLane.filter((_, lane) => layout.laneKinds[lane] === 'line'),
-      ),
-    [layout.laneKinds, layout.sessionOfLane],
-  )
-
   const openSession = (sessionId: string) => {
     if (readOnly) return
-    if (sessionId && !lineOwners.has(sessionId)) onOpenSession?.(sessionId)
+    if (sessionId) onOpenSession?.(sessionId)
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -306,8 +297,7 @@ export function SessionGraphView({
     }
     if (event.key === 'Enter' && selected) {
       const node = layout.nodes.find((item) => item.key === selected)
-      // 原线段的节点这一步不接行为（TREE-30）。
-      if (node && node.relation !== 'line') {
+      if (node) {
         event.preventDefault()
         onOpen(node)
       }
@@ -338,8 +328,8 @@ export function SessionGraphView({
           {visibleNodes.map((node) => {
             const color = laneColor(node.lane)
             const isSelected = selected === node.key
-            const isCurrentTurn =
-              node.current && node.kind === 'turn' && !!activeTurnId && node.id === activeTurnId
+            // 当前轮的高亮按轮的 id（CONV-27）：主线、分叉、子代理与原线段上的轮都适用。
+            const isCurrentTurn = !!activeTurnId && node.id === activeTurnId
             const isHoveredNode = hoveredNode === node.key
             // 任何正在运行/等待输入的会话（主会话/分叉/子代理）都在自己最新一轮上标记；
             // 当前会话的状态以传进来的实时值为准（服务端树晚一拍）。
@@ -348,8 +338,7 @@ export function SessionGraphView({
             const isRunning =
               !isWaiting && (node.running || (running && !!node.current)) && isLatestOfSession
             const dotSize = isHoveredNode ? 10 : 8
-            // 原线段的节点这一步不可点，沿用只读节点的样式（TREE-30）。
-            const canOpen = !readOnly && node.relation !== 'line'
+            const canOpen = !readOnly
             const showName = compact && node.sessionLabel
             const label = compact
               ? showName

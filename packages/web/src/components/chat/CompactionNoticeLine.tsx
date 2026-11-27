@@ -5,6 +5,7 @@ import { cn } from '../../lib/cn'
 import { useAppStore } from '../../store/useAppStore'
 import type { UiMessage } from '../../lib/types'
 import { formatTokens } from '../../lib/format'
+import { openViewedLine, sessionKeyOf } from '../../conversation'
 import { Button } from '../ui/Button'
 import { ConfirmAction } from '../ui/ConfirmAction'
 
@@ -24,12 +25,15 @@ export function CompactionNoticeLine({
   sessionId,
   animate,
   canUndo,
+  lineId,
 }: {
   message: UiMessage
   hostId: string | null
   sessionId: string | null
   animate: boolean
   canUndo: boolean
+  /** 这条摘要对应的原线还在线的登记里时，可以看这条线的原貌。 */
+  lineId?: string
 }) {
   const notice = message.compaction
   const undoCompaction = useAppStore((s) => s.undoCompaction)
@@ -68,6 +72,15 @@ export function CompactionNoticeLine({
           <Button size="inline" variant="ghost" onClick={() => setExpanded((value) => !value)}>
             {expanded ? '收起摘要' : '展开摘要'}
           </Button>
+          {lineId && hostId && sessionId ? (
+            <Button
+              size="inline"
+              variant="ghost"
+              onClick={() => openViewedLine(sessionKeyOf(hostId, sessionId), lineId)}
+            >
+              查看原线
+            </Button>
+          ) : null}
           {canUndo ? (
             <Button
               size="inline"

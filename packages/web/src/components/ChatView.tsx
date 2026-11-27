@@ -12,7 +12,15 @@ import { api } from '../lib/api'
 import { navigate } from '../lib/router'
 import { isLocalHostUrl, isSameOrigin } from '../lib/hostUrl'
 import { useElementWidth, useIsMobile } from '../lib/hooks'
-import { ChatScrollScope, useConversationScroll } from '../conversation'
+import {
+  ChatScrollScope,
+  clearViewedLineUnless,
+  leaveViewedLine,
+  prefetchLineSession,
+  sessionKeyOf,
+  useConversationScroll,
+  useViewedLine,
+} from '../conversation'
 import { cn } from '../lib/cn'
 import { MessageList } from './MessageList'
 import { HandoffCard } from './chat/HandoffCard'
@@ -26,6 +34,7 @@ import { TurnRail } from './chat/TurnRail'
 import { TurnErrorNotice } from './chat/TurnErrorNotice'
 import { ConvReplyToolbar } from './chat/ConvReplyToolbar'
 import { SubagentSessionView } from './chat/SubagentSessionView'
+import { ViewedLineView } from './readonly/LineSessionView'
 import { DemoDeviceStage } from './workstation/DemoDeviceStage'
 import { isTargetFocused, useSessionTarget, useSessionView } from './session/SessionScope'
 import '../styles/chat.css'
@@ -88,6 +97,21 @@ export function ChatView() {
   const contentRef = useRef<HTMLDivElement>(null)
   // 消息区滚动：贴底、跟随、上翻、回到底部、切换会话与尺寸变化全部由控制器负责（唯一写 scrollTop 的地方）。
   const scroll = useConversationScroll(scrollRef, contentRef, sessionId)
+  // 只读视图（子代理与原线）共用会话的轮次与滚动状态按会话键分开；看原线时这一支替换对话区。
+  const viewedLine = useViewedLine(hostId && sessionId ? sessionKeyOf(hostId, sessionId) : null)
+  // 摘要行出现时先取回它对应的原线尾部一页：点「查看原线」时立即有内容。
+  const sessionLines = useSessionView((s) => s?.lines)
+  const currentHost = useAppStore((s) => (hostId ? (s.hosts.find((h) => h.id === hostId) ?? null) : null))
+  useEffect(() => {
+    if (!sessionId) return
+    for (const line of sessionLines ?? []) prefetchLineSession(currentHost, sessionId, line.id)
+  }, [currentHost, sessionId, sessionLines])
+  useEffect(() => {
+    if (!hostId || !sessionId) return
+    // 切换会话回到当前线；停在这个会话里看原线时不动。
+    clearViewedLineUnless(sessionKeyOf(hostId, sessionId))
+  }, [hostId, sessionId])
+  useEffect(() => () => leaveViewedLine(), [])
   const [showJump, setShowJump] = useState(false)
   useEffect(
     () => scroll.subscribe(() => setShowJump(scroll.showFollowButton())),
@@ -211,6 +235,11 @@ export function ChatView() {
         id={agentSession.id}
       />
     )
+  }
+
+  // 看原线：对话区换成这条冻结的原线的只读视图（TREE-31）。
+  if (viewedLine && hostId && sessionId) {
+    return <ViewedLineView hostId={hostId} sessionId={sessionId} />
   }
 
   return (

@@ -59,12 +59,15 @@ const NoticeRow = memo(function NoticeRow({
   hostId,
   sessionId,
   canUndo,
+  lineId,
 }: {
   message: UiMessage
   animate: boolean
   hostId: string | null
   sessionId: string | null
   canUndo: boolean
+  /** 这条摘要对应的原线还在线的登记里时的线 id（「查看原线」）。 */
+  lineId?: string
 }) {
   const route = message.route
   const rawText = message.content
@@ -82,6 +85,7 @@ const NoticeRow = memo(function NoticeRow({
         sessionId={sessionId}
         animate={animate}
         canUndo={canUndo}
+        {...(lineId ? { lineId } : {})}
       />
     )
   }
@@ -274,7 +278,7 @@ const ToolRunRow = memo(function ToolRunRow({
 export function MessageList(props: {
   showSkeleton?: boolean
   messages?: UiMessage[]
-  /** 只读视图的轮（外部会话、子代理会话由服务端给出）。 */
+  /** 只读视图的轮（外部会话、子代理会话、原线由服务端给出）。 */
   turns?: SessionTurnMark[]
   /** 只读视图的轮次导航键；缺省按当前会话视图。 */
   conversationKey?: string
@@ -286,10 +290,17 @@ export function MessageList(props: {
   subagentId?: string
   /** 待审批请求：按 toolUseId 作为对话流里的一条消息渲染在触发它的工具调用之后。 */
   permissions?: PermissionRequest[]
+  /** 消息已在外面切成一段时，窗口操作由调用方给（看原线按需向服务端接续）。 */
+  window?: WindowApi
+  hasEarlier?: boolean
+  hasLater?: boolean
+  firstMessageTurnId?: string
 }) {
   const scopedSessionId = useSessionView((s) => s?.sessionId ?? null)
   const sessionId = props.messages ? 'preview' : (scopedSessionId ?? 'none')
-  const key = props.messages ? `preview:${props.messages[0]?.id ?? 'empty'}` : sessionId
+  const key = props.messages
+    ? `preview:${props.conversationKey ?? props.messages[0]?.id ?? 'empty'}`
+    : sessionId
   return <MessageListInner key={key} {...props} />
 }
 
@@ -304,12 +315,21 @@ function MessageListInner({
   checkpoints,
   subagentId,
   permissions = EMPTY_REQUESTS,
+  window: windowProp,
+  hasEarlier: hasEarlierProp,
+  hasLater: hasLaterProp,
+  firstMessageTurnId: firstMessageTurnIdProp,
 }: {
   showSkeleton?: boolean
   /** 传入时渲染这份消息（如外部会话只读预览），不读当前活动会话。 */
   messages?: UiMessage[]
-  /** 只读视图的轮（外部会话、子代理会话由服务端给出）。 */
+  /** 只读视图的轮（外部会话、子代理会话、原线由服务端给出）。 */
   turns?: SessionTurnMark[]
+  /** 消息已在外面切成一段时，窗口操作由调用方给（看原线按需向服务端接续）。 */
+  window?: WindowApi
+  hasEarlier?: boolean
+  hasLater?: boolean
+  firstMessageTurnId?: string
   /** 只读视图的轮次导航键；缺省按当前会话视图。 */
   conversationKey?: string
   readOnly?: boolean
@@ -341,6 +361,11 @@ function MessageListInner({
   const streamingId = messagesProp ? undefined : storeStreamingId
   const scopedLines = useSessionView((s) => (messagesProp ? undefined : s?.lines))
   const lastSummaryId = scopedLines?.[scopedLines.length - 1]?.summaryId
+  // 摘要消息 id → 它对应的原线 id（这条原线还在线的登记里时才有「查看原线」）。
+  const lineBySummary = useMemo(
+    () => new Map((scopedLines ?? []).map((line) => [line.summaryId, line.id])),
+    [scopedLines],
+  )
   const rootRef = useRef<HTMLDivElement>(null)
   const scroll = useChatScroll()
 
@@ -378,18 +403,23 @@ function MessageListInner({
     messages: messagesProp ? messagesProp : EMPTY,
     ...(turnsProp ? { turns: turnsProp } : {}),
   })
+  const outerWindow = windowProp !== undefined
   const conversation = useConversation(
     messagesProp
       ? {
-          messages: local.window.messages,
+          messages: outerWindow ? messagesProp : local.window.messages,
           ...(turnsProp ? { turns: turnsProp } : {}),
           ...(conversationKey ? { key: conversationKey } : { key: 'preview' }),
-          hasEarlier: local.window.hasEarlier,
-          hasLater: local.window.hasLater,
-          ...(local.window.firstMessageTurnId
-            ? { firstMessageTurnId: local.window.firstMessageTurnId }
-            : {}),
-          window: local.api,
+          hasEarlier: outerWindow ? hasEarlierProp === true : local.window.hasEarlier,
+          hasLater: outerWindow ? hasLaterProp === true : local.window.hasLater,
+          ...(outerWindow
+            ? firstMessageTurnIdProp
+              ? { firstMessageTurnId: firstMessageTurnIdProp }
+              : {}
+            : local.window.firstMessageTurnId
+              ? { firstMessageTurnId: local.window.firstMessageTurnId }
+              : {}),
+          window: outerWindow ? windowProp : local.api,
         }
       : conversationKey
         ? { key: conversationKey, window: liveWindow }
@@ -674,6 +704,9 @@ function MessageListInner({
           hostId={activeHostId}
           sessionId={storeSessionId}
           canUndo={!!seg.message.compaction && seg.message.id === lastSummaryId}
+          {...(lineBySummary.has(seg.message.id)
+            ? { lineId: lineBySummary.get(seg.message.id)! }
+            : {})}
         />
       )
     }

@@ -29,6 +29,20 @@ export function sessionSource(host: HostConfig, sessionId: string): Conversation
   }
 }
 
+/** 一条原线（压缩之前的原貌）的取数：与当前线同一套翻页接口，带 line=。 */
+export function lineSource(host: HostConfig, sessionId: string, lineId: string): ConversationSource {
+  return {
+    key: `${host.id}:${sessionId}#${lineId}`,
+    earlier: (beforeId) =>
+      api.sessionMessages(host, sessionId, { line: lineId, before: beforeId, limit: WINDOW_EXTEND_ROWS }),
+    later: (afterId) =>
+      api.sessionMessages(host, sessionId, { line: lineId, after: afterId, limit: WINDOW_EXTEND_ROWS }),
+    around: (messageId) =>
+      api.sessionMessages(host, sessionId, { line: lineId, around: messageId, limit: WINDOW_INITIAL_ROWS }),
+    tail: () => api.sessionMessages(host, sessionId, { line: lineId, limit: WINDOW_EXTEND_ROWS * 2 }),
+  }
+}
+
 /** 这条消息及其之后还有多少条（回退对话框的「将删除 N 条」）。 */
 export async function countAfter(host: HostConfig, sessionId: string, messageId: string): Promise<number> {
   const page = await api.sessionMessages(host, sessionId, { countAfter: messageId })

@@ -158,6 +158,11 @@
   content-visibility: visible;
 }
 
+/* 看原线：整条线只挂载一段，行高按真实内容参与排版（跳转落点与读出的文字都以它为准）。 */
+[data-readonly-view="line"] .msg-row {
+  content-visibility: visible;
+}
+
 /* 消息下方的时间/用量行：反馈16#01 恢复「悬停才显示」，行高一直保留，不推挤内容。
    触屏没有 hover，常显。 */
 .msg-meta {
