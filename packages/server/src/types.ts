@@ -60,7 +60,7 @@ export interface StoredProfileGroup {
   /** 分组里按模型设置的自定义单价（优先于官方价，不再乘倍率）。 */
   price?: Record<string, UnitPrice>;
   modelCapabilities?: Record<string, ModelCapabilities>;
-  /** 该分组新会话的上下文默认：true=1M，false=200K，缺省跟随模型能力。 */
+  /** 该分组新会话的上下文默认：false=只用 200K，其余（含缺省）按模型的上下文长度。 */
   longContext?: boolean;
   /** 备用分组链（同一账号内，按顺序）。 */
   fallbackGroupIds?: string[];

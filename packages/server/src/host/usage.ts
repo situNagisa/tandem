@@ -164,7 +164,7 @@ export function contextFor(host: Host, rec: SessionRecord): ContextBreakdown {
     threshold: settings.autoCompactThreshold,
   };
   const quota = host.estimateQuota(rec);
-  // 设置可能在会话期间改过：返回时用当前阈值覆盖旧快照；分母按当前型号/1M 开关重算
+  // 设置可能在会话期间改过：返回时用当前阈值覆盖旧快照；分母按当前型号与「只用 200K」选择重算
   if (rec.context) return { ...withLiveWindow(host, rec, rec.context), autoCompact, quota };
   const profile = host.profileFor(rec.route?.profileId ?? rec.profileId, rec.route?.groupId ?? rec.groupId);
   const model = rec.route?.model || rec.model || profile?.defaultModel || '';

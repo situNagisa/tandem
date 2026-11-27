@@ -290,9 +290,9 @@ export function pickRoute(input: {
   const unknownContext = input.metas
     .filter((meta) => meta.available && !meta.budgetBlocked && meta.contextWindow === undefined)
     .map((meta) => meta.candidate.model);
-  const reason = reasonFor(signals, scores, selected.tier, baseTier);
   if (state?.lastTrigger === 'failure') scores.escalated = true;
   if (state?.lastTrigger === 'simple-success') scores.downgraded = true;
+  const reason = reasonFor(signals, scores, selected.tier, baseTier);
   return {
     profileId: selected.meta.candidate.profileId,
     ...(selected.meta.candidate.groupId ? { groupId: selected.meta.candidate.groupId } : {}),
