@@ -1886,8 +1886,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       { updatedAt: Date.now() - 940 },
     ),
   )
-  // 连续压缩两次：两条原线，前一个原线段汇入的摘要节点在后一个原线段里。
-  // 加载会话时只保留「摘要消息在当前线里」的原线文件，所以第一条原线登记最近一次压缩的摘要。
+  // 连续压缩两次：两条原线。线 1 的摘要 S1 在线 2 的消息里，线 2 的摘要 S2 在当前线里。
   const compactTwiceFirst = [
     message('c2u1', 'user', '两压：第一轮调研', { createdAt: createdAt + 200_000 }),
     message('c2a1', 'assistant', '两压：调研完成。', {
@@ -1914,7 +1913,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     {
       id: 'c2-line-1',
       frozenAt: createdAt + 220_000,
-      summaryId: 'c2-summary-2',
+      summaryId: 'c2-summary-1',
       upToMessageId: 'c2a2',
     },
     compactTwiceFirst,
