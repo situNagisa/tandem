@@ -9,7 +9,7 @@ import type {
   SessionUsageBreakdown,
   SessionUsageRow,
 } from '@tandem/protocol';
-import { buildSystemPromptParts } from '../agent/prompt.js';
+import { buildSystemPromptParts } from '../agent/index.js';
 import { normalizeContextSettings } from '../context-settings.js';
 import {
   cacheHitRateOf,

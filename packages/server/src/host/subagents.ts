@@ -10,7 +10,7 @@ import type {
   RouteDomain,
   RouteRole,
 } from '@tandem/protocol';
-import { runTurn } from '../agent/loop.js';
+import { runTurn } from '../agent/index.js';
 import { TASK_DESCRIPTION_DEFAULT } from '../prompts/registry.js';
 import { resolveDivisionAssignment, routingSettingsOf } from '../model-routing.js';
 import { effectiveBias } from '../routing-settings.js';

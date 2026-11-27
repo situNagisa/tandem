@@ -38,7 +38,7 @@ import { walkFiles } from './util/fs-walk.js';
 import { toPosix } from './util/path.js';
 import { costOfUsage, priceForModel } from './usage.js';
 import { candidateMetas, routingSettingsOf } from './model-routing.js';
-import { runTurn } from './agent/loop.js';
+import { runTurn } from './agent/index.js';
 import { broadcastMessageEnd, broadcastMessageStart } from './host/commands.js';
 import type { SessionRecord } from './types.js';
 import type { Host } from './host.js';

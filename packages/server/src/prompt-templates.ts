@@ -10,7 +10,7 @@ import type {
 } from '@tandem/protocol';
 import { ensureDir, readJson, tandemHome } from './config.js';
 import { EDITABLE_PROMPTS, READONLY_PROMPTS } from './prompts/registry.js';
-import type { ResolvedPrompt } from './agent/prompt.js';
+import type { ResolvedPrompt } from './agent/index.js';
 
 interface PromptFile {
   values?: Partial<Record<string, string>>;

@@ -91,7 +91,7 @@ import { WikiManager } from './wiki.js';
 import { SecretsStore } from './secrets.js';
 import { AccountsStore } from './accounts/store.js';
 import { canSeeSession } from './access.js';
-import type { ParsedCommand } from './agent/commands.js';
+import type { ParsedCommand } from './agent/index.js';
 import { readVersion, type PermissionEntry } from './host/helpers.js';
 import { WorkstationProfileClient } from './workstation/client.js';
 import type { WorkstationModelBridge } from './workstation/bridge.js';
