@@ -1,6 +1,6 @@
 // 运行中发送验收测试（product/features/send-while-running.md，CONV-8…CONV-19）。
 // 只通过公开入口断言：Host.send（带 mode）/ Host.pendingOf / Host.removePending / Host.sendPendingNow /
-// Host.interrupt / SessionStore + 重建 Host / isTurnStart + turnNumbers（context.ts）。
+// Host.interrupt / SessionStore + 重建 Host / Session.turns（快照里的轮次大纲）。
 // 上游一律是本地回环 HTTP 假上游（随机端口）：第一次请求写到一半停住不动，
 // 测试就在「模型正在输出这一步」期间通过公开入口发送消息，再放行并收到后续请求。
 //
@@ -19,14 +19,14 @@
 //   （插队时连同其它待送达插队一起、按发送顺序），模型在同一轮里继续（排队条目则作为新的一轮发出）。
 // - Message.delivery?: 'pending-steer' | 'steered'
 //   待送达的插队消息以普通用户消息出现在 rec.messages 末尾（对话末尾的气泡），delivery='pending-steer'；
-//   送达后改成 'steered'。isUserTurnMessage / isTurnStart 对这两种取值都返回 false（CONV-11：不算新的一轮）。
+//   送达后改成 'steered'。这两种取值都不开轮（CONV-11：不算新的一轮）。
 //   Session（WS session_snapshot 与 GET /api/sessions/:id）增加
 //   pending?: { steer: PendingSend[]; queued: PendingSend[] }（CONV-19：刷新后仍在）。
 // - 会话运行中收到的排队消息在真正发出前不进 rec.messages（只出现在队列里）。
 // - interrupt() 不再清空排队；中断后先发待送达插队、再发排队（CONV-18）。
 //
 // 回退 / 重试按轮：这两个入口（Host.rewind / retry）把插队消息算在所在轮里；它们依赖界面上的轮次
-// 定义（isUserTurnMessage 对插队消息为 false 即自动满足），这里用 isTurnStart / turnNumbers 覆盖，
+// 定义（isUserTurnMessage 对插队消息为 false 即自动满足），这里用快照里的 Session.turns 覆盖，
 // 不重复验证入口本身。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -39,7 +39,6 @@ import type { ContentBlock, ConversationQuote, Message, ProfileInput } from '@ta
 import { isUserTurnMessage } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
 import { composeQuotedUserText } from '../src/host/quotes.js';
-import { isTurnStart, turnNumbers } from '../src/context.js';
 
 const IMAGE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -135,6 +134,32 @@ function messagesOf(host: HostClass, sessionId: string): Message[] {
 
 function findUserMessage(messages: Message[], needle: string): Message | undefined {
   return messages.find((message) => message.role === 'user' && textsOf(message).includes(needle));
+}
+
+/** 服务端给出的轮：轮开头消息 id（按轮号）。CONV-26：轮只由服务端判定。 */
+function turnIds(host: HostClass, sessionId: string): string[] {
+  const rec = host.getSession(sessionId);
+  assert.ok(rec, '会话不存在');
+  const session = host.toSession(rec!);
+  assert.ok(Array.isArray(session.turns), '待实现：Session.turns —— 快照应带当前线的轮次大纲');
+  return session.turns.map((mark) => mark.messageId);
+}
+
+/** 这条消息所在的轮号（不是轮开头时是它前面最近的轮；第一轮之前没有轮）。 */
+function turnNumberOf(host: HostClass, sessionId: string, messageId: string): number | undefined {
+  const rec = host.getSession(sessionId);
+  assert.ok(rec, '会话不存在');
+  const session = host.toSession(rec!);
+  assert.ok(Array.isArray(session.turns), '待实现：Session.turns —— 快照应带当前线的轮次大纲');
+  const indexOf = (id: string): number => rec!.messages.findIndex((message) => message.id === id);
+  const at = indexOf(messageId);
+  if (at < 0) return undefined;
+  let found: number | undefined;
+  for (const mark of session.turns) {
+    const startAt = indexOf(mark.messageId);
+    if (startAt >= 0 && startAt <= at) found = mark.turn;
+  }
+  return found;
 }
 
 function stepTexts(body: any): string[] {
@@ -611,18 +636,22 @@ test(
       await until('插队送达', () => pendingOf(env.host, env.sessionId).steer.length === 0);
 
       const messages = messagesOf(env.host, env.sessionId);
+      const turnStartIds = turnIds(env.host, env.sessionId);
       const steer = findUserMessage(messages, '插队不单独成轮');
       assert.ok(steer, '插队消息没有进入历史');
-      assert.equal(isTurnStart(steer!), false, '服务端把插队消息算成了新一轮的开始');
+      assert.equal(turnStartIds.includes(steer!.id), false, '服务端把插队消息算成了新一轮的开始');
       assert.equal(
         isUserTurnMessage(steer as any),
         false,
         '客户端轮次判定（isUserTurnMessage）把插队消息算成了新的一轮',
       );
-      const starts = messages.filter((message) => isTurnStart(message));
+      const starts = messages.filter((message) => turnStartIds.includes(message.id));
       assert.equal(starts.length, 1, `本轮不应因插队多出轮次（轮起点：${starts.map((m) => textsOf(m)).join(' / ')}）`);
-      const numbers = turnNumbers(messages);
-      assert.equal(numbers[numbers.length - 1], 1, '插队消息与后续回复不属于同一轮');
+      assert.equal(
+        turnNumberOf(env.host, env.sessionId, messages[messages.length - 1]!.id),
+        1,
+        '插队消息与后续回复不属于同一轮',
+      );
     } finally {
       gate.resolve();
       await fake.close();
@@ -734,7 +763,8 @@ test(
         messages.some((message) => message.role === 'assistant' && textsOf(message).includes('立即插队后继续')),
         '立即插队后模型没有在同一轮里继续输出',
       );
-      const starts = messages.filter((message) => isTurnStart(message));
+      const liveTurnIds = turnIds(env.host, env.sessionId);
+      const starts = messages.filter((message) => liveTurnIds.includes(message.id));
       assert.equal(starts.length, 1, '立即插队把同一轮拆成了多轮');
     } finally {
       gate.resolve();
@@ -784,7 +814,9 @@ test(
       assert.equal(steps[2]?.lastUserText, '后排队', '排队消息没有在插队之后发出');
 
       const messages = messagesOf(env.host, env.sessionId);
-      const starts = messages.filter((message) => isTurnStart(message)).map((message) => textsOf(message));
+      const starts = turnIds(env.host, env.sessionId).map((id) =>
+        textsOf(messages.find((message) => message.id === id)),
+      );
       assert.deepEqual(starts, ['本步就是最后一步', '先插队', '后排队'], `轮次顺序不对：${starts.join(' / ')}`);
       const steer = findUserMessage(messages, '先插队');
       assert.equal((steer as any).delivery, 'steered', '新一轮发出的插队消息没有标记 steered');
@@ -837,7 +869,9 @@ test(
         pendingOf(env.host, env.sessionId).queued.length === 0,
       );
       const messages = messagesOf(env.host, env.sessionId);
-      const starts = messages.filter((message) => isTurnStart(message)).map((message) => textsOf(message));
+      const starts = turnIds(env.host, env.sessionId).map((id) =>
+        textsOf(messages.find((message) => message.id === id)),
+      );
       assert.deepEqual(starts, ['开始慢步骤', '排队甲'], `立即发送没有成为新的一轮：${starts.join(' / ')}`);
       assert.equal(pendingOf(env.host, env.sessionId).queued.length, 0, '立即发送后队列没有清空');
     } finally {
@@ -897,7 +931,9 @@ test(
       );
 
       const messages = messagesOf(env.host, env.sessionId);
-      const starts = messages.filter((message) => isTurnStart(message)).map((message) => textsOf(message));
+      const starts = turnIds(env.host, env.sessionId).map((id) =>
+        textsOf(messages.find((message) => message.id === id)),
+      );
       assert.deepEqual(starts, ['开始慢步骤', '排队一', '排队二'], `排队消息没有各自独立成轮：${starts.join(' / ')}`);
       for (const needle of ['排队一', '排队二']) {
         const assistant = messages.filter((message) => message.role === 'assistant' && textsOf(message).includes(`收到：${needle}`));
@@ -968,7 +1004,7 @@ test(
         env.host.memory.read('project', env.cwd).text.includes('记住这条回归事实'),
         '#记住 没有写进项目记忆',
       );
-      const starts = messagesOf(env.host, env.sessionId).filter((message) => isTurnStart(message));
+      const starts = turnIds(env.host, env.sessionId);
       assert.equal(starts.length, 1, '命令与记忆指令不应各自成为一轮');
     } finally {
       gate.resolve();
@@ -1028,7 +1064,9 @@ test(
       assert.ok(steerIndex < queueIndex, `停止后先发的不是插队消息：${after.join(' / ')}`);
 
       const messages = messagesOf(env.host, env.sessionId);
-      const starts = messages.filter((message) => isTurnStart(message)).map((message) => textsOf(message));
+      const starts = turnIds(env.host, env.sessionId).map((id) =>
+        textsOf(messages.find((message) => message.id === id)),
+      );
       assert.deepEqual(starts, ['开始慢步骤', '停止前的插队', '停止前的排队'], `停止后的轮次顺序不对：${starts.join(' / ')}`);
     } finally {
       env.host.interrupt(env.sessionId);

@@ -20,3 +20,5 @@
 - **TREE-33** 点会话图上属于别的会话的节点（分叉、子代理）：打开那个会话并跳到那一轮（CONV-28）。
 
 自由：动画曲线、占位的样子、高亮的样式、每次加载一段的大小。
+
+验收测试：packages/server/test/turns.acceptance.test.ts、[CONV-26]
