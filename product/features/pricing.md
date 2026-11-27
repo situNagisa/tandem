@@ -22,4 +22,4 @@
 
 自由：页面布局、厂商排序、解析规则的配置形式、刷新提示的文案。
 
-验收测试：packages/server/test/model-pricing.acceptance.test.ts、[MODEL-2]、[MODEL-5]、[MODEL-6]、[MODEL-8]
+验收测试：packages/server/test/model-pricing.acceptance.test.ts、packages/server/test/model-table.acceptance.test.ts、[MODEL-2]、[MODEL-5]、[MODEL-6]、[MODEL-8]、[MODEL-21]
