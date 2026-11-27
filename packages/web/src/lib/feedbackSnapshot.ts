@@ -93,7 +93,11 @@ export function captureFeedbackSnapshot(
                 baseBranch: summary.worktree.baseBranch,
               }
             : undefined,
-          messageCount: active?.messages.length ?? 0,
+          messageCount: active
+            ? active.totalMessages !== undefined
+              ? active.totalMessages
+              : active.messages.length
+            : 0,
           running: active?.running ?? false,
           pendingApprovals: active?.pending.length ?? 0,
         }

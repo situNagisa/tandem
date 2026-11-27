@@ -282,7 +282,7 @@ export function PrPanel() {
   const [mergeMethod, setMergeMethod] = useState<PrMergeMethod | null>(null)
   const [merging, setMerging] = useState(false)
   const [drafting, setDrafting] = useState(false)
-  const draftBaseline = useRef(0)
+  const draftBaseline = useRef<string | null>(null)
   const sawRunning = useRef(false)
 
   const state = entry?.state
@@ -313,7 +313,11 @@ export function PrPanel() {
     if (!sawRunning.current) return
     sawRunning.current = false
     setDrafting(false)
-    const recent = (messages ?? []).slice(draftBaseline.current)
+    const all = messages ?? []
+    const at = draftBaseline.current
+      ? all.findIndex((message) => message.id === draftBaseline.current)
+      : -1
+    const recent = at >= 0 ? all.slice(at) : all
     const reply = [...recent].reverse().find((message) => message.role === 'assistant')
     if (!reply) {
       toast('agent 没有返回内容，请重试', 'error')
@@ -352,7 +356,7 @@ export function PrPanel() {
 
   const startDraft = () => {
     if (!sessionId || !host) return
-    draftBaseline.current = messages?.length ?? 0
+    draftBaseline.current = messages && messages.length > 0 ? messages[messages.length - 1]!.id : null
     sawRunning.current = false
     setDrafting(true)
     // 起草提示词可在「设置 → 提示词 → PR 起草提示」中修改

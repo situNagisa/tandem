@@ -449,6 +449,10 @@ desktop('收件箱：同一回合多次审批聚合为一条，展开可见流�
         timeout: 15_000,
       })
       await page.locator('[data-tool-use-id]').first().waitFor({ state: 'visible', timeout: 15_000 })
+      // 跳到工具卡会短暂高亮（CONV-29），之后必须消失。
+      await page
+        .waitForFunction(() => document.querySelectorAll('.msg-jump-hit').length === 0, null, { timeout: 5_000 })
+        .catch(() => {})
       assert.equal(await page.locator('.msg-jump-hit').count(), 0, '跳转后工具卡仍被高亮')
       assert.equal(
         await page.locator('.tool-card, [data-tool-use-id]').first().isVisible(),
@@ -722,6 +726,9 @@ desktop('全文搜索：命中片段、打开会话并定位消息', async (page
         null,
         { timeout: 12_000 },
       )
+      await page
+        .waitForFunction(() => document.querySelectorAll('.msg-jump-hit').length === 0, null, { timeout: 5_000 })
+        .catch(() => {})
       assert.equal(await page.locator('.msg-jump-hit').count(), 0, '搜索跳转后消息仍被高亮')
     })
 

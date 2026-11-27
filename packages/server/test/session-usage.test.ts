@@ -141,3 +141,25 @@ test('有单价但该种 token 用量为 0 时照常下发单价', () => {
   assert.equal(breakdown.prices['gpt-4.1']?.input, 2);
   assert.equal(breakdown.prices['gpt-4.1']?.cacheRead, undefined);
 });
+
+test('整条线的 Key 调用次数随用量一同给出，与分页无关', () => {
+  const record = rec({
+    messages: [
+      message('a1', 'claude-opus-5-5', { inputTokens: 10, outputTokens: 0, keyId: 'k1' }),
+      message('a2', 'claude-opus-5-5', { inputTokens: 10, outputTokens: 0, keyId: 'k2' }),
+      message('a3', 'claude-opus-5-5', { inputTokens: 10, outputTokens: 0, keyId: 'k1' }),
+      { id: 'u1', role: 'user', content: [], createdAt: 1 },
+    ],
+    usage: { inputTokens: 30, outputTokens: 0 },
+  });
+  const breakdown = sessionUsageBreakdown(host, record);
+  assert.deepEqual(
+    breakdown.keys.sort((a, b) => a.keyId.localeCompare(b.keyId)),
+    [
+      { keyId: 'k1', calls: 2 },
+      { keyId: 'k2', calls: 1 },
+    ],
+  );
+  // 没有 keyId 的消息不计入。
+  assert.equal(breakdown.keys.length, 2);
+});

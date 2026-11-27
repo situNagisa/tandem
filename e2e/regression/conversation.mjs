@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'conversation'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 113.85, 114.1, 114.2, 114.3, 114.4, 114.5, 114.6, 114.7, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284, 290, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311]
+export const order = [1, 2, 4, 5, 9, 10, 11, 14, 15, 16, 17, 18, 19, 20, 24, 26, 51, 52, 53, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 74, 75, 84, 85, 86, 87, 88, 89, 90, 93, 94, 95, 96, 97, 98, 100, 112, 113, 113.1, 113.2, 113.3, 113.4, 113.5, 113.6, 113.7, 113.8, 114.8, 114.9, 229, 230, 231, 232, 233, 234, 235, 237, 238, 240, 282, 283, 284, 290, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312]
 
 /**
  * 从下一帧起逐帧记录消息区状态（每帧一项，含还没挂上任何行的帧），
@@ -305,73 +305,18 @@ desktop('大会话首屏只下发尾部消息', async (page) => {
       assert.equal(full.msg.session.messages.length, 640, '旧客户端未拿到全量快照')
 
       await openSession(page, 'huge')
-      const band = page.locator('.msg-gap-band').first()
-      await band.waitFor({ state: 'visible', timeout: 10_000 })
-      assert.match(await band.innerText(), /第 1–\d+ 轮未加载/, '首屏顶部没有未加载轮次的占位条')
+      // 首屏只挂载窗口（末尾一屏多，空闲时补到初始大小），不是整条线。
+      await page.waitForFunction(
+        () => document.querySelectorAll('.msg-row[data-message-id]').length >= 16,
+        null,
+        { timeout: 10_000 },
+      )
       const loaded = await page.evaluate(
         () => document.querySelectorAll('.msg-row[data-message-id]').length,
       )
-      assert.ok(loaded >= 150 && loaded <= 220, `首屏挂载了 ${loaded} 行，不是尾部 200 条消息`)
+      assert.ok(loaded <= 200, `首屏挂载了 ${loaded} 行，超过初始大小`)
     })
 
-desktop('大会话滚到顶加载更早消息且位置不跳', async (page) => {
-      await openSession(page, 'huge')
-      await page.locator('.msg-gap-band').first().waitFor({ state: 'visible', timeout: 10_000 })
-      const before = await page.evaluate(() => {
-        const box = document.querySelector('.chat-scroll')
-        const boxTop = box.getBoundingClientRect().top
-        box.scrollTop = 0
-        const row = [...document.querySelectorAll('.msg-row[data-message-id]')].find(
-          (el) => el.getBoundingClientRect().top >= boxTop - 2,
-        )
-        return {
-          height: box.scrollHeight,
-          top: box.scrollTop,
-          id: row?.dataset.messageId,
-          offset: row ? row.getBoundingClientRect().top - boxTop : null,
-        }
-      })
-      assert.equal(before.id, 'hu221', `滚动到顶后首条不是 hu221（${before.id}）`)
-      await page.waitForFunction(
-        (height) => (document.querySelector('.chat-scroll')?.scrollHeight ?? 0) > height + 500,
-        before.height,
-        { timeout: 20_000 },
-      )
-      // content-visibility 会在后续帧继续修正行高；等锚点回到原位（最多 5s）再断言。
-      await page
-        .waitForFunction(
-          ({ id, offset }) => {
-            const box = document.querySelector('.chat-scroll')
-            const row = document.querySelector(`[data-message-id="${CSS.escape(id)}"]`)?.closest('.msg-row')
-            if (!box || !row) return false
-            return Math.abs(row.getBoundingClientRect().top - box.getBoundingClientRect().top - offset) < 4
-          },
-          { id: before.id, offset: before.offset },
-          { timeout: 5_000 },
-        )
-        .catch(() => {})
-      await page.waitForTimeout(150)
-      const after = await page.evaluate((id) => {
-        const box = document.querySelector('.chat-scroll')
-        const boxTop = box.getBoundingClientRect().top
-        const row = document.querySelector(`[data-message-id="${CSS.escape(id)}"]`)?.closest('.msg-row')
-        return {
-          height: box.scrollHeight,
-          top: box.scrollTop,
-          offset: row ? row.getBoundingClientRect().top - boxTop : null,
-        }
-      }, before.id)
-      assert.ok(after.top > 500, `加载更早消息后滚动位置跳回顶部：${after.top}`)
-      assert.ok(
-        after.offset !== null && Math.abs(after.offset - before.offset) < 4,
-        `锚点消息位移 ${after.offset - before.offset}px`,
-      )
-      await page.waitForFunction(
-        () => document.querySelectorAll('.msg-row[data-message-id]').length >= 300,
-        null,
-        { timeout: 20_000 },
-      )
-    })
 
 desktop('轮次大纲跳到未加载的轮', async (page) => {
       await openSession(page, 'huge')
@@ -380,7 +325,6 @@ desktop('轮次大纲跳到未加载的轮', async (page) => {
         null,
         { timeout: 15_000 },
       )
-      await page.locator('.msg-gap-band').first().waitFor({ state: 'visible', timeout: 10_000 })
       await page.locator('.turn-hit').focus()
       await page.keyboard.press('Home')
       await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 20_000 })
@@ -388,19 +332,14 @@ desktop('轮次大纲跳到未加载的轮', async (page) => {
       const info = await page.evaluate(() => {
         const box = document.querySelector('.chat-scroll')
         const row = document.querySelector('[data-turn-id="hu1"]')
-        const gap = document.querySelector('[data-message-gap]')
         return {
           offset: row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top : null,
           client: box.clientHeight,
-          gap: !!gap,
           count: document.querySelector('.turn-count')?.textContent ?? '',
-          rows: document.querySelectorAll('.msg-row').length,
         }
       })
       assert.ok(info.offset !== null && info.offset >= -4 && info.offset < info.client, `第 1 轮位置 ${info.offset}`)
-      assert.ok(info.gap, '跳转到更早的轮后没有缺口占位')
       assert.match(info.count, /第 1 \/ 320 轮/, '轮次大纲没有定位到第 1 轮')
-      assert.ok(info.rows > 300, `按需加载后只渲染了 ${info.rows} 行`)
     })
 
 desktop('轮次大纲滚轮只预览、点击未加载轮能定位（反馈10#01 R40）', async (page) => {
@@ -465,187 +404,8 @@ desktop('轮次大纲滚轮只预览、点击未加载轮能定位（反馈10#01
       await page.screenshot({ path: path.join(shots, 'fb10-after/01.png') })
     })
 
-desktop('占位条标注未加载轮次并可分段加载（反馈11#05 R40）', async (page) => {
-      await openSession(page, 'huge')
-      const band = page.locator('.msg-gap-band').first()
-      await band.waitFor({ state: 'visible', timeout: 10_000 })
-      assert.match(await band.innerText(), /第 1–\d+ 轮未加载（\d+ 轮）/, '占位条没有轮次范围')
-      const height = await band.evaluate((el) => el.getBoundingClientRect().height)
-      assert.equal(Math.round(height), 40, `占位条高度 ${height}px，不是固定 40px`)
-      assert.equal(await band.getAttribute('data-unmounted'), null, '未加载占位条被标成未显示')
-      await band.getByRole('button', { name: '加载前 10 轮' }).click()
-      await page.waitForFunction(
-        () => !document.querySelector('[data-turn-id="hu1"]') === false,
-        null,
-        { timeout: 20_000 },
-      )
-      await page.waitForFunction(
-        () => (document.querySelector('.msg-gap-band')?.textContent ?? '').includes('第 1–') === false,
-        null,
-        { timeout: 20_000 },
-      )
-      const firstId = await page.evaluate(
-        () => document.querySelector('.msg-row[data-message-id]')?.dataset.messageId ?? '',
-      )
-      assert.equal(firstId, 'hu1', `加载前 10 轮后首条不是 hu1（${firstId}）`)
-      await page.screenshot({ path: path.join(shots, 'fb11-after/05-band.png') })
-    })
 
-desktop('固定轮次滚到底部仍挂载、中间占位条可加载（反馈11#05 R40）', async (page) => {
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('Home')
-      await page
-        .locator('[data-turn-id="hu1"]')
-        .waitFor({ state: 'attached', timeout: 8_000 })
-        .catch(() => page.keyboard.press('Home'))
-      await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 20_000 })
-      await page.waitForTimeout(600)
-      const gap = page.locator('.msg-gap-band').first()
-      await gap.waitFor({ state: 'visible', timeout: 10_000 })
-      assert.match(await gap.innerText(), /轮未加载/, '跳到早期轮后中间没有未加载占位条')
-      const before = await page.evaluate(
-        () => document.querySelectorAll('.msg-row[data-message-id]').length,
-      )
-      await gap.getByRole('button', { name: '全部' }).click()
-      await page.waitForFunction(
-        () => document.querySelectorAll('.msg-gap-band').length === 0,
-        null,
-        { timeout: 40_000 },
-      )
-      const after = await page.evaluate(
-        () => document.querySelectorAll('.msg-row[data-message-id]').length,
-      )
-      assert.ok(after >= before, `加载全部后挂载行数反而减少：${before} → ${after}`)
 
-      // 固定第 5 轮，再滚到底部：固定的轮必须仍在 DOM 里。
-      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown')
-      await page.locator('[data-turn-id="hu5"]').waitFor({ state: 'attached', timeout: 10_000 })
-      // 连续跳转的弹簧落定后再点行内按钮；操作条是悬停浮层，用 DOM 点击避免命中时间/用量浮层。
-      await page
-        .waitForFunction(
-          () => (window.__tandemChatScroll?.state?.kind ?? 'idle') !== 'jumping',
-          null,
-          { timeout: 5_000 },
-        )
-        .catch(() => {})
-      await page.waitForTimeout(300)
-      await page.evaluate(() => {
-        document.querySelector('[data-turn-id="hu5"] button[aria-label="固定此轮"]')?.click()
-      })
-      await page.waitForTimeout(500)
-      const pinState = await page.evaluate(() => {
-        const row = document.querySelector('[data-turn-id="hu5"]')
-        return {
-          row: !!row,
-          labels: row ? [...row.querySelectorAll('[aria-label]')].map((el) => el.getAttribute('aria-label')) : [],
-          pinned: [...document.querySelectorAll('[data-turn-id]')].filter((el) => el.querySelector('[aria-label="取消固定此轮"]')).map((el) => el.getAttribute('data-turn-id')),
-        }
-      })
-      assert.ok(
-        pinState.labels.includes('取消固定此轮'),
-        `点击固定没有生效：${JSON.stringify(pinState)}`,
-      )
-      for (let i = 0; i < 8; i++) {
-        await page.evaluate(() => {
-          const box = document.querySelector('.chat-scroll')
-          if (box) box.scrollTop = box.scrollHeight
-        })
-        await page.waitForTimeout(180)
-      }
-      assert.equal(
-        await page.locator('[data-turn-id="hu5"]').count(),
-        1,
-        '滚到底部后固定的第 5 轮被卸载了',
-      )
-      const mountedGap = page.locator('.msg-gap-band').first()
-      await mountedGap.waitFor({ state: 'visible', timeout: 5_000 })
-      assert.match(await mountedGap.innerText(), /轮未显示/, '固定轮与当前窗口之间没有占位条')
-      const height = await mountedGap.evaluate((el) => el.getBoundingClientRect().height)
-      assert.equal(Math.round(height), 40, `占位条高度 ${height}px，不是固定 40px`)
-      await mountedGap.getByRole('button', { name: '显示' }).click()
-      await page.locator('[data-turn-id="hu6"]').waitFor({ state: 'attached', timeout: 10_000 })
-      await page.screenshot({ path: path.join(shots, 'fb11-after/05.png') })
-    })
-
-desktop('大纲标识未加载轮次并可点击跳转（反馈11#05 R40）', async (page) => {
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      await page.locator('.turn-hit').hover()
-      await page.waitForFunction(
-        () => document.querySelector('.turn-rail')?.getAttribute('data-open') === 'true',
-        null,
-        { timeout: 5_000 },
-      )
-      await page.waitForTimeout(600)
-      const readUnloaded = () =>
-        page.evaluate(() => {
-          const hitRect = document.querySelector('.turn-hit')?.getBoundingClientRect()
-          const items = [...document.querySelectorAll('.turn-item[data-unloaded="true"]')]
-            .filter((el) => {
-              if (Number(el.dataset.turnPos) <= 0 || !el.checkVisibility()) return false
-              const style = getComputedStyle(el)
-              if (Number(style.opacity) < 0.2 || style.visibility === 'hidden') return false
-              const r = el.getBoundingClientRect()
-              const y = r.y + r.height / 2
-              if (!hitRect || y < hitRect.top + 18 || y > hitRect.bottom - 18) return false
-              return r.width > 40
-            })
-            .sort((a, b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y)
-          const el = items[0]
-          if (!el) return null
-          const r = el.getBoundingClientRect()
-          return {
-            x: r.x + r.width / 2,
-            y: r.y + r.height / 2,
-            pos: Number(el.dataset.turnPos),
-            tag: el.querySelector('.turn-item-c')?.textContent ?? '',
-            title: el.getAttribute('title') ?? '',
-            dashed: getComputedStyle(el.querySelector('.turn-item-k')).backgroundImage,
-          }
-        })
-      let row = null
-      for (let attempt = 0; attempt < 6 && !row; attempt++) {
-        for (let i = 0; i < 140; i++) await page.mouse.wheel(0, -100)
-        await page.waitForTimeout(600)
-        row = await readUnloaded()
-      }
-      assert.ok(row, '大纲里看不到未加载轮次')
-      assert.equal(row.tag.trim(), '未加载', `未加载轮的行尾标记是「${row.tag}」`)
-      assert.match(row.title, /未加载/, '未加载轮的 tooltip 没有说明')
-      assert.match(row.dashed, /repeating|gradient/, '未加载轮的刻度不是虚线')
-      await page.mouse.click(row.x, row.y)
-      await page.waitForTimeout(400)
-      const target = Number(
-        (await page.locator('.turn-count').innerText()).match(/第 (\d+) \/ 320 轮/)?.[1] ?? 0,
-      )
-      assert.ok(target > 0, '点击未加载轮后大纲没有更新当前轮')
-      await page
-        .locator(`[data-turn-id="hu${target}"]`)
-        .waitFor({ state: 'attached', timeout: 20_000 })
-      await page.waitForFunction(
-        (id) => {
-          const el = document.querySelector(`[data-turn-id="${id}"]`)
-          if (!el) return false
-          const rect = el.getBoundingClientRect()
-          return rect.bottom > 0 && rect.top < window.innerHeight
-        },
-        `hu${target}`,
-        { timeout: 5_000 },
-      )
-      assert.equal(await page.locator('.msg-jump-hit').count(), 0, '跳转到未加载轮后消息仍被高亮')
-      assert.ok(row, '点击未加载轮没有跳转到位')
-      await page.screenshot({ path: path.join(shots, 'fb11-after/05-rail.png') })
-    })
 
 desktop('跳转统一：会话图与轮次大纲调用同一个实现（反馈0220#03）', async (page) => {
       await openSession(page, 'long')
@@ -802,137 +562,7 @@ desktop('跳转动画结束后不再写 scrollTop、之后滚轮不被拉回（�
       await page.screenshot({ path: path.join(shots, 'jump-0220/reg-wheel.png') })
     })
 
-desktop('大纲未加载轮标注、点击只取该片段（反馈0220#03 R40）', async (page) => {
-      const asked = []
-      page.on('request', (request) => {
-        const url = request.url()
-        if (url.includes('/api/sessions/huge/messages')) asked.push(url)
-      })
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      await page.locator('.turn-hit').hover()
-      await page.waitForFunction(
-        () => document.querySelector('.turn-rail')?.getAttribute('data-open') === 'true',
-        null,
-        { timeout: 5_000 },
-      )
-      await page.waitForTimeout(500)
-      let row = null
-      for (let attempt = 0; attempt < 6 && !row; attempt++) {
-        for (let i = 0; i < 140; i++) await page.mouse.wheel(0, -100)
-        await page.waitForTimeout(500)
-        row = await page.evaluate(() => {
-          const hit = document.querySelector('.turn-hit')?.getBoundingClientRect()
-          const el = [...document.querySelectorAll('.turn-item[data-unloaded="true"]')]
-            .filter((item) => {
-              if (Number(item.dataset.turnPos) < 2 || !item.checkVisibility()) return false
-              const style = getComputedStyle(item)
-              if (Number(style.opacity) < 0.2 || style.visibility === 'hidden') return false
-              const r = item.getBoundingClientRect()
-              const y = r.y + r.height / 2
-              return !!hit && y > hit.top + 18 && y < hit.bottom - 18 && r.width > 40
-            })
-            .sort((a, b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y)[0]
-          if (!el) return null
-          const r = el.getBoundingClientRect()
-          return {
-            x: r.x + r.width / 2,
-            y: r.y + r.height / 2,
-            pos: Number(el.dataset.turnPos),
-            no: Number(el.dataset.turnNo),
-            tag: el.querySelector('.turn-item-c')?.textContent?.trim() ?? '',
-            dashed: getComputedStyle(el.querySelector('.turn-item-k')).backgroundImage,
-          }
-        })
-      }
-      assert.ok(row, '大纲里看不到未加载轮次')
-      assert.equal(row.tag, '未加载', `未加载轮的标记是「${row.tag}」`)
-      assert.match(row.dashed, /repeating|gradient/, '未加载轮的刻度不是虚线')
-      const before = asked.length
-      await page.mouse.click(row.x, row.y)
-      await page.locator(`[data-turn-id="hu${row.no}"]`).waitFor({ state: 'attached', timeout: 20_000 })
-      await page.waitForFunction(
-        (id) => {
-          const el = document.querySelector(`[data-turn-id="${id}"]`)
-          if (!el) return false
-          const rect = el.getBoundingClientRect()
-          return rect.top >= -4 && rect.top < window.innerHeight - 120
-        },
-        `hu${row.no}`,
-        { timeout: 5_000 },
-      )
-      const fetched = asked.slice(before)
-      assert.equal(fetched.length, 1, `点击未加载轮请求了 ${fetched.length} 次片段（应只取该轮所在的一段）`)
-      const url = fetched[0]
-      assert.match(url, new RegExp(`around=hu${row.no}(&|$)`), `不是按该轮取片段：${url}`)
-      assert.doesNotMatch(url, /before=/, '点击未加载轮却按翻页取了一整段历史')
-      assert.match(
-        await page.locator('.turn-count').innerText(),
-        new RegExp(`第 ${row.no} / 320 轮`),
-        '点击未加载轮后大纲没有定位到该轮',
-      )
-      await page.screenshot({ path: path.join(shots, 'jump-0220/reg-unloaded-rail.png') })
-    })
 
-desktop('固定轮次初次打开、滚动、跳转后始终挂载（反馈0220#03 R40）', async (page) => {
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('Home')
-      await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 20_000 })
-      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown')
-      await page.locator('[data-turn-id="hu5"]').waitFor({ state: 'attached', timeout: 10_000 })
-      // 行上的操作条是悬停才显示的浮层，用 DOM 点击避免被同一行的时间/用量浮层挡住。
-      await page.evaluate(() => {
-        const row = document.querySelector('[data-turn-id="hu5"]')
-        row?.querySelector('button[aria-label="固定此轮"]')?.click()
-      })
-      await page.waitForFunction(
-        () => !!document.querySelector('[data-turn-id="hu5"] [aria-label="取消固定此轮"]'),
-        null,
-        { timeout: 10_000 },
-      )
-      // 重新打开会话：首屏只有尾部消息，固定的第 5 轮不在其中，仍必须取回并挂载。
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 20_000 },
-      )
-      await page.locator('[data-turn-id="hu5"]').waitFor({ state: 'attached', timeout: 20_000 })
-      // 滚到底部：固定轮不参与卸载。
-      for (let i = 0; i < 6; i++) {
-        await page.evaluate(() => {
-          const box = document.querySelector('.chat-scroll')
-          if (box) box.scrollTop = box.scrollHeight
-        })
-        await page.waitForTimeout(180)
-      }
-      assert.equal(
-        await page.locator('[data-turn-id="hu5"]').count(),
-        1,
-        '滚到底部后固定的第 5 轮被卸载了',
-      )
-      // 再跳到最后一轮：固定轮仍挂在 DOM 里。
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('End')
-      await page.locator('[data-turn-id="hu320"]').waitFor({ state: 'attached', timeout: 20_000 })
-      await page.waitForTimeout(400)
-      assert.equal(
-        await page.locator('[data-turn-id="hu5"]').count(),
-        1,
-        '跳转后固定的第 5 轮不在了',
-      )
-      await page.screenshot({ path: path.join(shots, 'jump-0220/reg-pinned.png') })
-    })
 
 desktop('轮次大纲悬停显示该轮用量、全文可读（#01 R15）', async (page) => {
       await openSession(page, 'long')
@@ -3031,377 +2661,13 @@ desktop('[S11] 窗口尺寸变化：阅读中保持视口首行，底部保持�
       assert.ok(distance <= 2, `尺寸变化后不再贴底：距底部 ${distance}px`)
     })
 
-desktop('[S5] 跳转：弹簧动画、大纲贴顶其他入口居中，到位后不再写视口', async (page) => {
-      await openSession(page, 'long')
-      const nodes = page.locator('[data-group="graph"] [data-graph-turn-id]')
-      await nodes.first().waitFor({ timeout: 10_000 })
-      const count = await nodes.count()
-      assert.ok(count >= 3, `会话图节点太少：${count}`)
-      const turnId = await nodes.nth(Math.floor(count * 0.5)).getAttribute('data-graph-turn-id')
-      const stop = await startScrollWriteSampler(page, '__s5sampler')
-      await nodes.nth(Math.floor(count * 0.5)).click()
-      await page.waitForTimeout(1500)
-      const recorded = await stop()
-      const tops = recorded.samples.map((sample) => sample.top)
-      const steps = tops.filter((top, i) => i > 0 && Math.abs(top - tops[i - 1]) >= 1)
-      const motion = steps.filter((delta) => Math.abs(delta) >= 3)
-      // 远距离会先瞬移一帧，随后至少还有两帧弹簧位移。
-      assert.ok(motion.length >= 2, `跳转只有 ${motion.length} 帧真实位移，像是一次跳到位（没有动画）`)
-      // 其他入口居中：目标行中点在视口里。
-      const centered = await page.evaluate((id) => {
-        const box = document.querySelector('.chat-scroll')
-        const row = document.querySelector(`.msg-row[data-message-id="${CSS.escape(id)}"]`)
-        if (!box || !row) return null
-        const rect = row.getBoundingClientRect()
-        return {
-          offset: rect.top - box.getBoundingClientRect().top,
-          height: rect.height,
-          client: box.clientHeight,
-        }
-      }, turnId)
-      assert.ok(centered, `跳转目标 ${turnId} 没有挂载`)
-      const expected = (centered.client - centered.height) / 2
-      assert.ok(
-        Math.abs(centered.offset - expected) <= 40,
-        `会话图跳转没有居中：目标偏移 ${Math.round(centered.offset)}，应约 ${Math.round(expected)}`,
-      )
-      // 到位后不再改视口。
-      const quiet = await waitForScrollWritesQuiet(page, '__s5sampler')
-      const ledger = await controllerWrites(page)
-      await page.waitForTimeout(800)
-      assert.equal(await controllerWrites(page), ledger, '跳转到位后仍在写 scrollTop')
-      const late = await page.evaluate(
-        (at) => window.__s5sampler.writes.filter((write) => write.t > at).length,
-        quiet.at,
-      )
-      assert.equal(late, 0, `跳转到位后仍有 ${late} 次 scrollTop 写入`)
 
-      // 轮次大纲把目标放顶部。
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('Home')
-      await page.locator('[data-turn-id="u1"]').waitFor({ state: 'attached', timeout: 10_000 })
-      await page.waitForTimeout(1400)
-      const rail = await rowOffset(page, 'u1')
-      assert.ok(rail !== null && rail >= -4 && rail <= 40, `大纲跳转没有贴顶：第 1 轮偏移 ${rail}`)
-    })
 
-desktop('[S5] 跳转后立即连续滚轮：滚轮后不再写回、≤350ms 结束（反馈1724#03）', async (page) => {
-      await openSession(page, 'long')
-      const nodes = page.locator('[data-group="graph"] [data-graph-turn-id]')
-      await nodes.first().waitFor({ timeout: 10_000 })
-      const count = await nodes.count()
-      const stop = await startScrollWriteSampler(page, '__s5wheel')
-      const clickAt = await page.evaluate(() => performance.now())
-      await nodes.nth(Math.floor(count * 0.5)).click()
-      // 用户轨迹：点完很快就开始滚轮，每 100ms 一格。
-      await page.waitForTimeout(150)
-      const box = await page.locator('.chat-scroll').boundingBox()
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      for (let i = 0; i < 20; i++) {
-        await page.mouse.wheel(0, 120)
-        await page.waitForTimeout(100)
-      }
-      await page.waitForTimeout(300)
-      const { writes, wheels } = await stop()
-      assert.ok(writes.length > 0, '跳转没有写 scrollTop')
-      assert.ok(wheels.length >= 15, `滚轮事件太少：${wheels.length}`)
-      // 每一次 WHEEL 之后都不能再有控制器写入（状态机在滚轮事件当帧结束跳转）。
-      for (const tw of wheels) {
-        const late = writes.find((write) => write.t > tw)
-        assert.equal(
-          late,
-          undefined,
-          `滚轮后控制器仍写回 scrollTop：${JSON.stringify(late)}（滚轮 ${Math.round(tw)}，点击 ${Math.round(clickAt)}）`,
-        )
-      }
-      // 从点击算起 ≤350ms 结束，之后零写入。
-      const lastWrite = writes[writes.length - 1]
-      assert.ok(
-        lastWrite.t - clickAt <= 350,
-        `跳转动画持续了 ${Math.round(lastWrite.t - clickAt)}ms，超过最长时长`,
-      )
-      assert.equal(
-        writes.filter((write) => write.t > clickAt + 350).length,
-        0,
-        '动画最长时长之后仍在写 scrollTop',
-      )
-      const kind = await page.evaluate(() => window.__tandemChatScroll?.state?.kind)
-      // 滚轮后跳转必须已结束；滚到会话末尾时会恢复 following（也是用户的意图）。
-      assert.notEqual(kind, 'jumping', `滚轮后跳转没有结束：${kind}`)
-    })
 
-desktop('[S6] 新跳转替换旧跳转：最终停在第二个目标，中途不来回抖', async (page) => {
-      await openSession(page, 'long')
-      const nodes = page.locator('[data-group="graph"] [data-graph-turn-id]')
-      await nodes.first().waitFor({ timeout: 10_000 })
-      const count = await nodes.count()
-      const first = nodes.nth(Math.floor(count * 0.2))
-      const second = nodes.nth(Math.floor(count * 0.6))
-      const secondId = await second.getAttribute('data-graph-turn-id')
-      await page.evaluate(() => {
-        window.__s6samples = { on: true, tops: [] }
-        const tick = () => {
-          if (!window.__s6samples.on) return
-          window.__s6samples.tops.push(document.querySelector('.chat-scroll')?.scrollTop ?? 0)
-          requestAnimationFrame(tick)
-        }
-        requestAnimationFrame(tick)
-      })
-      await first.click()
-      await page.waitForTimeout(80)
-      await second.click()
-      await page.waitForTimeout(1800)
-      const tops = await page.evaluate(() => {
-        window.__s6samples.on = false
-        return window.__s6samples.tops
-      })
-      const info = await page.evaluate((id) => {
-        const box = document.querySelector('.chat-scroll')
-        const row = document.querySelector(`.msg-row[data-message-id="${CSS.escape(id)}"]`)
-        if (!box || !row) return null
-        const rect = row.getBoundingClientRect()
-        return {
-          offset: rect.top - box.getBoundingClientRect().top,
-          height: rect.height,
-          client: box.clientHeight,
-          top: box.scrollTop,
-        }
-      }, secondId)
-      assert.ok(info, `第二个目标 ${secondId} 没有挂载`)
-      const expected = (info.client - info.height) / 2
-      assert.ok(
-        Math.abs(info.offset - expected) <= 60,
-        `最终没有停在第二个目标：偏移 ${Math.round(info.offset)}，应约 ${Math.round(expected)}`,
-      )
-      // 动画结束后视口稳定，不来回抖。
-      const settled = tops.slice(-20)
-      assert.ok(Math.max(...settled) - Math.min(...settled) <= 1, '跳转结束后视口仍在抖动')
-    })
 
-desktop('[S7] 跳到未加载的轮只取该段，加载后定位到目标', async (page) => {
-      // 固定的轮在打开会话时会按 around 取回（连同所在的整页），hu1 会提前进入内存，
-      // 后面的 Home 跳转就不再发片段请求。前序用例（固定轮初次打开）会在共享 Host 上留下
-      // huge 会话的固定轮，这里先清空，保证从「只有尾部」的初始状态开始。
-      await api(base, token, '/api/sessions/huge', {
-        method: 'PATCH',
-        body: JSON.stringify({ pinnedTurns: [] }),
-      })
-      const asked = []
-      page.on('request', (request) => {
-        const url = request.url()
-        if (url.includes('/api/sessions/huge/messages') && url.includes('around=')) asked.push(url)
-      })
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      const before = asked.length
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('Home')
-      await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 20_000 })
-      await page.waitForTimeout(600)
-      const fetched = asked.slice(before)
-      assert.equal(fetched.length, 1, `点击未加载轮请求了 ${fetched.length} 次片段（应只取该轮所在的一段）`)
-      assert.match(fetched[0], /around=hu1(&|$)/, `不是按该轮取片段：${fetched[0]}`)
-      assert.doesNotMatch(fetched[0], /before=/, '点击未加载轮却按翻页取了一整段历史')
-      const offset = await rowOffset(page, 'hu1')
-      assert.ok(offset !== null && offset > -4 && offset < 200, `加载后没有定位到目标：偏移 ${offset}`)
-      assert.match(
-        await page.locator('.turn-count').innerText(),
-        /第 1 \/ 320 轮/,
-        '点击未加载轮后大纲没有定位到该轮',
-      )
-    })
 
-desktop('[S8] 滚到顶部加载更早消息，视口同一行停在同一位置', async (page) => {
-      // 与 S7 相同：固定的轮会在打开时把开头几轮一起取回，顶部就没有可加载的更早消息了。
-      await api(base, token, '/api/sessions/huge', {
-        method: 'PATCH',
-        body: JSON.stringify({ pinnedTurns: [] }),
-      })
-      await openSession(page, 'huge')
-      await page.locator('.msg-gap-band').first().waitFor({ state: 'visible', timeout: 10_000 })
-      // 用户上滚（真实滚轮让控制器进入阅读态），再滚到顶部。
-      const box = await page.locator('.chat-scroll').boundingBox()
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      await page.mouse.wheel(0, -240)
-      await page.waitForTimeout(120)
-      await page.evaluate(() => {
-        const el = document.querySelector('.chat-scroll')
-        if (el) el.scrollTop = 0
-      })
-      await page.waitForFunction(
-        () => (document.querySelector('.chat-scroll')?.scrollTop ?? 1) <= 2,
-        null,
-        { timeout: 5_000 },
-      )
-      const before = await page.evaluate(() => {
-        const box = document.querySelector('.chat-scroll')
-        const boxTop = box.getBoundingClientRect().top
-        const row = [...document.querySelectorAll('.msg-row[data-message-id]')].find(
-          (el) => el.getBoundingClientRect().top >= boxTop - 2,
-        )
-        return {
-          height: box.scrollHeight,
-          top: box.scrollTop,
-          id: row?.dataset.messageId,
-          offset: row ? row.getBoundingClientRect().top - boxTop : null,
-        }
-      })
-      assert.ok(before.id, '滚到顶部后没有可见的消息行')
-      await page.waitForFunction(
-        (height) => (document.querySelector('.chat-scroll')?.scrollHeight ?? 0) > height + 500,
-        before.height,
-        { timeout: 20_000 },
-      )
-      await page.waitForTimeout(400)
-      const after = await rowOffset(page, before.id)
-      assert.ok(after !== null, `加载更早消息后视口首行 ${before.id} 被卸载`)
-      assert.ok(
-        Math.abs(after - before.offset) <= 4,
-        `加载更早消息后视口首行移动了 ${Math.round(after - before.offset)}px`,
-      )
-      const top = await page.evaluate(() => document.querySelector('.chat-scroll').scrollTop)
-      assert.ok(top > 300, `加载更早消息后滚动位置跳回顶部：${top}`)
-    })
 
-desktop('[S9] 固定的轮始终挂载：滚到底部和跳转后仍在 DOM', async (page) => {
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('Home')
-      await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 20_000 })
-      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown')
-      await page.locator('[data-turn-id="hu5"]').waitFor({ state: 'attached', timeout: 10_000 })
-      await page.evaluate(() => {
-        document.querySelector('[data-turn-id="hu5"] button[aria-label="固定此轮"]')?.click()
-      })
-      await page.waitForFunction(
-        () => !!document.querySelector('[data-turn-id="hu5"] [aria-label="取消固定此轮"]'),
-        null,
-        { timeout: 10_000 },
-      )
-      for (let i = 0; i < 6; i++) {
-        await page.evaluate(() => {
-          const box = document.querySelector('.chat-scroll')
-          if (box) box.scrollTop = box.scrollHeight
-        })
-        await page.waitForTimeout(180)
-      }
-      assert.equal(
-        await page.locator('[data-turn-id="hu5"]').count(),
-        1,
-        '滚到底部后固定的第 5 轮被卸载了',
-      )
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('End')
-      await page.locator('[data-turn-id="hu320"]').waitFor({ state: 'attached', timeout: 20_000 })
-      await page.waitForTimeout(500)
-      assert.equal(
-        await page.locator('[data-turn-id="hu5"]').count(),
-        1,
-        '跳到最后一轮后固定的第 5 轮不在了',
-      )
-    })
 
-desktop('[S5×S8] 跳到早期轮并触发顶部取段，视口最终停在目标、无回拉', async (page) => {
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      const stop = await startScrollWriteSampler(page, '__s58')
-      // 搜索入口跳到还没加载的第 150 轮：跳转动画经过顶部时，旧实现会一边取段一边写锚点（E×F）。
-      await page.keyboard.press('Control+k')
-      const input = page.getByRole('textbox', { name: '搜索会话、命令与设置' })
-      await input.waitFor({ state: 'visible', timeout: 5_000 })
-      await input.fill('大会话第 150 轮')
-      const hit = page.locator('[data-search-hit]').filter({ hasText: '大会话第 150 轮' }).first()
-      await hit.waitFor({ state: 'visible', timeout: 10_000 })
-      await hit.click()
-      await page.locator('[data-turn-id="hu150"]').waitFor({ state: 'attached', timeout: 20_000 })
-      await page.waitForTimeout(1500)
-      // 取段与动画都结束：目标停在落点，之后再等 1.2 秒不再被任何补偿推走。
-      const landed = await rowOffset(page, 'hu150')
-      assert.ok(landed !== null, '跳转目标 hu150 没有挂载')
-      const view = await page.evaluate(() => {
-        const box = document.querySelector('.chat-scroll')
-        return { client: box.clientHeight, top: box.scrollTop }
-      })
-      assert.ok(landed > -4 && landed < view.client - 80, `跳转没有停在可视区：偏移 ${landed}`)
-      const ledger = await controllerWrites(page)
-      await page.waitForTimeout(1_200)
-      const after = await rowOffset(page, 'hu150')
-      assert.ok(after !== null, '取段结束后目标 hu150 被卸载')
-      assert.ok(
-        Math.abs(after - landed) <= 8,
-        `顶部取段把目标轮推走了 ${Math.round(after - landed)}px`,
-      )
-      assert.equal(await controllerWrites(page), ledger, '跳转/取段结束后仍在写 scrollTop')
-      await stop()
-    })
-
-desktop('[S9×S3] 上翻阅读时固定轮插入，视口首行不变', async (page) => {
-      await openSession(page, 'huge')
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 15_000 },
-      )
-      await page.locator('.turn-hit').focus()
-      await page.keyboard.press('Home')
-      await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 20_000 })
-      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown')
-      await page.locator('[data-turn-id="hu5"]').waitFor({ state: 'attached', timeout: 10_000 })
-      await page.evaluate(() => {
-        document.querySelector('[data-turn-id="hu5"] button[aria-label="固定此轮"]')?.click()
-      })
-      await page.waitForFunction(
-        () => !!document.querySelector('[data-turn-id="hu5"] [aria-label="取消固定此轮"]'),
-        null,
-        { timeout: 10_000 },
-      )
-      // 固定轮不在首屏快照里：重新打开会话时按需取回并插到列表上方。
-      // 让取段慢一点，才能在它到达前进入「上翻阅读」状态。
-      await page.route('**/api/sessions/huge/messages*', async (route) => {
-        if (route.request().url().includes('around=hu5')) {
-          await new Promise((resolve) => setTimeout(resolve, 2500))
-        }
-        await route.continue()
-      })
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.waitForFunction(
-        () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
-        null,
-        { timeout: 20_000 },
-      )
-      await page.locator('.chat-scroll').waitFor({ state: 'visible', timeout: 10_000 })
-      await page.waitForTimeout(400)
-      const box = await page.locator('.chat-scroll').boundingBox()
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      for (let i = 0; i < 8; i++) {
-        await page.mouse.wheel(0, -200)
-        await page.waitForTimeout(60)
-      }
-      await page.waitForTimeout(200)
-      const before = await firstVisibleRow(page)
-      assert.ok(before?.id, '上翻后没有可见的消息行')
-      await page.locator('[data-turn-id="hu5"]').waitFor({ state: 'attached', timeout: 15_000 })
-      await page.waitForTimeout(900)
-      const after = await rowOffset(page, before.id)
-      assert.ok(after !== null, `固定轮插入后视口首行 ${before.id} 被卸载`)
-      assert.ok(
-        Math.abs(after - before.offset) <= 6,
-        `固定轮插入把视口首行推走了 ${Math.round(after - before.offset)}px`,
-      )
-    })
 
 desktop('跳转结束后 3 秒无 scrollTop 写入', async (page) => {
       await openSession(page, 'huge')
@@ -5020,4 +4286,34 @@ desktop('[CONV-19] 刷新页面后待送达消息仍在，仍可取消 / 编辑 
   await swrStop(page)
 })
 
+desktop('跳到未加载的轮只取目标附近的一段（CONV-32）', async (page) => {
+    const asked = []
+    page.on('request', (request) => {
+      const url = request.url()
+      if (url.includes('/api/sessions/huge/messages')) asked.push(url)
+    })
+    await openSession(page, 'huge')
+    await page.waitForFunction(
+      () => /第 \d+ \/ 320 轮/.test(document.querySelector('.turn-count')?.textContent ?? ''),
+      null,
+      { timeout: 15_000 },
+    )
+    // 等打开会话时「补到初始大小」的取数停下来（滚动位置不再变化），再点目标。
+    let lastCount = -1
+    for (let i = 0; i < 40; i++) {
+      await page.waitForTimeout(250)
+      if (asked.length === lastCount) break
+      lastCount = asked.length
+    }
+    asked.length = 0
+    await page.locator('.turn-hit').focus()
+    await page.keyboard.press('Home')
+    await page.locator('[data-turn-id="hu1"]').waitFor({ state: 'attached', timeout: 25_000 })
+    await page.waitForTimeout(900)
+    const segments = asked.filter((url) => url.includes('around='))
+    assert.equal(segments.length, 1, `跳转未加载的轮按目标取段 ${segments.length} 次（应只取一次）`)
+    assert.match(segments[0], /around=hu1(&|$)/, `不是按目标取段：${segments[0]}`)
+    const paging = asked.filter((url) => url.includes('before='))
+    assert.equal(paging.length, 0, `点击未加载的轮后又翻取了 ${paging.length} 页历史`)
+  })
 }

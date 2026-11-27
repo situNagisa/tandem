@@ -359,7 +359,14 @@ function requireLine(host: Host, rec: SessionRecord, lineId: string): LineFile {
 export function messagePage(
   host: Host,
   rec: SessionRecord,
-  options: { beforeId?: string; aroundId?: string; limit?: number; lineId?: string },
+  options: {
+    beforeId?: string;
+    afterId?: string;
+    aroundId?: string;
+    countAfterId?: string;
+    limit?: number;
+    lineId?: string;
+  },
 ): MessagePage {
   const limit = Math.max(
     1,
@@ -377,6 +384,19 @@ export function messagePage(
   let nextMessageId: string | undefined;
   let hasLater: boolean | undefined;
   const beforeId = options.beforeId;
+  if (options.countAfterId) {
+    const index = all.findIndex((message) => message.id === options.countAfterId);
+    if (index < 0) {
+      throw httpError(`会话 ${rec.id} 里没有消息 ${options.countAfterId}`, 404);
+    }
+    return {
+      messages: [],
+      totalMessages,
+      countAfter: totalMessages - index,
+      hasEarlier: index > 0,
+      hasLater: index < totalMessages - 1,
+    };
+  }
   if (options.aroundId) {
     const index = all.findIndex((message) => message.id === options.aroundId);
     if (index < 0) {
@@ -386,6 +406,18 @@ export function messagePage(
     let start = Math.max(0, index - before);
     const end = Math.min(totalMessages, start + limit);
     start = Math.max(0, end - limit);
+    messages = all.slice(start, end);
+    hasEarlier = start > 0;
+    hasLater = end < totalMessages;
+    lastMessageId = messages[messages.length - 1]?.id;
+    nextMessageId = all[end]?.id;
+  } else if (options.afterId) {
+    const afterIndex = all.findIndex((message) => message.id === options.afterId);
+    if (afterIndex < 0) {
+      throw httpError(`会话 ${rec.id} 里没有消息 ${options.afterId}`, 404);
+    }
+    const start = afterIndex + 1;
+    const end = Math.min(totalMessages, start + limit);
     messages = all.slice(start, end);
     hasEarlier = start > 0;
     hasLater = end < totalMessages;
@@ -422,7 +454,7 @@ export function messagePage(
     messages = tailMessages(all, limit, PAGE_BYTES_MAX);
     hasEarlier = messages.length < totalMessages;
   }
-  if (!options.aroundId) {
+  if (!options.aroundId && !options.afterId) {
     lastMessageId = messages[messages.length - 1]?.id;
     if (beforeId) {
       const nextIndex = all.findIndex((message) => message.id === beforeId);

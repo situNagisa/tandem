@@ -100,24 +100,9 @@ export interface HostRuntime {
 
 export type ToolResultBlock = Extract<ContentBlock, { type: 'tool_result' }>
 
-/** 分页产生的消息缺口：两侧消息已加载，中间还有未加载的历史。 */
-export interface MessageGap {
-  /** 缺口上方最后一条已加载消息 id；顶部分页时为 undefined。 */
-  afterId?: string
-  /** 缺口下方第一条已加载消息 id（向前加载的锚点）。 */
-  beforeId: string
-  /** 占位条展示的轮次范围（由服务端轮次大纲换算，含两端）。 */
-  fromTurn?: number
-  toTurn?: number
-  /** true：消息已在内存里、只是超出挂载窗口（点「显示」扩大/移动窗口）。 */
-  unmounted?: boolean
-}
-
 /** 界面上的消息：多出本地乐观状态字段。 */
 export interface UiMessage extends Message {
   local?: boolean
-  /** 分页缺口占位（不是真实消息，不参与工具结果与轮次统计）。 */
-  gap?: MessageGap
 }
 
 export type SessionFilterStatus =
@@ -207,14 +192,16 @@ export interface ActiveSession {
   viewers: TeamPresence[]
   /** 服务端分页：会话消息总数。 */
   totalMessages?: number
-  /** 已加载窗口的第一条真实消息 id（向前翻页锚点）。 */
+  /** 窗口的第一条消息 id（向前接续的锚点）。 */
   firstMessageId?: string
-  /** 还有更早的消息未加载。 */
+  /** 窗口起点之前还有消息。 */
   hasEarlier: boolean
-  /** 正在向前加载一页。 */
-  loadingEarlier?: boolean
-  /** 正在按需加载某段历史（大纲/搜索跳转）。 */
-  loadingSegment?: boolean
+  /** 窗口终点之后还有消息（不在线尾）。 */
+  hasLater: boolean
+  /** 正在取哪一段：earlier / later / around；空闲为 null。 */
+  fetching: 'earlier' | 'later' | 'around' | null
+  /** 打开后向上补到初始大小的窗口；跳转换过窗口之后为真（不再自动补）。 */
+  windowFilled: boolean
   /** 服务端轮次大纲（当前线的完整轮次，随快照下发，message_start / message_end 更新）。 */
   turns?: SessionTurnMark[]
   /** 原线，按产生顺序；最后一项是最近一次压缩。 */

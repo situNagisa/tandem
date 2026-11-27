@@ -48,6 +48,9 @@ export function emptyActiveSession(
     subagents: {},
     viewers: [],
     hasEarlier: false,
+    hasLater: false,
+    fetching: null,
+    windowFilled: false,
   }
 }
 

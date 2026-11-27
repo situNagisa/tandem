@@ -85,7 +85,6 @@ const F = {
   graphData: 'packages/web/src/components/sessionGraph/data.ts',
   graphTree: 'packages/web/src/components/sessionGraph/useGraphTree.ts',
   graphServer: 'packages/server/src/host/graph.ts',
-  jump: 'packages/web/src/lib/jump.ts',
   hoverCard: 'packages/web/src/components/ui/HoverCard.tsx',
   topology: 'packages/web/src/components/session/SessionTopology.tsx',
   sessionTree: 'packages/web/src/lib/sessionTree.ts',
@@ -272,16 +271,6 @@ const DECISIONS = [
     decision: '子代理只读视图里点会话图主线节点，先退出子代理视图再定位该轮',
     files: [F.graphCard],
     need: [/if \(agentSession\) closeAgentSession\(\)/],
-  },
-  {
-    id: 'jump-single-spring',
-    source:
-      '反馈1110（2026-11-12 用户原话：跳转用之前的轮次大纲的跳转代码……不要一直轮询锁视图）；反馈1724#03（2026-11-17 用户原话：会话轮次的跳转还是有持续轮询的锁定，导致在滑动滚轮的时候会抽出）',
-    decision:
-      '所有入口只调 lib/jump.ts 的 jumpTo/focusMessage/focusTool；唯一写位置的是滚动控制器（lib/scroll）：弹簧动画（FOLLOW_K = 240，远距离先瞬移），动画有最长时长，期间用户滚动即结束跳转、不再写回；不轮询、不用定时器反复写',
-    files: [F.jump, 'packages/web/src/lib/scroll/chatScroll.ts', 'packages/web/src/lib/scroll/chatScrollController.ts'],
-    need: [/export function jumpTo\(/, /export function focusMessage\(/, /FOLLOW_K = 240/, /jump\(target/],
-    deny: [/pollJump/, /setInterval\(/],
   },
   {
     id: 'sidebar-fork-same-row',
@@ -958,9 +947,9 @@ const DECISIONS = [
   {
     id: 'graph-external-nodes-clickable',
     source: '反馈0220#01（2026-11-12 用户原话：外部绘画，绘画图没办法点击跳转）',
-    decision: '外部会话等只读会话图的节点点击也走同一个 focusMessage 定位该轮，不再整张图禁用点击',
+    decision: '外部会话等只读会话图的节点点击也走同一个跳转服务定位该轮，不整张图禁用点击',
     files: [F.graphCard, F.externalPanel],
-    need: [/focusMessage\(node\.turnId\)/],
+    need: [/jumpTo\(\{ messageId: node\.turnId \}/],
   },
   {
     id: 'hover-card-single-session-hidden',
@@ -993,7 +982,7 @@ const DECISIONS = [
     source: '反馈2108#03',
     decision: '会话图子代理节点点击进入子代理会话；主线节点在当前会话定位该轮',
     files: [F.graphCard],
-    need: [/openAgentSession\(hostId, targetId\)/, /focusMessage\(node\.turnId\)/],
+    need: [/openAgentSession\(hostId, targetId\)/, /jumpToTurn\(node\.turnId\)/],
   },
   {
     id: 'route-follows-session',

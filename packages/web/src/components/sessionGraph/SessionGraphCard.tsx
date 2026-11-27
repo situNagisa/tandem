@@ -4,9 +4,8 @@ import { EmptyState } from '../ui/EmptyState'
 import { Button } from '../ui/Button'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
-import { useCurrentTurn, useTurnList } from '../../conversation'
+import { jumpTo, sessionJumpKey, useCurrentTurn, useTurnList } from '../../conversation'
 import { useSessionView } from '../session/SessionScope'
-import { focusMessage } from '../../lib/jump'
 import { graphFromTree, graphFromTurns } from './data'
 import { graphCardHeight, layoutSessionGraph, type GraphNode } from './layout'
 import { SessionGraphView } from './SessionGraphView'
@@ -70,11 +69,12 @@ export function SessionGraphCard({
       if (!node.turnId) return
       // 反馈1926#03：在子代理只读视图里点主线节点，先退回主会话再定位该轮。
       if (agentSession) closeAgentSession()
-      // 这一轮在本会话的大纲里：当前轮随之变成它，落点仍是会话图的居中。
+      // 这一轮在本会话的大纲里：当前轮随之变成它，落点是这一轮的顶部（CONV-28）。
       if (conversation.turns.some((turn) => turn.id === node.turnId)) {
-        conversation.selectTurn(node.turnId)
+        conversation.jumpToTurn(node.turnId)
+        return
       }
-      focusMessage(node.turnId)
+      if (hostId && sessionId) jumpTo({ messageId: node.turnId, highlight: false }, { key: sessionJumpKey(hostId, sessionId), align: 'start' })
     },
     [agentSession, closeAgentSession, conversation, hostId, openSessionNode, sessionId],
   )
@@ -139,7 +139,7 @@ export function ReadOnlySessionGraph({
         return
       }
       // 反馈0220#01：外部会话等只读视图的节点点击也要能定位该轮。
-      focusMessage(node.turnId)
+      if (node.turnId) jumpTo({ messageId: node.turnId, highlight: false }, { key: sessionId, align: 'start' })
     },
     [onOpenProp],
   )

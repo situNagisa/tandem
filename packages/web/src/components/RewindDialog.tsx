@@ -3,6 +3,7 @@ import type { Checkpoint, ContentBlock } from '@tandem/protocol'
 import { Code2, MessageSquare, RotateCcw, TriangleAlert } from 'lucide-react'
 import { Spinner } from './ui/Spinner'
 import { useAppStore } from '../store/useAppStore'
+import { countAfter } from '../conversation'
 import { api } from '../lib/api'
 import { cn } from '../lib/cn'
 import type { UiMessage } from '../lib/types'
@@ -49,12 +50,24 @@ export function RewindDialog({
   const hostId = useAppStore((s) => s.active?.hostId ?? null)
   const sessionId = useAppStore((s) => s.active?.sessionId ?? null)
   const running = useAppStore((s) => s.active?.running ?? false)
-  const messages = useAppStore((s) => s.active?.messages ?? [])
   const rewind = useAppStore((s) => s.rewind)
   const host = useAppStore((s) => s.hosts.find((h) => h.id === hostId) ?? null)
-
-  const targetIndex = messages.findIndex((m) => m.id === message.id)
-  const afterCount = targetIndex >= 0 ? messages.length - targetIndex : 0
+  // 将删除多少条由服务端按整条线给：客户端只挂载了窗口，不能拿窗口算。
+  const [afterCount, setAfterCount] = useState<number | null>(null)
+  useEffect(() => {
+    if (!host || !sessionId) return
+    let cancelled = false
+    countAfter(host, sessionId, message.id)
+      .then((count) => {
+        if (!cancelled) setAfterCount(count)
+      })
+      .catch(() => {
+        if (!cancelled) setAfterCount(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [host, sessionId, message.id])
 
   const [checkpoint, setCheckpoint] = useState<Checkpoint | null>(null)
   const [loading, setLoading] = useState(true)
@@ -112,9 +125,11 @@ export function RewindDialog({
   const disabled = running || (!checkpoint && mode !== 'conversation') || submitting
 
   const afterText =
-    afterCount > 0
-      ? `这条消息及其后 ${afterCount - 1} 条对话将被删除`
-      : '这条消息会从对话中移除'
+    afterCount === null
+      ? '这条消息之后的内容将被删除'
+      : afterCount > 0
+        ? `这条消息及其后 ${afterCount - 1} 条对话将被删除`
+        : '这条消息会从对话中移除'
   const warning =
     mode === 'conversation'
       ? `${afterText} · 当前文件保持不变`

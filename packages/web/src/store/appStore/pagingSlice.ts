@@ -1,11 +1,19 @@
 import type { StoreApi } from 'zustand'
-import { api } from '../../lib/api'
 import {
-  MESSAGE_PAGE_SIZE,
-  fillGapPage,
-  mergeOlderPage,
-  mergeSegmentPage,
-} from '../../lib/messagePaging'
+  JUMP_ROWS_ABOVE,
+  JUMP_ROWS_BELOW,
+  WINDOW_INITIAL_ROWS,
+  capWindow,
+  narrowAround,
+  sessionSource,
+  tailWindow,
+  turnStartSet,
+  withEarlier,
+  withLater,
+  windowAround,
+  windowFields,
+  windowOf,
+} from '../../conversation'
 import type { SessionTarget } from '../../lib/types'
 import { collectToolResults, toast, viewKeyOf } from './helpers'
 import type { SessionCore } from './sessionCore'
@@ -13,213 +21,166 @@ import type { AppState } from './types'
 
 export type PagingSlice = Pick<
   AppState,
-  | 'loadEarlierMessages'
-  | 'ensureMessageLoaded'
-  | 'fillMessageGap'
-  | 'loadTurnRange'
+  | 'extendWindowEarlier'
+  | 'extendWindowLater'
+  | 'jumpWindowAround'
+  | 'jumpWindowTail'
+  | 'narrowWindow'
 >
 
-/** 大会话按需加载：向前翻页、轮次大纲、跳转到未加载的轮/搜索命中、补齐缺口。 */
+/**
+ * 窗口的取数与接续：向前 / 向后各取一段、按目标取段、取线尾、就地收窄。
+ * 每个视图同一时刻只取一段（fetching），后来的请求直接返回 false，由调用方在落地后重试。
+ */
 export function createPagingSlice(
-  set: StoreApi<AppState>['setState'],
+  _set: StoreApi<AppState>['setState'],
   get: StoreApi<AppState>['getState'],
   core: SessionCore,
 ): PagingSlice {
   const { getHost, patchView } = core
 
   const viewOf = (target?: SessionTarget | null) =>
-    target
-      ? (get().sessionViews[viewKeyOf(target.hostId, target.sessionId)] ?? null)
-      : get().active
+    target ? get().sessionViews[viewKeyOf(target.hostId, target.sessionId)] : get().active
 
-  const loadEarlierMessages = async (target?: SessionTarget): Promise<boolean> => {
+  /** 取一段并写回窗口；beforeId / afterId 用来判断等待期间窗口有没有换过位置。 */
+  const extend = async (target: SessionTarget | undefined, dir: 'earlier' | 'later'): Promise<boolean> => {
     const view = viewOf(target)
-    if (!view || view.loadingEarlier || !view.hasEarlier) return false
+    if (!view) return false
+    if (view.fetching) return false
+    if (dir === 'earlier' && (!view.hasEarlier || view.messages.length === 0)) return false
+    if (dir === 'later' && (!view.hasLater || view.messages.length === 0)) return false
     const host = getHost(view.hostId)
-    const before = view.firstMessageId ?? view.messages.find((message) => !message.gap)?.id
-    if (!host || !before) return false
-    patchView(view.hostId, view.sessionId, (active) => ({ ...active, loadingEarlier: true }))
+    if (!host) return false
+    const source = sessionSource(host, view.sessionId)
+    const from = dir === 'earlier' ? view.messages[0]!.id : view.messages[view.messages.length - 1]!.id
+    patchView(view.hostId, view.sessionId, (active) => ({ ...active, fetching: dir }))
     try {
-      const page = await api.sessionMessages(host, view.sessionId, {
-        before,
-        limit: MESSAGE_PAGE_SIZE,
-      })
+      const page = dir === 'earlier' ? await source.earlier(from) : await source.later(from)
       patchView(view.hostId, view.sessionId, (active) => {
-        // 等待期间收到新快照/重新加载：锚点已变，丢弃这一页。
-        if (active.firstMessageId !== before) return { ...active, loadingEarlier: false }
-        const merged = mergeOlderPage(active.messages, page)
+        const edge =
+          dir === 'earlier'
+            ? active.messages[0]?.id
+            : active.messages[active.messages.length - 1]?.id
+        // 等待期间换了窗口（跳转、快照）：这一页属于旧位置，丢弃。
+        if (edge !== from) return { ...active, fetching: null }
+        const turnStarts = turnStartSet(active.turns)
+        const merged = dir === 'earlier' ? withEarlier(windowOf(active), page) : withLater(windowOf(active), page)
+        const capped = capWindow(merged, dir, turnStarts)
         return {
           ...active,
-          ...merged,
-          firstMessageTurnId:
-            merged.messages[0]?.id === page.firstMessageId
-              ? page.firstMessageTurnId
-              : active.firstMessageTurnId,
-          loadingEarlier: false,
+          ...windowFields(capped),
+          firstMessageId: capped.messages[0]?.id,
+          fetching: null,
+          windowFilled:
+            active.windowFilled || !capped.hasEarlier || capped.messages.length >= WINDOW_INITIAL_ROWS,
           toolResults: collectToolResults(page.messages, active.toolResults),
         }
       })
       return true
     } catch (err) {
-      patchView(view.hostId, view.sessionId, (active) => ({ ...active, loadingEarlier: false }))
-      toast(err instanceof Error ? err.message : '加载更早消息失败', 'error')
+      patchView(view.hostId, view.sessionId, (active) => ({ ...active, fetching: null }))
+      toast(err instanceof Error ? err.message : '加载这一段对话失败', 'error')
       return false
     }
   }
 
-  const ensureMessageLoaded = async (
-    hostId: string,
-    sessionId: string,
-    messageId: string,
-  ): Promise<boolean> => {
+  const jumpWindowAround = async (hostId: string, sessionId: string, messageId: string): Promise<boolean> => {
     const key = viewKeyOf(hostId, sessionId)
     const view = get().sessionViews[key]
     if (!view) return false
     if (view.messages.some((message) => message.id === messageId)) return true
-    if (view.loadingSegment) {
-      // 同一会话同一时刻只取一段（固定轮加载、大纲/收件箱跳转可能同时要取）：
-      // 后来者等前一次取完再看目标是否已经到位，而不是直接失败（跳转就会点了没反应）。
-      for (let i = 0; i < 25 && get().sessionViews[key]?.loadingSegment; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
-      const settled = get().sessionViews[key]
-      if (!settled) return false
-      if (settled.messages.some((message) => message.id === messageId)) return true
-      if (settled.loadingSegment) return false
-    }
+    if (view.fetching) return false
     const host = getHost(hostId)
     if (!host) return false
-    patchView(hostId, sessionId, (active) => ({ ...active, loadingSegment: true }))
+    patchView(hostId, sessionId, (active) => ({ ...active, fetching: 'around' }))
     try {
-      const page = await api.sessionMessages(host, sessionId, {
-        around: messageId,
-        limit: MESSAGE_PAGE_SIZE,
-      })
-      if (!page.messages.some((message) => message.id === messageId)) {
-        patchView(hostId, sessionId, (active) => ({ ...active, loadingSegment: false }))
-        return false
-      }
-      patchView(hostId, sessionId, (active) => {
-        if (active.messages.some((message) => message.id === messageId)) {
-          return { ...active, loadingSegment: false }
-        }
-        const merged = mergeSegmentPage(active.messages, page, active.hasEarlier)
-        return {
-          ...active,
-          ...merged,
-          firstMessageTurnId:
-            merged.messages[0]?.id === page.firstMessageId
-              ? page.firstMessageTurnId
-              : active.firstMessageTurnId,
-          loadingSegment: false,
-          toolResults: collectToolResults(page.messages, active.toolResults),
-        }
-      })
+      const page = await sessionSource(host, sessionId).around(messageId)
+      const current = get().sessionViews[key]
+      if (!current) return false
+      const turnStarts = turnStartSet(current.turns)
+      const next = windowAround(page, messageId, turnStarts, { above: JUMP_ROWS_ABOVE, below: JUMP_ROWS_BELOW })
+      patchView(hostId, sessionId, (active) => ({
+        ...active,
+        ...windowFields(next),
+        firstMessageId: next.messages[0]?.id,
+        fetching: null,
+        // 跳转换过窗口：打开时的那次向上补不再继续（会把落点推走）。
+        windowFilled: true,
+        toolResults: collectToolResults(page.messages, active.toolResults),
+      }))
       return true
     } catch (err) {
-      patchView(hostId, sessionId, (active) => ({ ...active, loadingSegment: false }))
+      patchView(hostId, sessionId, (active) => ({ ...active, fetching: null }))
       toast(err instanceof Error ? err.message : '加载该轮消息失败', 'error')
       return false
     }
   }
 
-  const fillMessageGap = async (
-    hostId: string,
-    sessionId: string,
-    gapId: string,
-  ): Promise<boolean> => {
-    const view = get().sessionViews[viewKeyOf(hostId, sessionId)]
-    const gap = view?.messages.find((message) => message.id === gapId)?.gap
-    if (!view || !gap) return false
-    const host = getHost(hostId)
+  const jumpWindowTail = async (target?: SessionTarget): Promise<boolean> => {
+    const view = viewOf(target)
+    if (!view) return false
+    if (view.fetching) return false
+    const host = getHost(view.hostId)
     if (!host) return false
-    const before = gap.beforeId
-    patchView(hostId, sessionId, (active) => ({ ...active, loadingSegment: true }))
+    patchView(view.hostId, view.sessionId, (active) => ({ ...active, fetching: 'later' }))
     try {
-      const page = await api.sessionMessages(host, sessionId, {
-        before,
-        limit: MESSAGE_PAGE_SIZE,
-      })
-      patchView(hostId, sessionId, (active) => {
-        const index = active.messages.findIndex(
-          (message) => message.gap?.beforeId === before,
-        )
-        if (index < 0) return { ...active, loadingSegment: false }
-        const merged = fillGapPage(active.messages, index, page, active.hasEarlier)
-        return {
-          ...active,
-          ...merged,
-          firstMessageTurnId:
-            merged.messages[0]?.id === page.firstMessageId
-              ? page.firstMessageTurnId
-              : active.firstMessageTurnId,
-          loadingSegment: false,
-          toolResults: collectToolResults(page.messages, active.toolResults),
-        }
-      })
+      const page = await sessionSource(host, view.sessionId).tail()
+      const current = get().sessionViews[viewKeyOf(view.hostId, view.sessionId)]
+      if (!current) return false
+      const next = tailWindow(
+        {
+          messages: page.messages,
+          totalMessages: page.totalMessages,
+          hasEarlier: page.hasEarlier,
+          ...(page.firstMessageTurnId ? { firstMessageTurnId: page.firstMessageTurnId } : {}),
+        },
+        WINDOW_INITIAL_ROWS,
+        turnStartSet(current.turns),
+      )
+      patchView(view.hostId, view.sessionId, (active) => ({
+        ...active,
+        ...windowFields(next),
+        firstMessageId: next.messages[0]?.id,
+        fetching: null,
+        windowFilled: true,
+        toolResults: collectToolResults(page.messages, active.toolResults),
+      }))
       return true
     } catch (err) {
-      patchView(hostId, sessionId, (active) => ({ ...active, loadingSegment: false }))
-      toast(err instanceof Error ? err.message : '加载中间消息失败', 'error')
+      patchView(view.hostId, view.sessionId, (active) => ({ ...active, fetching: null }))
+      toast(err instanceof Error ? err.message : '加载最新消息失败', 'error')
       return false
     }
   }
 
-  /**
-   * 占位条「加载前 10 轮 / 全部」：按轮次 id 逐段取回。
-   * 每次 around 取一页（与已加载区间自动拼接，缺口由 mergeSegmentPage 收紧），
-   * 每一轮取到后重新判断是否还需要请求，长段也不会一次性拉全量。
-   */
-  const loadTurnRange = async (
-    hostId: string,
-    sessionId: string,
-    messageIds: string[],
-  ): Promise<boolean> => {
-    const key = viewKeyOf(hostId, sessionId)
+  const narrowWindow = (target: SessionTarget, messageId: string): boolean => {
+    const key = viewKeyOf(target.hostId, target.sessionId)
     const view = get().sessionViews[key]
-    if (!view || view.loadingSegment || messageIds.length === 0) return false
-    const host = getHost(hostId)
-    if (!host) return false
-    const isLoaded = (id: string) =>
-      get().sessionViews[key]?.messages.some((message) => message.id === id) ?? false
-    const pending = messageIds.filter((id) => !isLoaded(id))
-    if (pending.length === 0) return true
-    patchView(hostId, sessionId, (active) => ({ ...active, loadingSegment: true }))
-    try {
-      for (const id of pending) {
-        if (isLoaded(id)) continue
-        const page = await api.sessionMessages(host, sessionId, {
-          around: id,
-          limit: MESSAGE_PAGE_SIZE,
-        })
-        if (!page.messages.length) continue
-        patchView(hostId, sessionId, (active) => {
-          if (active.messages.some((message) => message.id === id)) return active
-          const merged = mergeSegmentPage(active.messages, page, active.hasEarlier)
-          return {
-            ...active,
-            ...merged,
-            firstMessageTurnId:
-              merged.messages[0]?.id === page.firstMessageId
-                ? page.firstMessageTurnId
-                : active.firstMessageTurnId,
-            toolResults: collectToolResults(page.messages, active.toolResults),
-          }
-        })
-      }
-      patchView(hostId, sessionId, (active) => ({ ...active, loadingSegment: false }))
-      return true
-    } catch (err) {
-      patchView(hostId, sessionId, (active) => ({ ...active, loadingSegment: false }))
-      toast(err instanceof Error ? err.message : '加载这一段的对话失败', 'error')
+    if (!view) return false
+    if (!view.messages.some((message) => message.id === messageId)) return false
+    const turnStarts = turnStartSet(view.turns)
+    const next = narrowAround(windowOf(view), messageId, turnStarts, { above: JUMP_ROWS_ABOVE, below: JUMP_ROWS_BELOW })
+    if (
+      next.messages.length === view.messages.length &&
+      next.messages[0]?.id === view.messages[0]?.id &&
+      next.messages[next.messages.length - 1]?.id === view.messages[view.messages.length - 1]?.id
+    ) {
       return false
     }
+    patchView(target.hostId, target.sessionId, (active) => ({
+      ...active,
+      ...windowFields(next),
+      firstMessageId: next.messages[0]?.id,
+      windowFilled: true,
+    }))
+    return true
   }
 
   return {
-    loadEarlierMessages,
-    ensureMessageLoaded,
-    fillMessageGap,
-    loadTurnRange,
+    extendWindowEarlier: (target) => extend(target, 'earlier'),
+    extendWindowLater: (target) => extend(target, 'later'),
+    jumpWindowAround,
+    jumpWindowTail,
+    narrowWindow,
   }
 }

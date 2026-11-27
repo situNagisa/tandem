@@ -156,12 +156,21 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const { id } = req.params as { id: string };
     const rec = host.getSession(id);
     if (!rec) return bad(reply, '会话不存在', 404);
-    const query = (req.query ?? {}) as { before?: string; around?: string; limit?: string; line?: string };
+    const query = (req.query ?? {}) as {
+      before?: string;
+      after?: string;
+      around?: string;
+      countAfter?: string;
+      limit?: string;
+      line?: string;
+    };
     const limit = Number(query.limit);
     try {
       return host.messagePage(rec, {
         beforeId: str(query.before) || undefined,
+        afterId: str(query.after) || undefined,
         aroundId: str(query.around) || undefined,
+        countAfterId: str(query.countAfter) || undefined,
         limit: Number.isFinite(limit) ? limit : undefined,
         ...(str(query.line) ? { lineId: str(query.line) } : {}),
       });

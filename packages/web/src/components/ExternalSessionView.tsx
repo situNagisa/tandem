@@ -11,6 +11,7 @@ import { defaultChoiceFor } from '../lib/profileModels'
 import type { ToolResultBlock } from '../lib/types'
 import { ExternalSessionPanel } from './ExternalSessionPanel'
 import { MessageList } from './MessageList'
+import { ChatScrollScope, useConversationScroll } from '../conversation'
 import { TurnRail } from './chat/TurnRail'
 import { Button } from './ui/Button'
 import { Card } from './ui/Card'
@@ -61,6 +62,9 @@ export function ExternalSessionView({
   const setPanelOpen = useUiStore((s) => s.setPanelOpen)
   const isMobile = useIsMobile()
   const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  // 只读视图用自己的滚动控制器：只挂一段窗口，跳转与普通会话同一套（CONV-34 的前置）。
+  const scroll = useConversationScroll(scrollRef, contentRef, `external:${source}:${externalId}`)
 
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
@@ -128,11 +132,12 @@ export function ExternalSessionView({
   }
 
   return (
+    <ChatScrollScope scroll={scroll}>
     <div className="flex min-h-0 min-w-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="relative flex min-h-0 flex-1">
-          <div ref={scrollRef} className="h-full w-full overflow-y-auto overscroll-contain">
-            <div className="mx-auto flex min-h-full w-full max-w-[808px] flex-col px-4 pb-8 pt-4 md:px-6 md:pt-5">
+          <div ref={scrollRef} className="chat-scroll h-full w-full overflow-y-auto overscroll-contain">
+            <div ref={contentRef} className="mx-auto flex min-h-full w-full max-w-[808px] flex-col px-4 pb-8 pt-4 md:px-6 md:pt-5">
               <div className="flex flex-1 flex-col">
                 {loading ? (
                   <MessageList showSkeleton />
@@ -199,5 +204,6 @@ export function ExternalSessionView({
         </div>
       )}
     </div>
+      </ChatScrollScope>
   )
 }
