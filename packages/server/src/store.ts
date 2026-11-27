@@ -337,12 +337,71 @@ function normalizeEnv(value: unknown): SessionEnv | undefined {  if (!value || t
 }
 
 interface PersistState {
-  /** 已写入消息日志的条数（按消息 id 幂等重放）。 */
-  count: number;
-  /** 最后一条已写入消息的 JSON，用于检测原地更新。 */
-  lastJson: string;
+  /** 已写入消息日志的消息 id，按日志重放后的顺序。 */
+  ids: string[];
+  /** 与 ids 一一对应的内容指纹：能发现任意一条消息的原地修改。 */
+  fingerprints: string[];
   snapshotBytes: number;
   appendedBytes: number;
+}
+
+/** 落盘判定：不写 / 从某个下标起追加 / 整份重写。 */
+interface PersistPlan {
+  mode: 'none' | 'append' | 'full';
+  /** append 时从内存 messages 的哪个下标开始追加。 */
+  from: number;
+}
+
+const NO_WRITE: PersistPlan = { mode: 'none', from: 0 };
+const FULL_WRITE: PersistPlan = { mode: 'full', from: 0 };
+
+/** 内容指纹：JSON 长度 + FNV-1a 32 位哈希，比保留整份 JSON 省内存。 */
+function fingerprintOf(json: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < json.length; i++) {
+    hash ^= json.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${json.length}:${(hash >>> 0).toString(36)}`;
+}
+
+function fingerprintMessage(message: SessionRecord['messages'][number]): string {
+  return fingerprintOf(JSON.stringify(message));
+}
+
+/**
+ * 根据内存里的 messages 与已落盘状态决定写什么。
+ * 已落盘的 id 序列不再是内存的前缀（删、换序、整段替换）时整份重写；
+ * 前缀一致时只追加变化的消息与新增的尾部（同 id 再次出现按原位覆盖重放）。
+ */
+function planPersist(messages: SessionRecord['messages'], state: PersistState): PersistPlan {
+  const stored = state.ids;
+  if (stored.length > messages.length) return FULL_WRITE;
+  for (let i = 0; i < stored.length; i++) {
+    if (messages[i]!.id !== stored[i]) return FULL_WRITE;
+  }
+  let from = stored.length;
+  for (let i = 0; i < stored.length; i++) {
+    if (fingerprintMessage(messages[i]!) !== state.fingerprints[i]) {
+      from = i;
+      break;
+    }
+  }
+  return from < messages.length ? { mode: 'append', from } : NO_WRITE;
+}
+
+/** 追加日志里的一批消息，返回追加的字节数。 */
+function appendBatch(messages: SessionRecord['messages']): string {
+  return `${JSON.stringify({ messages })}\n`;
+}
+
+/** 落盘后更新已写状态：ids 跟着内存顺序，指纹只重算追加过的下标。 */
+function trackPersisted(state: PersistState, messages: SessionRecord['messages'], from: number): void {
+  state.ids = messages.map((message) => message.id);
+  for (let i = from; i < messages.length; i++) {
+    state.fingerprints[i] = fingerprintMessage(messages[i]!);
+  }
+  state.fingerprints.length = messages.length;
 }
 
 export class SessionStore {
@@ -352,7 +411,7 @@ export class SessionStore {
   private saving = new Set<string>();
   /** 每次变更递增：异步写盘在 rename 前发现版本变化会重写最新内容，避免旧快照覆盖。 */
   private versions = new Map<string, number>();
-  /** 消息分段日志的落盘进度：已写入条数、最后一条的内容、是否已迁移。 */
+  /** 消息分段日志的落盘进度：已写入的 id 与内容指纹。 */
   private persistState = new Map<string, PersistState>();
   /** Host 注入：会话写入后增量更新全文索引。 */
   onDirty?: (rec: SessionRecord) => void;
@@ -378,16 +437,16 @@ export class SessionStore {
           messagesFormat?: string;
         };
         if (!raw || typeof raw.id !== 'string') continue;
+        let logLoaded: SessionRecord['messages'] | undefined;
         if (raw.messagesFormat === 'jsonl') {
-          const messages = this.readMessageLog(raw.id);
+          logLoaded = this.readMessageLog(raw.id);
           // 分段日志缺失/损坏时回退到 JSON 里可能残留的消息
-          raw.messages = messages ?? (Array.isArray(raw.messages) ? raw.messages : []);
+          raw.messages = logLoaded ?? (Array.isArray(raw.messages) ? raw.messages : []);
         }
         const rec = normalizeRecord(raw);
         this.records.set(rec.id, rec);
-        if (raw.messagesFormat === 'jsonl') {
-          this.persistState.set(rec.id, this.stateOf(rec, true));
-        }
+        // 日志文件确实读到时才记落盘状态；否则下一次写盘整份重写。
+        if (logLoaded) this.persistState.set(rec.id, this.stateOf(rec));
         // 旧路由字段与已移除的 orchestrate / 原生开关只在首次读取时改写一次；之后文件里不再有这些取值。
         const legacy = raw as SessionRecord & {
           routeMode?: unknown;
@@ -690,44 +749,37 @@ export class SessionStore {
     const logFile = this.logFileOf(id);
     const logTmp = `${logFile}.${process.pid}.save.tmp`;
     const messages = rec.messages;
+    const ids: string[] = [];
+    const fingerprints: string[] = [];
     let bytes = 0;
     let payload = '';
     for (const message of messages) {
-      const line = `${JSON.stringify(message)}\n`;
+      const json = JSON.stringify(message);
+      const line = `${json}\n`;
       payload += line;
       bytes += Buffer.byteLength(line);
+      ids.push(message.id);
+      fingerprints.push(fingerprintOf(json));
     }
     writeFileSyncFully(logTmp, payload);
     renameSync(logTmp, logFile);
     this.writeMetaSync(id, rec);
-    this.persistState.set(id, {
-      count: messages.length,
-      lastJson: messages.length ? JSON.stringify(messages[messages.length - 1]) : '',
-      snapshotBytes: bytes,
-      appendedBytes: 0,
-    });
+    this.persistState.set(id, { ids, fingerprints, snapshotBytes: bytes, appendedBytes: 0 });
     fsyncDir(path.dirname(logFile));
   }
 
   private persistIncrementalSync(id: string, rec: SessionRecord, state: PersistState): void {
-    if (rec.messages.length < state.count) {
+    const plan = planPersist(rec.messages, state);
+    if (plan.mode === 'full') {
       this.persistFullSync(id, rec);
       return;
     }
-    const changedLast =
-      state.count > 0 &&
-      JSON.stringify(rec.messages[state.count - 1] ?? null) !== state.lastJson;
-    const start = changedLast ? state.count - 1 : state.count;
-    const chunk = rec.messages.slice(start);
-    if (chunk.length) {
-      const line = `${JSON.stringify({ messages: chunk })}\n`;
+    if (plan.mode === 'append') {
+      const line = appendBatch(rec.messages.slice(plan.from));
       appendSyncFully(this.logFileOf(id), line);
       state.appendedBytes += Buffer.byteLength(line);
     }
-    state.count = rec.messages.length;
-    state.lastJson = rec.messages.length
-      ? JSON.stringify(rec.messages[rec.messages.length - 1])
-      : '';
+    trackPersisted(state, rec.messages, plan.from);
     this.writeMetaSync(id, rec);
     this.maybeCompactSync(id, rec, state);
   }
@@ -736,42 +788,39 @@ export class SessionStore {
     const logFile = this.logFileOf(id);
     const logTmp = `${logFile}.${process.pid}.tmp`;
     const messages = rec.messages;
+    const ids: string[] = [];
+    const fingerprints: string[] = [];
     let bytes = 0;
     const lines = messages.map((message) => {
-      const line = `${JSON.stringify(message)}\n`;
+      const json = JSON.stringify(message);
+      const line = `${json}\n`;
       bytes += Buffer.byteLength(line);
+      ids.push(message.id);
+      fingerprints.push(fingerprintOf(json));
       return line;
     });
     await writeFile(logTmp, lines.join(''), { encoding: 'utf8', mode: 0o600 });
     renameSync(logTmp, logFile);
     await this.writeMeta(id, rec);
-    this.persistState.set(id, {
-      count: messages.length,
-      lastJson: messages.length ? JSON.stringify(messages[messages.length - 1]) : '',
-      snapshotBytes: bytes,
-      appendedBytes: 0,
-    });
+    this.persistState.set(id, { ids, fingerprints, snapshotBytes: bytes, appendedBytes: 0 });
   }
 
-  private async persistIncremental(id: string, rec: SessionRecord, state: PersistState): Promise<void> {
-    if (rec.messages.length < state.count) {
+  private async persistIncremental(
+    id: string,
+    rec: SessionRecord,
+    state: PersistState,
+  ): Promise<void> {
+    const plan = planPersist(rec.messages, state);
+    if (plan.mode === 'full') {
       await this.persistFull(id, rec);
       return;
     }
-    const changedLast =
-      state.count > 0 &&
-      JSON.stringify(rec.messages[state.count - 1] ?? null) !== state.lastJson;
-    const start = changedLast ? state.count - 1 : state.count;
-    const chunk = rec.messages.slice(start);
-    if (chunk.length) {
-      const line = `${JSON.stringify({ messages: chunk })}\n`;
+    if (plan.mode === 'append') {
+      const line = appendBatch(rec.messages.slice(plan.from));
       await appendFile(this.logFileOf(id), line, { encoding: 'utf8', mode: 0o600 });
       state.appendedBytes += Buffer.byteLength(line);
     }
-    state.count = rec.messages.length;
-    state.lastJson = rec.messages.length
-      ? JSON.stringify(rec.messages[rec.messages.length - 1])
-      : '';
+    trackPersisted(state, rec.messages, plan.from);
     await this.writeMeta(id, rec);
     if (this.shouldCompact(state)) await this.persistFull(id, rec);
   }
@@ -799,7 +848,7 @@ export class SessionStore {
     renameSync(tmp, file);
   }
 
-  private stateOf(rec: SessionRecord, migrated: boolean): PersistState {
+  private stateOf(rec: SessionRecord): PersistState {
     let snapshotBytes = 0;
     try {
       snapshotBytes = statSync(this.logFileOf(rec.id)).size;
@@ -807,8 +856,8 @@ export class SessionStore {
       // ignore
     }
     return {
-      count: rec.messages.length,
-      lastJson: rec.messages.length ? JSON.stringify(rec.messages[rec.messages.length - 1]) : '',
+      ids: rec.messages.map((message) => message.id),
+      fingerprints: rec.messages.map((message) => fingerprintMessage(message)),
       snapshotBytes,
       appendedBytes: 0,
     };
