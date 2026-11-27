@@ -1,14 +1,16 @@
 # 会话图（右侧会话信息面板）
 
 > 设计原则见 [design.md](../design.md) 的 P04。
+> 轮、压缩与原线的规则见 [turn-jump](../../product/features/turn-jump.md)（CONV-26…34、TREE-33）与 [compaction-line](../../product/features/compaction-line.md)（TREE-30/31）；本文只记会话图的画法与交互。
 
 ## 是什么
 
 右侧「会话信息」面板的「会话图」卡片，用 git graph 式的纵向泳道展示会话结构。**一棵会话树只有一张图**：根会话 + 它的所有分叉（递归）+ 这些会话派生的所有子代理，全部轮次都是图里的节点；树内任何会话打开时看到的节点与连线完全相同，只有「主线」随当前会话切换（用户 2026-11-12 原话：仿照 Git 的图，拓扑结构完全一样，只是主线不同）。
 
-- **节点 = 轮次**：每个会话每一轮一个节点，文字是用户首行（单行省略）。**时间倒序**：最新一轮在最上。不显示轮号、token 或耗时。**方向可切换**（反馈2236#02）：卡片标题栏右侧的方向图标按钮在「最新在上 / 最新在下」之间切换（tooltip 显示当前方向），全高展开页头也有同一按钮；选择全局记住（`tandem.graphDirection.v1`），右栏卡片、全高视图与侧栏悬停拓扑同时跟随，默认最新在上。
+- **节点 = 轮次**：每个会话每一轮一个节点，文字是用户首行（单行省略）；压缩摘要单独一个节点，带 `summary` 标记。**时间倒序**：最新一轮在最上。不显示轮号、token 或耗时。**方向可切换**（反馈2236#02）：卡片标题栏右侧的方向图标按钮在「最新在上 / 最新在下」之间切换（tooltip 显示当前方向），全高展开页头也有同一按钮；选择全局记住（`tandem.graphDirection.v1`），右栏卡片、全高视图与侧栏悬停拓扑同时跟随，默认最新在上。
 - **主线（trunk）**：当前会话的祖先链——当前会话的轮次 + 它来源会话在分叉点之前的轮次（递归到根）——画在第 0 列，一条直线上去（对应 git 当前分支）。打开主会话时主线就是主会话；打开分叉时主线是「根轮次 … 分叉轮次」。
 - **分支泳道**：其余会话的独有轮次从它们与主线的分叉点分出去。分叉不汇回；子代理泳道始终展开、最后一行汇回父会话的下一轮（或轨道下一行）。主会话上派出的子代理在分叉视图里同样可见。分叉会话的「独有轮次」不含复制来的祖先轮次，接入点指向祖先会话的那一轮。
+- **原线（压缩）**：一个会话压缩后，原来那段连续的轮画成自己的一条泳道（`kind = 'line'`），末端汇入接替它的摘要节点；摘要节点在所属会话的轮次里（TREE-30）。连续压缩时，前一条原线汇入的摘要节点出现在后一条原线里。
 
 卡片内容直接是会话图，标题行不再显示 `N 轮 · N 子代理 · N 分叉` 汇总，也没有单独的「展开」按钮（用卡片右上角的「全高显示会话图」图标）。卡片内高度按行数自适应：最小 3 行（84px）、最大 12 行（336px），超过后固定高度、内部滚动；全高展开模式不变（反馈16#09）。全高页头只有「← 返回 · 会话图」。
 
@@ -23,18 +25,18 @@
 
 ## 交互
 
-- 点主线节点：对话区跳到该轮（含懒加载，复用 `focusMessage`——与轮次大纲、搜索、收件箱同一个实现；弹簧动画滑到该轮，到达后不再写 scrollTop，滚轮不打断，反馈0220#03 / 反馈1110；快速连点只定位最后一次，反馈2102#02）。只滚动定位，不再给目标消息加高亮背景（反馈2156#01，行为同轮次大纲）。
-- 点其他会话的轮节点或它的泳道线：打开那个会话（分叉 → `openSession`；子代理 → `openAgentSession`，反馈0220#07）。在子代理只读视图里点主线节点：先退出子代理视图，再定位该轮（反馈1926#03）。
+- 点主线节点：对话区跳到该轮（CONV-28）。跳转经 `conversation` 的 `jumpTo`：目标已加载且在一屏半以内就滑过去，更远或尚未加载就先换窗口再滑入；到达后停止写 `scrollTop`，滚轮立即结束这次跳转（反馈0220#03 / 反馈1110；快速连点只定位最后一次，反馈2102#02）。只滚动定位，目标消息没有高亮背景（反馈2156#01，行为同轮次大纲）。
+- 点其他会话的轮节点或它的泳道线：打开那个会话（分叉 → `openSession`；子代理 → `openAgentSession`，反馈0220#07），并跳到那一轮（TREE-33）。点原线段的节点或线：看那条原线并跳到那一轮（TREE-31）。在子代理只读视图里点主线节点：先退出子代理视图，再定位该轮（反馈1926#03）。
 - **悬停泳道线或名称行**（反馈1926#10 / 0220#07）：该会话的整条轨道保持全亮、其余线降到 22%；标题行只有指针所在的那一行有悬停底色（同分支其他标题行不再一起高亮，反馈1603#05）。被指针悬停的那个轮节点再突出（圆点 8px→10px + 同色外圈，反馈1110），同线其他节点不变。标准 tooltip（`data-tip`）显示会话名（分叉/派出点节点显示所在轮标题）。线有两侧各 6px 的透明命中描边（`EDGE_HIT_WIDTH`），节点圆点另有 20px 命中区，名称行整行可点。悬停浮层（紧凑模式）同样适用。
 - 键盘 ↑/↓ 按视觉顺序移动选中，Enter 打开。
-- 外部会话只读预览、Task 子代理内嵌视图也展示同一渲染组件；外部会话的节点点击同样 `focusMessage` 定位该轮（反馈0220#01）。
+- 外部会话只读预览、Task 子代理内嵌视图也展示同一渲染组件（`components/readonly/`）；外部会话的节点点击同样跳到该轮（反馈0220#01）。
 
 ## 数据来源与关联
 
-- **`GET /api/sessions/:id/graph` → `SessionGraphTree`**（协议在 `packages/protocol`）：只回树内所有会话的轮次 id / 首行摘要、会话父子关系（分叉 `forkedFrom`、子代理 `parentId`）、**接入点**（分叉点轮次 / 派发子代理的轮次，可能属于祖先会话）与**运行状态** `running` / `waiting`（`waiting_permission`），不下发消息体。分叉复制历史（消息 id 保留）的去重、跨会话分叉点解析、`parentToolUseId → 轮次` 的映射都在服务端做。
+- **`GET /api/sessions/:id/graph` → `SessionGraphTree`**（协议在 `packages/protocol/src/session-tree.ts`）：只回树内所有会话与原线段的轮次 id / 首行摘要、项的父子关系（分叉 `forkedFrom`、子代理 `parentId`、原线段 `parentId`）、**接入点**（分叉点轮次 / 派发子代理的轮次 / 原线段之前共有的最后一轮，可能属于祖先会话或另一原线段）与**运行状态** `running` / `waiting`（`waiting_permission`），不下发消息体。原线段用 `kind: 'line'`、`lineId`、`joinTurnId`（接替它的摘要节点）；摘要节点在 `SessionGraphTurn.summary`。分叉复制历史（消息 id 保留）的去重、跨会话分叉点解析、`parentToolUseId → 轮次` 的映射都在服务端做。
 - 客户端 `useSessionGraphTree` 按树的根缓存：同一棵树里切主会话/分叉不重新请求，树内会话更新时间或运行状态变化（新轮、新分叉、子代理开始/结束）时重新拉取。
 - 子代理快照订阅跟随视图生命周期：会话视图关闭且没有其他视图还显示该子代理时退订，重新打开会话时空条目会重新订阅取首屏；从分叉等不含该子代理的视图进入时，`ensureSubagent` 打开树根视图再订阅（反馈1603#08）。
-- **子代理**：`SessionSummary.parentId` 形成树；服务端优先用 `parentToolUseId`（Task 工具的 tool_use id）定位到发起它的那一轮，旧数据按 Task description / 子代理标题兜底。
+- **子代理**：`SessionSummary.parentId` 形成树；服务端用 `parentToolUseId`（Task 工具的 tool_use id）定位到发起它的那一轮（当前线或原线段），找不到时接在父会话最后一个节点。
 - **分叉**：只有显式分叉会持久化（`POST /api/sessions/:id/fork` 写入 `forkedFrom`）。编辑并重发只是新增一条用户消息；回退会截断消息，不保留被替换的旧分支，因此会话图不把这两种情况画成持久分支。分支名取分叉会话标题。
 
 ## 演示数据
@@ -43,30 +45,29 @@
 
 ## 性能
 
-- 布局算法 `packages/web/src/components/sessionGraph/layout.ts` 是纯函数：输入整棵树的会话与轮次 → 每个节点的 `(lane,row)` 与连线段，末尾按方向翻转行号（`direction`）；单测覆盖倒序、方向、主线、始终展开、嵌套汇回、分叉不汇回、列复用、紧凑模式、320 轮 < 20ms。
-- 渲染固定行高 28px，只挂可见行（虚拟滚动）；连线是一张整高 SVG，另有一层透明命中描边；树数据一次轻量拉取后按引用使用。
+- 布局算法 `packages/web/src/components/sessionGraph/layout.ts` 是纯函数：输入整棵树的会话与轮次 → 每个节点的 `(lane,row)` 与连线段，末尾按方向翻转行号（`direction`）；单测覆盖倒序、方向、主线、始终展开、嵌套汇回、分叉不汇回、列复用、紧凑模式、320 轮 < 20ms。渲染固定行高 28px，只挂可见行（虚拟滚动）；连线是一张整高 SVG，另有一层透明命中描边；树数据一次轻量拉取后按引用使用。
 
 ## 代码位置
 
 - `packages/web/src/components/sessionGraph/layout.ts` + `layout.test.ts`：唯一布局（`layoutSessionGraph(input, { compact })`）与单测。
-- `packages/web/src/components/sessionGraph/data.ts`：服务端树 / 只读消息流 → 布局输入。
+- `packages/web/src/components/sessionGraph/lines.ts`：原线段汇入摘要节点、以及从接入轮分出的连线。
+- `packages/web/src/components/sessionGraph/data.ts`：服务端树 / 只读消息流 → 布局输入（原线段的 `lineId`/`joinTurnId`/接入点在这里传入）。
 - `packages/web/src/components/sessionGraph/useGraphTree.ts`：按树拉取并缓存 `SessionGraphTree`。
 - `packages/web/src/components/sessionGraph/SessionGraphView.tsx`：渲染（节点、连线、悬停高亮、tooltip、命中区、键盘）。
 - `packages/web/src/components/sessionGraph/SessionGraphCard.tsx`：右栏卡片与只读版本。
 - `packages/web/src/components/sessionGraph/GraphDirectionButton.tsx`：方向切换按钮（`useUiStore.graphDirection` + `lib/storage` 持久化，卡片/全高/悬停拓扑共用）。
 - `packages/web/src/components/session/SessionTopology.tsx`：侧栏悬停浮层（同一张图的紧凑模式，不显示轮次标题、只在会话起点显示会话名，保留分叉点/派出点）。
-- 接入：`RightPanel.tsx`（分组 `graph`、全高展开）、`ExternalSessionPanel.tsx`、`ToolCard.tsx` 的 `SubagentStream`、`SessionRow.tsx`（悬停浮层；树里只有当前会话时不弹，反馈0220#06）。
+- 接入：`RightPanel.tsx`（分组 `graph`、全高展开）、`ExternalSessionPanel.tsx`（外部会话）、`chat/SubagentSessionView.tsx`（子代理只读视图）、`SessionRow.tsx`（悬停浮层；树里只有当前会话时不弹，反馈0220#06）。
 - 覆盖滚动条让位：`packages/web/src/components/ui/OverlayScrollbar.tsx`（嵌套滚动容器取最外层祖先留白，反馈1926#07）。
-- 服务端：`packages/server/src/host/graph.ts`（`sessionGraph`）、`packages/server/src/routes/sessions.ts`（`GET /api/sessions/:id/graph`）；`packages/server/src/host/subagents.ts` 写入 `parentToolUseId`；`packages/server/src/demo/seed.ts` 的「子代理层级」演示会话含两层子代理与一个分叉。
+- 服务端：`packages/server/src/host/graph.ts`（`sessionGraph`：树、原线段、接入点）、`packages/server/src/routes/sessions.ts`（`GET /api/sessions/:id/graph`）；`packages/server/src/host/subagents.ts` 写入 `parentToolUseId`；`packages/server/src/demo/seed.ts` 的「子代理层级」演示会话含两层子代理与一个分叉。
 
 ## 回归
 
-`e2e/regression.mjs`「会话图：时间倒序、子代理始终展开、悬停会话线高亮、子代理视图回主会话」：无汇总行/序号/token/「结果已返回」/展开按钮；最新一轮在最上；悬停线高亮且 tooltip 是会话名；子代理视图点主线节点回主会话并定位该轮；覆盖滚动条不压卡片头部控件；点分叉打开分叉会话、全高展开/返回。
+`e2e/regression.mjs`「会话图：时间倒序、子代理始终展开、悬停会话线高亮、子代理视图回主会话」：无汇总行/序号/token/「结果已返回」/展开按钮；最新一轮在最上；悬停线高亮且 tooltip 是会话名；子代理视图点主线节点回主会话并定位该轮；覆盖滚动条不压卡片头部控件；点分叉打开分叉会话、全高展开/返回。「会话图：压缩过的会话画出原线段泳道，末端汇入摘要节点」；`e2e/regression/readonly-lines.mjs` 的 [TREE-33] 点分叉/子代理节点、[TREE-31] 点原线段节点。
 
 「反馈0220#08」：同一棵树里主会话视图与分叉视图节点集合、节点数相同；分叉视图主线 = 分叉点前来源轮次 + 分叉轮次（第 0 列、一条直线）；来源会话在分叉点之后是完整分支泳道（没有「原会话」单节点支线）；主会话上的子代理节点可见。
 「反馈0220#07」：浮层拓扑保留分叉点/派出点节点且泳道起点连在对应轮次；悬停名称行高亮该会话线与节点；点名称行/泳道线跳转；线外 5px 悬停仍命中并 tip 出会话名。
-「反馈0220#06」：单会话树不弹悬停卡片；进入反馈模式后卡片停住不消失。
-「反馈0220#01」：外部会话图节点点击定位该轮。
+「反馈0220#06」：单会话树不弹悬停卡片；进入反馈模式后卡片停住不消失。「反馈0220#01」：外部会话图节点点击定位该轮。
 「反馈1110」：悬停的节点有 `data-hovered`、圆点 8px→10px 且带外圈，同线其他节点尺寸不变；拓扑里主会话/子代理/分叉同时标记 `running` 时，各自最新一轮都有 `running-dot` 呼吸动画且同一条线只出现一个。
 「反馈2236#02」：方向按钮切换后节点顺序反转、写入全局存储，刷新后保持；全高视图与侧栏悬停拓扑跟随同一方向，切回「最新在上」后恢复。
 「反馈1603」：#05 悬停一行时只有该行带 `data-row-hovered`，同会话其他行背景不变、泳道线仍高亮；#07 待审批会话最新轮带 `data-waiting` 与 `bg-accent running-dot` 标记及「等待你的输入/审批」tooltip，运行中主会话与子代理线仍有呼吸动画；#08 主会话↔分叉切换 5 轮后每次打开子代理都出现消息且无骨架屏，从分叉视图的子代理节点直接进入也能加载。另见 `反馈2156#01`（会话图跳转后目标消息无高亮背景）、`反馈2156#03`（运行中轮次节点复用 `running-dot` 呼吸动画）与 `反馈1110`（跳转点击后有 ≥3 帧的弹簧动画，结束后不再写 scrollTop）。

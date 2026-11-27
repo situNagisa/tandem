@@ -1,6 +1,7 @@
 # 对话区：轮次大纲与上下文占用
 
 > 设计原则见 [design.md](../design.md)（P11/P12/P13/P18/P20/P22）。
+> 轮、跳转、压缩与原线的规格见 [turn-jump](../../product/features/turn-jump.md)（CONV-26…34、TREE-33）与 [compaction-line](../../product/features/compaction-line.md)（TREE-30/31）；本文只记尚未写进 `product/` 的界面细节。
 ## 是什么
 
 桌面端对话区右缘的轮次大纲（`components/chat/TurnRail.tsx` + `turnRailScene.ts`）：静止是一列刻度，靠近后弹簧展开成大纲；手机端用顶栏「第 N / M 轮」胶囊打开底部抽屉（`TurnOutlineSheet`）。
@@ -9,10 +10,10 @@
 
 - 悬停 / 拖动 / Alt+↑↓ / 聚焦后方向键逐轮导航；滚轮只预览式滚动大纲本身，不改变选中轮、不滚动对话区；点某行才跳转。悬停行用标准 Tooltip 显示该轮用量（输入/输出/缓存命中/花费/占本会话 %，有耗时时追加「耗时 …，其中工具 …，首 token …」）。
 - 消息下方的时间与用量行**默认隐藏**，鼠标移到该条消息才淡入（`components/chat/UsageLine.tsx` 的 `msg-meta`；行高保留，触屏常显）。一轮内只有**最后一条** assistant 回复渲染这一行；中间穿插工具调用的段落不渲染时间/用量/操作行，也不留空白（反馈0220#05 / R73）。assistant 行为「时间 · 输入 · 输出 · 缓存命中 · 花费 · 耗时」，用户行为「时间 · ~x tok · $x」，金额不足 $0.0001 时显示 `<$0.0001`（不显示 $0.0000，反馈1601#03）；时间 6 小时内相对、今天 `HH:mm`、非今天 `MM-DD HH:mm`、非今年带年份，悬停显示完整日期时间。
-- 着色固定表示上下文占用：单一中性色按本会话分位分 5 档；压缩轮最浅并标「已压缩」，摘要独立一行。
+- 着色固定表示上下文占用：单一中性色按本会话分位分 5 档；权重取服务端 `TurnStats.contextTokens`（`lib/turnUsage.ts` 的 `heatLevels`）。
 - 固定轮次：悬停行尾图钉固定/取消；固定不重排、原位小图钉。按住 Alt/Option 或点大纲下方提示可「只看已固定」，没有独立浮层。
 - 宽内容（代码块/表格/长 diff）宽度 = 正文阅读列（≤ 段落 + 2px，左缘一致），超出在块内横向滚动；禁止负外边距向两侧扩张（反馈16#02）。
-- 流式跟随：停在底部时随输出持续贴底；用户上滚即停止跟随；滚回底部或点「回到底部」恢复（反馈1919#07 / R66）。切换会话时旧画面保留到目标首屏就绪；贴底状态下后到的行（注入说明、加载占位、content-visibility 展开）在绘制前同步补齐滚动位置，新会话首帧起画面不再上下跳动（反馈1601#02 / R10）；右栏上下文卡片按会话缓存，切换时不消失一帧。
+- 流式跟随：停在底部时随输出持续贴底；用户上滚即停止跟随；滚回底部或点「回到底部」恢复（反馈1919#07 / R66）。切换会话时旧画面保留到目标首屏就绪；贴底状态下后到的行（注入说明、content-visibility 展开）在绘制前同步补齐滚动位置，新会话首帧起画面不再上下跳动（反馈1601#02 / R10）；右栏上下文卡片按会话缓存，切换时不消失一帧。
 - 运行提示：流式有末尾光标；等首个 token / 等工具返回时消息流末尾显示「⟳ 正在思考… 12s」/「⟳ 正在运行 Bash… 5s」；工具行执行中显示 spinner 与已运行时长（`chat/TurnActivity.tsx`，与侧栏计时同源）。
 - 运行中发送：插队消息是对话末尾的用户气泡（气泡下带操作，送达后显示「已插队」），排队消息只在输入框上方的队列条里；轮次条与大纲不为插队消息新增条目。完整规则见 [运行中发送](../../product/features/send-while-running.md)。
 - 右栏「用量」卡的总花费悬停显示明细（`right-panel/UsageBreakdownCard.tsx`，`GET /api/sessions/:id/usage`）：每个模型一行金额（记账时的值），次要行只有调用次数与输入/输出/缓存读写 token；用了分组倍率时另起一行注明「分组倍率 x」，不展示单价或乘出来的单价。未收录官方价、或该行某种 token 的单价缺失时显示「未知单价」并可跳到该模型所在分组的自定义单价编辑处。差额单列「其他（压缩、评审等）」。金额是记账时的值，历史不重算；用户在输入框里的 token 预估与子代理用量不计入这一张卡（反馈1724#06）。
@@ -47,17 +48,13 @@
 - 工具卡里的路径（Read/Write/Edit 参数）保持可点；链接点击后的打开行为不变。
 - 验证：`fileLinks.test.ts`（`extractInlineRefs` 只收行内代码）；回归「反馈0220#04：只为明确的文件引用生成链接」。
 
-## 长会话懒加载
+## 加载窗口与跳转
 
-- 首屏只下发尾部消息；挂载窗口默认跟随尾部，跳早期轮次时移到目标前后最多 320–400 条，窗口外不挂载。
-- 跳转只有一个实现：`lib/jump.ts`（轮次大纲、会话图、搜索、收件箱、上下文面板都调用 `focusMessage`/`focusTool`）。未加载时只按 `around` 取目标所在片段；挂载后用轮次大纲原来的弹簧跟随动画滑到落点（轮次大纲贴顶、其余入口居中；长距离先瞬移到目标前约 1 屏再滑入），到达后最多复核一次落点就结束，不再轮询或定时写 `scrollTop`；滚轮不打断这次跳转，动画结束后视口归用户（反馈0220#03 / 反馈1110）。落点在目标上方一屏多的行已是真实高度时才算（跳转期间临时把它们渲染成 `content-visibility: visible`，跳完恢复）：视口外的行停在 `contain-intrinsic-size` 的 96px 估计高度，若到位后才渲染，上方内容收缩会把目标顶出视口。
-- 未加载连续段用固定高度 40px 占位条（「⋯ 第 12–48 轮未加载（37 轮）· 加载前 10 轮 / 全部」）；已加载但窗口外的用「⋯ 未显示 · 显示」。加载后原位替换、不改变滚动位置。同一会话同一时刻只取一段：固定轮加载、跳转取段同时要取时，后到的等前一次取完再看目标是否到位，不直接失败。
-- 固定轮一定加载、不参与卸载：初次打开、滚动、跳转后都保持在 DOM 里（`loadTurnRange` 失败会自动重试，最多 3 次）。跳转进行中，挂载窗口跟着目标走，程序滚动触发的 scroll 事件不会被当成「用户回到底部」而把窗口掰回尾部。
-- 未加载轮刻度为浅色虚线 + 行尾「未加载」，tooltip「未加载 · 点击加载并跳转」；点击先加载再定位。
+- 规则见 [turn-jump](../../product/features/turn-jump.md)（CONV-28…33）；实现在 `packages/web/src/conversation/`（入口 `index.ts`），对话区只挂载所看那条线上连续的一段，两端接近时自动接续，`MessageList` 只画窗口里的消息。
 
-## 外部会话 / 子代理只读
+## 外部会话 / 子代理 / 原线只读
 
-外部会话复用同一个 `TurnRail`、`Card`、`DetailRow`、`PanelBar`、`ResizeHandle` 与宽度偏好；服务端从 Claude/Codex 日志解析 `model`/`usage`，缺项不渲染，未知价格不显示「花费未知」。只读隐藏固定图钉与输入框，保留「在 Tandem 中继续」。消息区的子代理工具行点击即进入该子代理的只读会话（不展开卡片），会话图的子代理节点同样进入；子代理会话复用 `MessageList` + `TurnRail`，面包屑逐层返回。
+外部会话、子代理会话与看原线共用 `components/readonly/ReadOnlySessionView.tsx`：同一套消息列表、轮次图、窗口与跳转，没有输入框；三种来源只在顶部说明、数据来源与底部区域不同。外部会话保留「在 Tandem 中继续」，服务端从 Claude/Codex 日志解析 `model`/`usage`，缺项不渲染。子代理视图顶部面包屑逐层返回；看原线顶部说明「原线」与冻结时间并给「回到当前线」（`readonly/LineSessionView.tsx`）。跳转规则见 CONV-34，看原线见 [compaction-line](../../product/features/compaction-line.md) 的 TREE-31。
 
 ## 上下文卡与空分组
 
@@ -65,15 +62,14 @@
 
 ## 计量口径
 
-- 一轮 = 用户一次发言 → 下一条用户发言之间的全部内容（用户消息、assistant、工具调用/结果、Task 子代理及孙代理）；纯 `tool_result` 不另起轮。
-- 外部会话注入的系统提示（`<tag>`、`You are Codex…`、AGENTS.md、skills、multi_agent_role）不算用户轮：`isSystemInjectionText` / `isUserTurnMessage` 统一口径。
-- 轮次用量汇总在 `packages/web/src/lib/turnUsage.ts`。
+- 轮由服务端按一条线上的用户轮消息给出（CONV-26），前端只使用服务端下发的 `turns`。
+- 一轮的用量、耗时、上下文占用与是否含子代理由服务端 `packages/server/src/conversation/stats.ts` 汇总，随 `SessionTurnMark.stats` 下发；前端 `packages/web/src/lib/turnUsage.ts` 只做显示格式化与分档着色。
 
 ## 关键取舍与限制
 
 - 辅助视图不单开悬停浮层（跨空白会收起）；着色不提供「花费/上下文」切换。
-- 上下文占用按已加载消息估算，分页只算已加载部分；外部会话缺数据项不显示。
+- 上下文占用由服务端按当前线估算（会话快照的 `context` 与 `GET /api/sessions/:id/context`），与客户端挂载多少消息无关；外部会话缺数据项不显示。
 
 ## 验证
 
-回归：`e2e/regression.mjs`「反馈1603#03：审批卡宽度 352、按钮 拒绝/更多/允许一次（主按钮）贴底」「[CONV-1]…[CONV-7]」引用回复用例。单测：`turnUsage.test.ts`、`context.test.ts`、`external.test.ts`、`format.test.ts`、`codeWrapLines.test.ts`、`conv-quotes.test.ts`。回归：`e2e/regression.mjs` 的轮次大纲/懒加载/外部预览/空分组/反馈16#01#02#10#11 用例；全量 `node scripts/check.mjs`。
+回归：`e2e/regression/conversation.mjs`、`turns-lines.mjs`、`turn-jump.mjs`、`readonly-lines.mjs` 的轮/大纲/跳转/原线用例，以及「反馈1603#03：审批卡宽度 352、按钮 拒绝/更多/允许一次（主按钮）贴底」「[CONV-1]…[CONV-7]」引用回复用例。单测：`turnUsage.test.ts`、`context.test.ts`、`external.test.ts`、`format.test.ts`、`codeWrapLines.test.ts`、`conv-quotes.test.ts`。全量 `node scripts/check.mjs`。

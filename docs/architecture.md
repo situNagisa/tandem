@@ -1,7 +1,7 @@
 # Tandem 架构地图
 
-> 目标：新加入的人或 agent 只读这一页 + 目标目录的少量文件，就能安全修改；改完用 `node scripts/check.mjs` 自动发现回归。
-> 与 `AGENTS.md`、`docs/design.md`、`packages/protocol/src/` 冲突时，以它们为准。
+> 目标：新加入的人或 agent 只读这一页 + 目标目录的少量文件，就能安全修改；改完用 `node scripts/check.mjs --changed` 自动发现回归。
+> 与 `AGENTS.md`、`product/`、`docs/design.md`、`packages/protocol/src/` 冲突时，以它们为准。
 
 ## 1. 顶层目录
 
@@ -14,7 +14,8 @@
 | `packages/mobile` | Capacitor 安卓壳：前台服务、本地通知、APK 打包 |
 | `e2e/smoke.mjs` | Playwright 端到端冒烟：临时工作站 + 假 provider |
 | `scripts/ui-audit.mjs` | UI 原语防回退审计 |
-| `scripts/check.mjs` | 提交前总检查：docs → build → debug-artifacts → ui-audit → decisions → test → smoke → regression → release |
+| `scripts/check.mjs` | 提交前总检查：docs → 产品定义 → 结构 → build（含远端执行器）→ debug-artifacts → ui-audit → decisions → test → smoke → regression → release；`--changed` 只跑改动相关的回归 |
+| `scripts/structure-check.mjs` + `scripts/governed.json` | 已治理目录的结构与措辞检查（体积、模块边界、概念唯一、不取默认值）；目录名单与入口在 `scripts/governed.json` |
 | `scripts/release.mjs` | 发布：统一版本、生成 CHANGELOG/新功能导览、提交并打本地标签 |
 
 主机与客户端之间唯一的远程连接路径是工作站。
@@ -31,8 +32,10 @@
 | `src/host.ts` | Host 类：持有全部状态与构造，方法按职责转调到 `host/`（外部 API 不变） |
 | `src/access.ts` | 连接身份（所有者 / 工作站账号 / 设备令牌）、角色边界、项目可见性、REST 白名单 |
 | `src/accounts/` + `src/workstation/` + `routes/accounts.ts` | 工作站：`accounts/store.ts`（初始化/注册/绑定码/主机登记/逐主机授权、Ed25519 访问/刷新令牌与 `perHost` 声明、吊销快照）、`accounts/host-identity.ts`（主机长期 Ed25519 身份）；`workstation/server.ts`（工作站进程：账号 API、Web UI、`/h/<hostId>` 直转主机上下文、`listen/close`）；`workstation/context.ts`（Host + Fastify 上下文，只监听回环随机端口）、`local.ts`（运行工作站的这台机器：进程内本机上下文 `localHostEnv`）、`bridge.ts`（模型账号进程内入口）/`client.ts`（主机上下文侧）、`debug/hosts.ts`（调试版本机 + 演示主机自动登记）；远端机器只跑 `packages/executor`，`executor/hub.ts` 建远端上下文（`RemoteHostEnv`）；设计 `docs/workstation.md`、`docs/features/executor.md` |
-| `src/host/` | Host 实现按职责拆分（纯搬移）：`sessions.ts`（读取/转换/CRUD）、`turns.ts`（发送/回合/排队/中断/compact）、`commands.ts`（斜杠命令/本地消息）、`permissions.ts`（审批/plan/恢复）、`keys.ts`（账号/分组/Key 轮询）、`usage.ts`（上下文/预算/模型）、`subagents.ts`（子代理/委派/工具可见性）、`vcs.ts`（git 环境/worktree）、`rewind.ts`（检查点回退）、`hooks.ts`、`inbox.ts`、`external.ts`（外部会话通知/导入）、`helpers.ts`（无状态纯函数） |
-| `src/agent/loop.ts` | 单轮 agent 循环：模型 → 工具 → tool_result → 再请求，直到结束 |
+| `src/host/` | Host 实现按职责拆分（纯搬移）：`sessions.ts`（读取/转换/CRUD）、`turns.ts`（发送/回合/排队/中断/compact）、`commands.ts`（斜杠命令/本地消息）、`permissions.ts`（审批/plan/恢复）、`keys.ts`（账号/分组/Key 轮询）、`usage.ts`（上下文/预算/模型）、`subagents.ts`（子代理/委派/工具可见性）、`vcs.ts`（git 环境/worktree）、`rewind.ts`（检查点回退）、`hooks.ts`、`inbox.ts`、`external.ts`（外部会话通知/导入）、`compaction.ts`（压缩开新线与撤销）、`helpers.ts`（无状态纯函数） |
+| `src/conversation/` | 线与轮的家（已治理，入口 `index.ts`）：`turns.ts`（一条线的轮列表、轮号、预览、起止下标）、`stats.ts`（一轮的用量、耗时、上下文占用与子代理用量）、`lines.ts`（原线文件的文件头、读写、删除，加载时得出 `lines`）、`log.ts`（当前线与原线共用的日志行格式、原子写与分页读取）、`messages.ts`（一条消息是否开一轮、轮数）。需要轮或原线的地方只调用这里 |
+| `src/agent/` | agent 的家（已治理，入口 `index.ts`）：`loop.ts` 只编排一轮；每一步在 `turn/` 下（`context` 建上下文、`route` 选账号/模型与请求对象、`request-build`/`request` 构造与发送请求、`response` 落账与回填、`tool-step`/`tools` 执行工具、`division` 分工确认、`stop` 无工具收尾、`cheap` 便宜直做、`finish` 收尾、`step`/`steer`/`keys`/`notices`）；系统提示 `prompt.ts`、命令 `commands.ts`、续跑 `resume.ts`、重试 `retry.ts` |
+| `src/model/` | 官方模型表（单价、单次输出上限）的唯一入口（已治理，入口 `index.ts`）：数据文件与内置快照、型号名归一、查价、刷新合并、输出上限；调用方只经入口 |
 | `src/agent/prompt.ts` | 系统提示组装（含注入段落清单） |
 | `src/agent/commands.ts` | 斜杠命令解析与内置命令表 |
 | `src/agent/resume.ts` / `retry.ts` | Host 重启续跑、网络失败重试 |
@@ -53,7 +56,7 @@
 | `src/prompt-templates.ts` / `src/prompts/registry.ts` | 可配置提示词模板与默认值 |
 | `src/memory.ts` / `src/agent/...` | 项目/全局长期记忆（写入需审批） |
 | `src/wiki.ts` / `routes/wiki.ts` | 项目 Wiki：`~/.tandem/wiki/<hash>/` 分页 Markdown、模块划分、增量更新与只读生成会话；`tools/wiki-*.ts` 提供 WikiSearch/WikiRead；提示词见 registry 的 `wikiHint/wikiGenerate/wikiUpdate` |
-| `src/host/message-paging.ts` + `store.ts` 的 `readMessagePage` | 会话分页：首屏尾部 200 条/2MB、`before`/`around` 向前翻页、超大工具输出只发首尾、轮次索引；JSONL 从文件末尾按块倒序读取 |
+| `src/host/message-paging.ts` + `store.ts` 的 `readMessagePage` | 会话分页：首屏尾部 200 条/2MB、`before`/`around`/`after` 翻页、超大工具输出只发首尾；JSONL 从文件末尾按块倒序读取 |
 | `src/preview.ts` + `routes/preview.ts` | 应用预览：Host 端 Playwright 打开本机开发地址，截图流、设备尺寸、元素点选（选择器/可访问名/React 位置），Write/Edit 后自动刷新与改前快照；域名受浏览器白名单约束 |
 | `src/devices/` + `routes/devices.ts` | 工作站设备：`adb.ts`（本机 adb devices/shell/install/logcat）、`serial.ts`（传输层：Mock 虚拟串口 + 可选 serialport）、`manager.ts`（设备级令牌、跨 Host 挂载/代理、串口锁与租约、WS 字节流、审计 `~/.tandem/devices/`）；`tools/device.ts` 暴露 DeviceList/Adb*/Serial* |
 | `src/schedules.ts` | cron 解析与进程内定时任务 |
@@ -78,7 +81,7 @@
 | 文件/目录 | 职责 |
 |---|---|
 | `src/App.tsx` | 布局、hash 路由、全局快捷键、移动端抽屉 |
-| `src/store/useAppStore.ts` | 全局 store 入口：只做初始 state 与各 slice 的组合（见 §8） |
+| `src/store/useAppStore.ts` | 全局 store 入口：只做初始 state 与各 slice 的组合（实现在 `store/appStore/`） |
 | `src/store/appStore/` | `types.ts` 状态与 action 签名；`helpers.ts` 纯工具与连接表；`sessionCore.ts` 会话内部辅助（`patchActive`/`applySnapshot`/`ensureConnection` 等）；`serverMessages.ts` WS 消息 switch；`hostsSlice.ts`、`sessionsSlice.ts`、`messagesSlice.ts`、`inboxSlice.ts`、`worktreeSlice.ts`、`uiSlice.ts` 按职责拆分的 action |
 | `src/store/useUiStore.ts` | 弹窗、侧栏、右栏、主题等纯 UI 状态；侧栏分组折叠状态在 `collapsedProjects`（键由 `components/session/sessionListUtils.ts` 的 `hostCollapseKey` / `projectCollapseKey` 生成：主机 hostId + 项目仓库根路径） |
 | `src/store/useEvalStore.ts` | 评测用例/运行/轨迹缓存与轮询（独立于 useAppStore） |
@@ -88,18 +91,21 @@
 | `src/lib/ws.ts` | WS 连接、重连、seq 重放、收件箱订阅 |
 | `src/lib/types.ts` | 客户端内部类型（UiMessage、SettingsTab、路由） |
 | `src/lib/fileLinks.ts` | 文件引用识别：Markdown 链接、行内代码、纯文本路径 |
-| `src/lib/format.ts` / `profileModels.ts` / `turnWindow.ts` | 纯函数：格式化、账号模型分组、轮次虚拟窗口 |
+| `src/lib/format.ts` / `profileModels.ts` / `turnWindow.ts` | 纯函数：格式化、账号模型分组、轮次大纲的可见区间 |
+| `src/conversation/` | 轮的只读视图与交互的家（已治理，入口 `index.ts`）：`model.ts`（把服务端 `turns` 变成视图用的轮）、`useConversation.ts`（轮列表、当前轮状态、窗口操作）、`currentTurn.ts`（视口顶部所在的轮）、`jump.tsx`（`JumpRunner` 与跳转请求/落点）、`scroll*.ts`（跟随、贴底、滚动输入与锚定，唯一写 `scrollTop` 的地方）、`window.ts`/`windowEdges.ts`（一段连续窗口与边缘接续）、`fetch.ts`（按方向/目标/线尾取数）、`viewedLine.ts`（正在看哪条线）、`lineSession.ts`（原线数据来源）、`progress.ts`（每个视图的轮次导航状态） |
+| `src/components/readonly/` | 只读会话视图的唯一实现：`ReadOnlySessionView.tsx`（外部会话、子代理、看原线共用消息列表、轮次图、窗口与跳转）、`LineSessionView.tsx`（看原线的顶部说明与「回到当前线」） |
+| `src/components/sessionGraph/` | 会话图：`layout.ts`（唯一布局、列复用与行序）、`lines.ts`（原线段汇入摘要节点与接入连线）、`data.ts`（服务端树/只读消息流 → 布局输入）、`useGraphTree.ts`（按树拉取缓存）、`SessionGraphView.tsx`/`SessionGraphCard.tsx`（渲染、卡片与全高）、`GraphDirectionButton.tsx`（方向切换） |
 | `src/components/ui/*` | Button/Menu/Modal/Tooltip/Controls 等唯一 UI 原语来源 |
-| `src/components/Composer.tsx` | 输入框、附件、模型/权限/思考菜单；**巨石** |
-| `src/components/MessageList.tsx` | 消息列表、轮次分组、流式块；**巨石** |
+| `src/components/Composer.tsx` | 输入框、附件、模型/权限/思考菜单 |
+| `src/components/MessageList.tsx` | 消息列表：把窗口里的消息画出来、按服务端轮标记分组、流式块 |
 | `src/components/PermissionCard.tsx` | 工具审批卡（对话流内联的一条消息，按 `toolUseId` 落在触发工具之后）与“添加为规则” |
-| `src/components/RightPanel.tsx` | 右栏：计划、待办、子代理、上下文、Wiki、PR；**巨石** |
+| `src/components/RightPanel.tsx` | 右栏：计划、待办、子代理、上下文、Wiki、PR |
 | `src/components/wiki/*` | 项目 Wiki 视图（页面树/全文搜索/手写段落）与生成确认（账号/模型/预算/预计花费）；右栏卡片见 `right-panel/WikiCard.tsx` |
 | `src/components/ChangeReviewPanel.tsx` | 改动审阅、行评论、提交/丢弃 |
 | `src/components/settings/*` | 设置各页；`SettingsDialog.tsx` 是导航与挂载点；`../workstation/WorkstationSection.tsx` 是工作站（主机/账号/授权/注册策略/审计） |
 | `src/components/accounts/*` + `store/appStore/hostsSlice.ts` | 工作区登录页（账号中心地址+用户名+密码/TOTP）；登录后把可访问 Host 自动写入主机列表、令牌到期前向中心刷新，账号菜单在侧栏底部 |
 | `src/components/evals/*` | 评测轨迹/并排对比/提示词覆盖/存用例弹层；设置「评测」页见 `settings/EvalsSection.tsx` |
-| `src/components/chat/*` | 轮次导航、上下文环、消息辅助组件；`TurnRail`/`TurnOutlineSheet` 是桌面轮次条与手机底部大纲，分页跳转经 `lib/turnWindow.ts` |
+| `src/components/chat/*` | 轮次导航、上下文环、消息辅助组件；`TurnRail`/`TurnOutlineSheet` 是桌面轮次条与手机底部大纲，轮与当前轮来自 `conversation` |
 | `src/components/PreviewPanel.tsx` + `src/lib/previewElement.ts` | 应用预览画布：地址与本地候选、设备尺寸（手机默认手机档）、截图/嵌入、元素点选、改前对比与自动刷新提示 |
 | `src/components/workstation/*` + `src/store/useDevicesStore.ts` | 工作站：按 Host 分组列 ADB/串口、挂载/卸载、令牌代理；串口终端（实时输出、时间戳、搜索、保存日志、波特率重连）；环境条设备胶囊 |
 | `src/components/feedback/*` | 反馈模式浮条、区域截图、标注、抽屉；`lib/feedbackFeatures.ts` 按组件/设置页/路由推断功能标签，`lib/feedbackCauses.ts` 按台账规则建议根因 |
@@ -152,6 +158,14 @@ sequenceDiagram
 - 审批语义：`allow` 本次 / `allow_always` 会话级规则 / `deny`；Host 规则 deny 在 bypass 模式下仍生效。
 - 子代理：`Task` 创建 `parentId/depth` 会话，审批冒泡到主会话，结果回传父会话。
 
+### 线、轮与位置
+
+- **存储布局**：当前线的消息就是会话记录的 `messages`，日志文件 `<会话id>.jsonl`；每条原线一个 `<会话id>.line-<线id>.jsonl`，第一行是文件头（线 id、冻结时间、接替它的摘要消息 id、被压缩到哪条消息），其后是冻结时的全部消息。原线登记由这些文件在加载时得出，写入 `Session.lines`。
+- **压缩 = 在同一个会话里开一条新线**：当前线完整写成原线文件，当前线日志原子地换成「摘要消息 + 保留的轮」，保留的轮沿用消息 id。分叉是在新会话里开线。四个压缩入口共用 `packages/server/src/host/compaction.ts` 的 `compactLine`。
+- **轮由服务端算**：`packages/server/src/conversation/` 从一条线的消息得出轮列表。协议里 `Session.turns`（`SessionTurnMark[]`）是当前线的完整大纲，`Session.lines`（`SessionLine[]`）是原线登记，`MessagePage.firstMessageTurnId` 是本页第一条消息所在的轮；WS `message_start` / `message_end` 在开一轮时带 `turn`。读原线用 `GET /api/sessions/:id/lines/:lineId` → `SessionLineView`，分页与大纲接口接受 `line=<线id>`。
+- **位置只用消息 id**（轮的 id = 它开头那条消息的 id），轮号只用于显示。
+- **客户端**：`packages/web/src/conversation/` 用服务端的轮标记组织轮列表与当前轮；对话区只挂载所看那条线上连续的一段，两端接近时自动接续；跳转按目标消息 id 取段并滚动。看原线时数据来自 `lineSession.ts`，只读视图共用 `components/readonly/`。
+
 ## 5. 关键约定
 
 1. **协议优先**：新增/修改 REST 字段、WS 消息、共享类型，先在 `packages/protocol/src/` 对应领域的文件里定义，再改 server/web。
@@ -178,15 +192,21 @@ sequenceDiagram
 | 加一个设置页 | `web/src/lib/types.ts` 的 `SettingsTab`；`SettingsDialog.tsx` 的 `TABS` 与条件渲染；页面放 `components/settings/`；数据走 `api.ts`。设置项要进 `lib/settingsRegistry.ts` 并给容器加 `data-setting-id`，命令面板/设置搜索才能定位 |
 | 加一个命令/快捷键 | `web/src/lib/commands.ts` 的 `COMMANDS`（id、标题、关键词、默认快捷键、run）；外观页快捷键表与全局监听自动读取，自定义存 localStorage |
 | 加一个菜单/弹层 | 只用 `components/ui/Menu.tsx`、`Modal.tsx`、`Controls.tsx`；不要手写 role 或原生 select |
-| 改会话发送/循环 | `server/src/host.ts` 的 `send/handleUserContent/sendToModel` → `agent/loop.ts` |
+| 改会话发送/循环 | `server/src/host/turns.ts` 的 `send/handleUserContent/sendToModel` → `server/src/agent/loop.ts`；一轮的每一步在 `server/src/agent/turn/` |
+| 改 agent 一轮里的某一步 | `server/src/agent/turn/` 按步骤分文件（请求构造 `request-build.ts`、发送 `request.ts`、响应 `response.ts`、工具 `tool-step.ts`/`tools.ts`、收尾 `stop.ts`/`finish.ts` 等）；编排在 `server/src/agent/loop.ts` |
+| 改轮怎么算 / 轮的用量 | 服务端 `server/src/conversation/turns.ts`（唯一的轮函数与轮号）、`stats.ts`（用量、耗时、上下文占用）；协议 `SessionTurnMark` / `TurnStats` 在 `packages/protocol/src/conversation.ts` |
+| 改压缩与原线 | 服务端 `server/src/host/compaction.ts`（四个入口共用的 `compactLine` 与撤销）、`server/src/conversation/lines.ts`（原线文件与登记）、`server/src/host/graph.ts`（原线段）；前端看原线 `web/src/conversation/lineSession.ts` + `components/readonly/LineSessionView.tsx` |
+| 改对话区的加载窗口 / 跳转 / 滚动 | `web/src/conversation/`：`window.ts` + `windowEdges.ts`（一段连续窗口与边缘接续）、`fetch.ts`（取数）、`jump.tsx`（跳转）、`scroll.ts`（唯一写 `scrollTop` 的地方）；`MessageList.tsx` 只渲染窗口 |
+| 改只读视图 | `web/src/components/readonly/ReadOnlySessionView.tsx`（外部会话、子代理、看原线共用）；`ExternalSessionView.tsx`、`chat/SubagentSessionView.tsx`、`readonly/LineSessionView.tsx` 只提供数据来源与顶部 |
+| 改会话图的线段 | `web/src/components/sessionGraph/lines.ts`（原线段汇入摘要节点的连线）与 `layout.ts`（列复用、行序）；数据来自 `server/src/host/graph.ts` |
 | 改 provider | `server/src/providers/<kind>.ts` + `providers/index.ts`；上游转发/SSE/usage 共用部分在 `src/upstream/`；协议类型在 `providers/types.ts` |
-| 改模型能力/思考强度 | `providers/capabilities.ts`、`providers/models.ts`、`agent/prompt.ts`、前端 `ui/` 的模型菜单 |
+| 改模型能力/思考强度 | `server/src/providers/capabilities.ts`（上下文窗口、档位与厂商叫法）、`server/src/model/`（单次输出上限）；前端模型菜单 `components/composer/ModelMenu.tsx`、离线档位兜底 `lib/effort.ts` |
 | 改官方模型表 / 单价 / 输出上限 | 只在 `packages/server/src/model/`（已治理目录，入口 `index.ts`）：表的读写与数据文件、解析规则、刷新与合并、按模型名查官方价、单次输出上限的唯一入口。内置快照 `seed.generated.ts` 由 `node scripts/model-table-snapshot.mjs` 按同一套规则从官方页面生成，不手改。调用方（`agent/loop.ts`、`host/usage.ts`、`providers/*`、`routes/model-prices.ts`）只调用入口；上游报错里的最大值解析在 `providers/output-limit.ts`。协议在 `packages/protocol/src/model-prices.ts`；界面在 `settings/ModelPricesSection.tsx`、`settings/profiles/GroupEditor.tsx` |
 | 改权限规则 | `server/src/permissions.ts`（匹配）+ `host.ts` 的 `authorize` + `PermissionCard.tsx` |
 | 改 diff/改动审阅 | `server/src/changes.ts` + `web/src/lib/useChanges.ts` + `ChangeReviewPanel.tsx` |
-| 改轮次大纲/用量着色 | `web/src/components/chat/TurnRail.tsx`、`turnRailScene.ts`、`lib/turnUsage.ts`（用量按「用户发言→下一条用户发言」聚合；着色固定上下文占用）；固定视图用 Alt/Option 或大纲下方提示行切换 |
+| 改轮次大纲/用量着色 | 轮与统计来自 `server/src/conversation/turns.ts` / `stats.ts`；前端 `components/chat/TurnRail.tsx`、`turnRailScene.ts` 只显示，格式化与分档在 `lib/turnUsage.ts`；固定视图用 Alt/Option 或大纲下方提示行切换 |
 | 改上下文占用 | 契约 `protocol` 的 `ContextBreakdown`；服务端 `server/src/context.ts` 的 `estimateBreakdown`；前端共享 `components/chat/ContextMeter.tsx`（分类与用量），右栏卡片与上下文弹层共用 |
-| 改外部会话导入 | `server/src/external.ts`（扫描/清洗/标题）+ `ExternalSessionView.tsx` |
+| 改外部会话导入 | `server/src/external.ts`（扫描/清洗/标题）+ `ExternalSessionView.tsx`（只读视图复用 `components/readonly/`） |
 | 改定时任务 | `server/src/schedules.ts` + `settings/SchedulesSection.tsx`（`target.kind='wiki'` 直接更新项目 Wiki） |
 | 改评测/轨迹回放 | `server/src/evals.ts` + `routes/evals.ts`；前端 `store/useEvalStore.ts` + `settings/EvalsSection.tsx` + `components/evals/*` |
 | 改任务看板 | 契约 `protocol` 的 Board* 类型；调度与状态机 `server/src/board/manager.ts`，纯规则 `graph.ts`；接口 `routes/board.ts`；前端 `components/board/*` + `lib/board.ts` + `store/useBoardStore.ts`；设计与取舍 `docs/features/taskboard.md`；回归 `e2e/board.mjs`（API 级）与 `e2e/regression.mjs` 的「任务看板」用例 |
@@ -206,25 +226,26 @@ npm test                 # server (node:test + tsx) + web (vitest)
 npm run test:server
 npm run test:web
 npm run smoke            # 需先 npm run build
-node scripts/check.mjs   # 提交前全量
-node scripts/check.mjs --skip-smoke  # 子代理最低要求
+node scripts/check.mjs --changed   # 日常与提交前：文档/结构/product/单测 + 改动相关的回归
+node scripts/check.mjs             # 打包给用户前一次全量
 ```
 
-- server 测试覆盖纯函数/无副作用模块：Windows 路径、外部会话注入/标题、changes 路径与未跟踪目录、多 Key、预算、GBK 解码、cron。
-- web 测试覆盖 `lib/` 纯函数：fileLinks、模型分组、格式化、轮次窗口。
+- server 测试覆盖纯函数/无副作用模块：Windows 路径、外部会话注入/标题、changes 路径与未跟踪目录、多 Key、预算、GBK 解码、cron；轮与原线的验收在 `packages/server/test/turns.acceptance.test.ts`、`lines.acceptance.test.ts`。
+- web 测试覆盖 `lib/` 纯函数：fileLinks、模型分组、格式化、轮次窗口、轮次用量。
+- 端到端回归按功能分文件放在 `e2e/regression/`，`e2e/regression.mjs` 汇总运行。
 - smoke：临时 `HOME` + `TANDEM_HOME`、随机端口、本机假 OpenAI 端点；新建会话 → 流式回复 → Bash 审批 → 设置 16 页无 console error。
 - 修 bug 时先补一条能复现的用例（用例名写清现象/来源），再改代码。
 
-## 8. 已知巨石与拆分状态
+## 8. 已治理目录
 
-| 文件 | 约行数 | 状态 |
+`scripts/governed.json` 登记已治理目录、入口文件与概念；`scripts/structure-check.mjs` 在这些目录里按错误兑现四条规则：文件 ≤400 行、函数 ≤100 行、查不到就报错（不取没写明的默认值）、只经入口文件被外部引用。概念的识别特征也在 `scripts/governed.json`，模块之外出现同类计算会被拦下；注释与 `product/`、`AGENTS.md`、`docs/HANDOFF.md` 只写现状。目录数、行数与占比以 `node scripts/structure-check.mjs` 的打印为准。
+
+| 目录 | 概念 | 入口 |
 |---|---|---|
-| `server/src/host.ts` | 640 | **已拆**：实现在 `host/`（sessions / turns / commands / permissions / keys / usage / subagents / vcs / rewind / hooks / inbox / external / helpers），Host 只留状态与一行转调 |
-| `server/src/server.ts` | 140 | **已拆**：路由在 `routes/` 按资源注册 |
-| `web/src/store/useAppStore.ts` | 39 | **已拆**：实现在 `store/appStore/`（types / helpers / sessionCore / serverMessages / hostsSlice / sessionsSlice / messagesSlice / inboxSlice / worktreeSlice / uiSlice），useAppStore 只保留初始 state 与 slice 组合 |
-| `web/src/components/settings/ProfilesSection.tsx` | 990 | **已拆**：`settings/profiles/`（shared / PriceOverrides / GroupEditor / KeysPanel） |
-| `web/src/components/Composer.tsx` | 1020 | **已拆**：`components/composer/`（completion / ComposerMenus / ModelMenu / CompletionMenu）+ `lib/modelName.ts` |
-| `web/src/components/RightPanel.tsx` | 880 | **已拆**：`components/right-panel/`（shared / AgentsCard / ContextCard） |
-| `web/src/components/MessageList.tsx` | 330 | **已拆**：`components/chat/`（UserMessage / AssistantMessage / MessageNotes） |
+| `packages/protocol/src/` | 客户端与 Host 的契约，按领域分文件 | `index.ts`、`wire.ts` |
+| `packages/server/src/model/` | 官方模型表、单价、单次输出上限 | `index.ts` |
+| `packages/server/src/conversation/` | 线、轮、轮的统计、消息日志与原线文件 | `index.ts` |
+| `packages/web/src/conversation/` | 轮的列表、当前轮、窗口、跳转、滚动、正在看的线 | `index.ts` |
+| `packages/server/src/agent/` | 一轮的模型/工具循环 | `index.ts` |
 
-拆分原则：**纯搬移、不改行为**；每次只拆一个文件；拆前 `git status` / `git diff <file>` 确认无他人未提交改动，有就跳过；拆后立即 `node scripts/check.mjs` 并单独提交 `refactor: 拆分 X（纯搬移）`。热点文件（host/server/useAppStore/SettingsDialog/prompt.ts）在与并行开发冲突期间不要动。
+后续步骤与进度见 `product/ROLLOUT.md`。
