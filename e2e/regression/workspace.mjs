@@ -212,8 +212,8 @@ desktop('应用预览：自动识别、设备切换、点选元素、Edit 自动
       const selectionText = await selectionStrip.innerText()
       assert.match(selectionText, /<button> 登录/, `元素胶囊内容不对：${selectionText}`)
       assert.match(selectionText, /src\/App\.tsx/, `没有读到 React 源码位置：${selectionText}`)
-      mkdirSync('/tmp/preview-shots', { recursive: true })
-      await panel.screenshot({ path: '/tmp/preview-shots/selection.png' }).catch(() => {})
+      mkdirSync(path.join(shots, 'preview-shots'), { recursive: true })
+      await panel.screenshot({ path: path.join(shots, 'preview-shots/selection.png') }).catch(() => {})
 
       // R14：面板与对话区并存，选完元素焦点回到输入框，附件胶囊立即可见。
       assert.ok(await panel.isVisible(), '选中元素后面板被关闭')
@@ -295,7 +295,7 @@ desktop('应用预览：自动识别、设备切换、点选元素、Edit 自动
       }
       await page.waitForTimeout(250)
       await panel2.getByRole('button', { name: '左右' }).click().catch(() => {})
-      await page.screenshot({ path: '/tmp/preview-shots/compare.png' }).catch(() => {})
+      await page.screenshot({ path: path.join(shots, 'preview-shots/compare.png') }).catch(() => {})
 
       // 界面里再试一次非白名单地址：错误提示出现，预览状态不被破坏。
       await address2.fill(`http://${blockedHost}/`)

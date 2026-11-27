@@ -153,7 +153,7 @@ fb2102('反馈2102#02：会话图快速连点两个节点，最终停在第二�
       let rises = 0
       for (let i = 1; i < after.length; i++) if (after[i] > after[i - 1] + 2) rises += 1
       assert.ok(rises <= 2, `快速连点后滚动方向出现 ${rises} 次回弹`)
-      await page.screenshot({ path: '/tmp/fix-2102a/after-02.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-2102a/after-02.png') })
     })
 
 desktop('反馈12#03/#05：子代理卡片定位子会话、层级不用子/孙、可跳转只读视图', async (page) => {
@@ -220,7 +220,7 @@ desktop('反馈1603#06：代理卡行尾不再有 ⋯，右键子代理行仍可
       const text = await menu.innerText()
       assert.match(text, /换模型重跑/, `右键菜单缺少换模型重跑：${text}`)
       assert.match(text, /交回主会话/, `右键菜单缺少交回主会话：${text}`)
-      const dir = '/tmp/fix-1603c'
+      const dir = path.join(shots, 'fix-1603c')
       mkdirSync(dir, { recursive: true })
       await page.screenshot({ path: `${dir}/06-agents-context-menu.png` })
       await page.keyboard.press('Escape')
@@ -1353,7 +1353,7 @@ desktop('反馈1110：会话图悬停的节点额外放大加外圈，同线其�
         info.hovered.bg,
         '悬停行与同线其他行的背景一致（同分支标题行不应一起高亮，反馈1603#05）',
       )
-      const dir = '/tmp/fix-1110'
+      const dir = path.join(shots, 'fix-1110')
       mkdirSync(dir, { recursive: true })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
       await page.waitForTimeout(150)
@@ -1420,7 +1420,7 @@ desktop('反馈1110：会话图所有运行中的会话都在最新轮显示运�
         assert.match(node.className, /running-dot/, `${node.session} 的运行标识没有复用 running-dot`)
         assert.equal(node.animation, 'tandem-breathe', `${node.session} 的运行动画不对：${node.animation}`)
       }
-      const dir = '/tmp/fix-1110'
+      const dir = path.join(shots, 'fix-1110')
       mkdirSync(dir, { recursive: true })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
       await page.waitForTimeout(150)
@@ -1462,7 +1462,7 @@ desktop('反馈1603#05：会话图悬停只高亮被悬停的那一行标题', a
         '同分支的其他标题行也被高亮了',
       )
       assert.ok(info.lines > 0, '悬停时整条泳道线的高亮消失了')
-      const dir = '/tmp/fix-1603b'
+      const dir = path.join(shots, 'fix-1603b')
       mkdirSync(dir, { recursive: true })
       await page.screenshot({ path: `${dir}/05-hover-row.png` })
     })
@@ -1509,7 +1509,7 @@ desktop('反馈1603#07：等待输入的会话最新轮有等待标记，运行�
       const tip = await page.locator('#tandem-tooltip').innerText()
       assert.equal(tip.trim(), '等待你的输入/审批', `等待标记 tooltip 不对：${tip.trim()}`)
       await page.mouse.move(4, 4)
-      const dir = '/tmp/fix-1603b'
+      const dir = path.join(shots, 'fix-1603b')
       mkdirSync(dir, { recursive: true })
       await page.screenshot({ path: `${dir}/07-waiting.png` })
 
@@ -1623,7 +1623,7 @@ desktop('反馈1603#08：分叉/主会话切换后子代理会话每次都能加
         await page.waitForTimeout(300)
       }
 
-      const dir = '/tmp/fix-1603b'
+      const dir = path.join(shots, 'fix-1603b')
       mkdirSync(dir, { recursive: true })
       await page.screenshot({ path: `${dir}/08-agent-loaded.png` })
     })
@@ -1891,7 +1891,7 @@ desktop('侧栏分叉并入原会话行、悬停拓扑图、右栏切分支', as
     })
 
 desktop('反馈2236#02：会话图方向按钮切换最新在上/下，刷新、全高视图与悬停拓扑跟随', async (page) => {
-      const fix2236Dir = '/tmp/fix-2236'
+      const fix2236Dir = path.join(shots, 'fix-2236')
       mkdirSync(fix2236Dir, { recursive: true })
       const cardIds = async () =>
         page

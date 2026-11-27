@@ -14,13 +14,13 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { createRunDir, installSignalCleanup, removeTree } from '../scripts/lib/tmp-run.mjs'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const HOST_ENTRY = path.join(ROOT, 'packages/server/dist/cli.js')
-const HOME = process.env.KBD_HOME ?? '/tmp/tandem-kbd'
+const HOME = process.env.KBD_HOME ? path.resolve(process.env.KBD_HOME) : createRunDir('tandem-kbd')
 const PORT = Number(process.env.KBD_PORT ?? 8271)
 const HOST_ID = 'kbd-host'
 const TOKEN = 'kbd-token-local'
@@ -459,8 +459,11 @@ async function main() {
     await sleep(300)
     if (!host.child.killed) host.child.kill('SIGKILL')
     mock.close()
+    removeTree(HOME)
   }
 }
+
+installSignalCleanup(() => removeTree(HOME))
 
 main().catch(async (err) => {
   console.error('\n键盘走查失败：', err.message)

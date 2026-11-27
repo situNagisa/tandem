@@ -2,8 +2,9 @@
 /**
  * 回归走查：把历次评审中标记「已修」的 P0/P1 交互整理成可重复执行的断言。
  *
- * 全程使用临时 Host（TANDEM_HOME=/tmp/tandem-reg-<随机>、随机端口）与假 OpenAI 兼容端点；
- * 不读真实 Key、不碰 ~/.tandem。成功退出码 0，任一断言失败退出码 1 并保留临时目录与截图。
+ * 全程使用临时 Host（TANDEM_HOME 在 os.tmpdir() 下的 tandem-reg-<随机>、随机端口）与假 OpenAI 兼容端点；
+ * 不读真实 Key、不碰 ~/.tandem。成功或中断时删掉本次运行的整个临时目录；
+ * 任一断言失败退出码 1，只保留截图目录并打印位置，下一次运行开始时清掉它。
  *
  * 用例按功能拆在 e2e/regression/<功能>.mjs，公共夹具与页面助手在 e2e/regression/lib/；
  * 源码路径到功能文件的映射见 e2e/regression/map.mjs。
@@ -18,12 +19,12 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
 import { DESKTOP, MOBILE, ROOT, SMALL, listen, sleep } from './regression/lib/common.mjs'
+import { clearRetained, createRunDir, installSignalCleanup, removeTree, retain } from '../scripts/lib/tmp-run.mjs'
 import { createMockProvider } from './regression/lib/mock-provider.mjs'
 import {
   api,
@@ -99,7 +100,8 @@ async function main() {
     }
   }
 
-  const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-reg-'))
+  clearRetained('tandem-reg-shots')
+  const home = createRunDir('tandem-reg')
   const wsHome = path.join(home, 'tandem')
   const configDir = path.join(wsHome, 'local-host')
   const repo = path.join(home, 'repo')
@@ -162,6 +164,32 @@ async function main() {
   let host
   const failures = []
   let passed = 0
+
+  let cleaned = null
+  const cleanup = (keepShots) => {
+    if (cleaned) return cleaned
+    cleaned = (async () => {
+      await browser?.close().catch(() => {})
+      if (host && !host.child.killed) host.child.kill('SIGTERM')
+      if (host) {
+        await Promise.race([
+          new Promise((resolve) => host.child.once('exit', resolve)),
+          sleep(3000).then(() => host.child.kill('SIGKILL')),
+        ])
+      }
+      await new Promise((resolve) => provider.close(resolve))
+      await previewApp?.close().catch(() => {})
+      if (keepShots) {
+        const kept = retain('tandem-reg-shots', shots)
+        removeTree(home)
+        console.error(`regression: 失败截图保留在 ${kept}（下一次运行开始时清掉）`)
+      } else {
+        removeTree(home)
+      }
+    })()
+    return cleaned
+  }
+  installSignalCleanup(() => cleanup(false))
 
   try {
     seedRepo(repo)
@@ -450,7 +478,7 @@ async function main() {
     const fbAdjustMobile = (name, fn) =>
       checks.push({ name, viewport: 'mobile', context: 'fb-adjust-mobile', fn })
 
-    const pageHelpers = createPageHelpers({ appUrl, today, base, token })
+    const pageHelpers = createPageHelpers({ appUrl, today, base, token, shots })
     const ctx = {
       ...pageHelpers,
       desktop,
@@ -661,21 +689,7 @@ async function main() {
     console.error(host?.logs() ?? '')
     process.exitCode = 1
   } finally {
-    await browser?.close().catch(() => {})
-    if (host && !host.child.killed) host.child.kill('SIGTERM')
-    if (host) {
-      await Promise.race([
-        new Promise((resolve) => host.child.once('exit', resolve)),
-        sleep(3000).then(() => host.child.kill('SIGKILL')),
-      ])
-    }
-    await new Promise((resolve) => provider.close(resolve))
-    await previewApp?.close().catch(() => {})
-    if (process.exitCode === 1) {
-      console.error(`regression: 临时目录保留在 ${home}（截图在 ${shots}）`)
-    } else {
-      rmSync(home, { recursive: true, force: true })
-    }
+    await cleanup(process.exitCode === 1)
   }
 }
 

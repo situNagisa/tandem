@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
+const WITH_TMP = path.join(ROOT, 'scripts/with-tmp.mjs')
 const args = new Set(process.argv.slice(2))
 const skipSmoke = args.has('--skip-smoke')
 const skipRegression = args.has('--skip-regression')
@@ -116,12 +117,18 @@ for (const step of steps) {
   }
   console.log(`\n=== check: ${step.name} ===`)
   const started = Date.now()
-  const child = spawnSync(step.command, step.args, {
-    cwd: ROOT,
-    stdio: 'inherit',
-    env: process.env,
-    shell: process.platform === 'win32',
-  })
+  // 单测 / 冒烟 / 回归 / 发布检查统一套临时目录包装，跑完删掉本次运行建的东西。
+  const tmpWrapped = ['test', 'smoke', 'regression', 'release'].includes(step.name)
+  const child = spawnSync(
+    tmpWrapped ? process.execPath : step.command,
+    tmpWrapped ? [WITH_TMP, step.command, ...step.args] : step.args,
+    {
+      cwd: ROOT,
+      stdio: 'inherit',
+      env: process.env,
+      shell: process.platform === 'win32',
+    },
+  )
   const ms = Date.now() - started
   const ok = child.status === 0
   results.push({ name: step.name, status: ok ? 'pass' : 'fail', ms })

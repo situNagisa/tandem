@@ -97,7 +97,7 @@ export function register(checks, ctx) {
   } = ctx
 
 desktop('输入框：token 估算、切换确认与分工取向合并（反馈8#01 #03 #05 #08 #09 #11 / 10#02 / 2009#01）', async (page) => {
-      mkdirSync('/tmp/fb8-after', { recursive: true })
+      mkdirSync(path.join(shots, 'fb8-after'), { recursive: true })
       const session = await api(base, token, '/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -129,7 +129,7 @@ desktop('输入框：token 估算、切换确认与分工取向合并（反馈8#
       }
       const modelMenu = await openModel()
       const modelMenuText = await modelMenu.innerText()
-      await page.screenshot({ path: '/tmp/fb8-after/03.png' })
+      await page.screenshot({ path: path.join(shots, 'fb8-after/03.png') })
       for (const label of ['分工', '取向']) {
         assert.ok(modelMenuText.includes(label), `模型菜单缺少「${label}」：${modelMenuText}`)
       }
@@ -152,9 +152,9 @@ desktop('输入框：token 估算、切换确认与分工取向合并（反馈8#
         separatorIndex > biasIndex && (effortIndex < 0 || separatorIndex < effortIndex),
         `分工/取向下没有分隔线：${JSON.stringify(footerOrder)}`,
       )
-      mkdirSync('/tmp/fix-1724', { recursive: true })
+      mkdirSync(path.join(shots, 'fix-1724'), { recursive: true })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/fix-1724/1724-02-model-menu-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-1724/1724-02-model-menu-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
       await modelMenu.getByRole('menuitem', { name: /^分工/ }).hover()
       const delegationMenu = page.locator('[role="menu"][aria-label="分工"]').first()
@@ -163,7 +163,7 @@ desktop('输入框：token 估算、切换确认与分工取向合并（反馈8#
       for (const label of ['关闭', '适度', '积极']) {
         assert.ok(delegationText.includes(label), `分工缺少「${label}」：${delegationText}`)
       }
-      await page.screenshot({ path: '/tmp/fb8-after/09.png' })
+      await page.screenshot({ path: path.join(shots, 'fb8-after/09.png') })
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
 
@@ -175,7 +175,7 @@ desktop('输入框：token 估算、切换确认与分工取向合并（反馈8#
       for (const label of ['关闭', '省钱', '均衡', '质量优先']) {
         assert.ok(biasText.includes(label), `取向缺少「${label}」：${biasText}`)
       }
-      await page.screenshot({ path: '/tmp/fb8-after/01.png' })
+      await page.screenshot({ path: path.join(shots, 'fb8-after/01.png') })
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
 
@@ -199,7 +199,7 @@ desktop('输入框：token 估算、切换确认与分工取向合并（反馈8#
       )
       const tokenText = await tokenChip.innerText()
       assert.match(tokenText, /发送后 ~\d+%|发送后 ~<1%/, `发送后上下文百分比缺失：${tokenText}`)
-      await page.screenshot({ path: '/tmp/fb8-after/05.png' })
+      await page.screenshot({ path: path.join(shots, 'fb8-after/05.png') })
 
       // 反馈10#02：模型菜单不显示常驻缓存提示；真正切换模型/账号/分组时弹确认框；取消不改变当前模型。
       await api(base, token, `/api/sessions/${session.id}`, {
@@ -229,7 +229,7 @@ desktop('输入框：token 估算、切换确认与分工取向合并（反馈8#
       assert.match(switchText, /下一轮按完整上下文计费/, `切换确认缺少计费说明：${switchText}`)
       assert.match(switchText, /约 ~[\d.]+k? tok/, `切换确认缺少 token 估算：${switchText}`)
       assert.doesNotMatch(switchText, /不再提示/, '切换确认仍有「不再提示」')
-      await page.screenshot({ path: '/tmp/fb10-after/02.png' })
+      await page.screenshot({ path: path.join(shots, 'fb10-after/02.png') })
       await switchDialog.getByRole('button', { name: '取消' }).click()
       await page.waitForTimeout(200)
       await waitModelReady(page)
@@ -264,11 +264,11 @@ desktop('输入框：token 估算、切换确认与分工取向合并（反馈8#
       const tip = page.locator('#tandem-tooltip[data-open]')
       await tip.waitFor({ timeout: 5_000 })
       assert.match(await tip.innerText(), /思考强度 低/, '模型芯片 tooltip 缺少思考强度档位')
-      await page.screenshot({ path: '/tmp/fb8-after/11-chip.png' })
+      await page.screenshot({ path: path.join(shots, 'fb8-after/11-chip.png') })
     })
 
 desktop('输入框 Markdown 实时预览：光标外隐藏标记、代码块整块渲染、Enter 续号与原始内容发送（反馈8#02 / 1323#05）', async (page) => {
-      mkdirSync('/tmp/md-cm', { recursive: true })
+      mkdirSync(path.join(shots, 'md-cm'), { recursive: true })
       const mdSession = await api(base, token, '/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -473,15 +473,15 @@ desktop('输入框 Markdown 实时预览：光标外隐藏标记、代码块整�
 
       // 深/浅主题截图：标题/列表渲染、代码块卡片与光标行源码。
       await input.fill('# 标题\n\n- 列表项\n\n```ts\nconst x = 1\n```\n\n正文 **粗体**')
-      await page.screenshot({ path: '/tmp/md-cm/composer-light.png' })
+      await page.screenshot({ path: path.join(shots, 'md-cm/composer-light.png') })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/md-cm/composer-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'md-cm/composer-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
       await input.fill('')
     })
 
 desktop('用户气泡完整渲染 Markdown：标题降级、列表、代码块与源码编辑（Markdown 实时预览）', async (page) => {
-      mkdirSync('/tmp/md-cm', { recursive: true })
+      mkdirSync(path.join(shots, 'md-cm'), { recursive: true })
       const bubbleSession = await api(base, token, '/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -556,17 +556,17 @@ desktop('用户气泡完整渲染 Markdown：标题降级、列表、代码块�
       await editor.waitFor({ timeout: 5_000 })
       assert.equal(await editor.inputValue(), source, '编辑用户消息时没有回到 Markdown 源码')
       await page.getByRole('button', { name: '取消', exact: true }).last().click()
-      await page.screenshot({ path: '/tmp/md-cm/user-bubble-light.png' })
+      await page.screenshot({ path: path.join(shots, 'md-cm/user-bubble-light.png') })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/md-cm/user-bubble-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'md-cm/user-bubble-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
 
       // 助手正文对照：同一套 Markdown 排版。
       await openSession(page, 'codeblock')
       await page.waitForTimeout(400)
-      await page.screenshot({ path: '/tmp/md-cm/assistant-light.png' })
+      await page.screenshot({ path: path.join(shots, 'md-cm/assistant-light.png') })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/md-cm/assistant-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'md-cm/assistant-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
     })
 
@@ -625,14 +625,14 @@ desktop('用户消息单换行按换行显示、发送原文不变（反馈1724#
       }))
       assert.ok(rendered.br >= 1, '新发送的用户消息没有按换行显示')
       assert.match(rendered.text, /单行甲\n单行乙/, `新气泡换行不正确：${rendered.text}`)
-      mkdirSync('/tmp/fix-1724', { recursive: true })
+      mkdirSync(path.join(shots, 'fix-1724'), { recursive: true })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/fix-1724/1724-05-user-newline-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-1724/1724-05-user-newline-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
     })
 
 desktop('输入框 @ 选文件与文件夹：文件夹可进入、路径标记只显示名字、发送仍是完整路径（反馈2102#07）', async (page) => {
-      mkdirSync('/tmp/fix-1323b', { recursive: true })
+      mkdirSync(path.join(shots, 'fix-1323b'), { recursive: true })
       const atSession = await api(base, token, '/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -722,9 +722,9 @@ desktop('输入框 @ 选文件与文件夹：文件夹可进入、路径标记�
       await menu.getByText('hello.ts', { exact: false }).first().waitFor()
       await input.press('Enter')
       await waitCaret(13)
-      await page.screenshot({ path: '/tmp/fix-1323b/2102-light.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-1323b/2102-light.png') })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/fix-1323b/2102-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-1323b/2102-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
 
       const before = await messageCount()
@@ -951,7 +951,7 @@ fb2102('反馈2102#06：新会话发送后直接进入会话并显示用户消�
       await page.locator('button[aria-label="发送消息"]').click()
       await page.waitForTimeout(300)
       // 创建请求仍在途（已放慢）：此时应已显示占位会话与用户消息。
-      await page.screenshot({ path: '/tmp/fix-2102a/after-06.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-2102a/after-06.png') })
       await page.waitForFunction(() => window.location.hash.includes('/s/'), null, { timeout: 10_000 })
       await page.waitForTimeout(300)
       const result = await page.evaluate(() => {
@@ -1533,9 +1533,9 @@ desktop('分支弹层只有一个分支时高度紧凑（反馈1724#01）', asyn
       assert.ok(info.height < 170, `只有一个分支时弹层仍然很高：${info.height}px`)
       assert.equal(info.overflowY, 'auto', '分支列表没有滚动容器')
       assert.match(info.bodyMaxHeight, /260px/, `分支列表缺少高度上限：${info.bodyMaxHeight}`)
-      mkdirSync('/tmp/fix-1724', { recursive: true })
+      mkdirSync(path.join(shots, 'fix-1724'), { recursive: true })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/fix-1724/1724-01-branch-menu-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-1724/1724-01-branch-menu-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
       await page.keyboard.press('Escape')
     })
@@ -1561,7 +1561,7 @@ desktop('反馈2236#01：主机/文件夹/分支下拉共用同一个 ui/Menu（
         ['打开文件夹…'],
         ['新建分支…'],
       ]
-      const fix2236Dir = '/tmp/fix-2236'
+      const fix2236Dir = path.join(shots, 'fix-2236')
       mkdirSync(fix2236Dir, { recursive: true })
       const shots = []
       const panels = []

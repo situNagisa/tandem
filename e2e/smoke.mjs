@@ -2,18 +2,19 @@
 /**
  * 端到端冒烟：临时工作站 + 假 OpenAI 兼容端点 + Playwright。
  * 覆盖：调试账号自动登录 → 本机主机自动加入 → 新建会话 → 流式回复 → Bash 工具审批 → 设置全部页签无 console error。
- * 不读真实 Key、不碰 ~/.tandem：HOME 与 TANDEM_HOME 都指向 /tmp 临时目录。
+ * 不读真实 Key、不碰 ~/.tandem：HOME 与 TANDEM_HOME 都指向 os.tmpdir() 下的临时目录。
+ * 成功或中断时删掉本次运行的整个临时目录；失败时只保留截图目录并打印位置，下一次运行开始时清掉。
  *
  * 前置：npm run build（check.mjs 会先构建）。
  * 用法：npm run smoke
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
-import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { chromium } from 'playwright'
+import { clearRetained, createRunDir, installSignalCleanup, removeTree, retain } from '../scripts/lib/tmp-run.mjs'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const HOST_ENTRY = path.join(ROOT, 'packages/server/dist/cli.js')
@@ -185,12 +186,37 @@ async function api(base, token, pathname, init = {}) {
 }
 
 async function main() {
-  const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-smoke-'))
+  clearRetained('tandem-smoke-shots')
+  const home = createRunDir('tandem-smoke')
+  const failureShots = path.join(home, 'failure-shots')
   const { server: mockServer, seen } = createMockProvider()
   const mockPort = await listen(mockServer)
   const host = startWorkstation({ home })
   let browser
   let page
+
+  let cleaned = null
+  const cleanup = (keepShots) => {
+    if (cleaned) return cleaned
+    cleaned = (async () => {
+      await browser?.close().catch(() => {})
+      if (!host.child.killed) host.child.kill('SIGTERM')
+      await Promise.race([
+        new Promise((resolve) => host.child.once('exit', resolve)),
+        sleep(3000).then(() => host.child.kill('SIGKILL')),
+      ])
+      await new Promise((resolve) => mockServer.close(resolve))
+      if (keepShots && existsSync(failureShots)) {
+        const kept = retain('tandem-smoke-shots', failureShots)
+        removeTree(home)
+        console.error(`smoke: 失败截图保留在 ${kept}（下一次运行开始时清掉）`)
+      } else {
+        removeTree(home)
+      }
+    })()
+    return cleaned
+  }
+  installSignalCleanup(() => cleanup(false))
 
   try {
     const hostPort = await host.ready
@@ -279,21 +305,14 @@ async function main() {
   } catch (error) {
     console.error(`smoke: 失败\n${error instanceof Error ? error.stack : error}`)
     if (browser) {
-      await page?.screenshot({ path: path.join(home, 'smoke-failure.png') }).catch(() => {})
+      mkdirSync(failureShots, { recursive: true })
+      await page?.screenshot({ path: path.join(failureShots, 'smoke-failure.png') }).catch(() => {})
     }
-    console.error(`smoke: 临时目录 ${home}（失败截图可能在其中）`)
     console.error(host.logs())
     process.exitCode = 1
     return
   } finally {
-    await browser?.close().catch(() => {})
-    if (!host.child.killed) host.child.kill('SIGTERM')
-    await Promise.race([
-      new Promise((resolve) => host.child.once('exit', resolve)),
-      sleep(3000).then(() => host.child.kill('SIGKILL')),
-    ])
-    await new Promise((resolve) => mockServer.close(resolve))
-    if (process.exitCode !== 1) rmSync(home, { recursive: true, force: true })
+    await cleanup(process.exitCode === 1)
   }
 }
 

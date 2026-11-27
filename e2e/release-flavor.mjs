@@ -5,7 +5,7 @@
  * 命令面板搜不到、/api/demo 路由不存在、关于页显示发布版。
  *
  * 前置：node scripts/build-flavor.mjs release
- * 使用临时工作站（TANDEM_HOME=/tmp/...），不碰 ~/.tandem。
+ * 使用临时工作站（TANDEM_HOME 在 os.tmpdir() 下），不碰 ~/.tandem。
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { installSignalCleanup, removeTree } from '../scripts/lib/tmp-run.mjs'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const HOST_ENTRY = path.join(ROOT, 'packages/server/dist/cli.js')
@@ -64,6 +65,7 @@ function startWorkstation({ home }) {
 
 async function main() {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-release-'))
+  installSignalCleanup(() => removeTree(home))
   const host = startWorkstation({ home })
   let browser
   try {

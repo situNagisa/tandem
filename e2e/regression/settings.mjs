@@ -539,7 +539,7 @@ fb2102('反馈2102#03：设置弹窗打开时，背景滚动条不压在弹窗�
         const own = await probe('y')
         assert.ok(own?.own, `弹窗自己的滚动条被遮挡：命中 ${own?.tag}.${own?.cls}`)
       }
-      await page.screenshot({ path: '/tmp/fix-2102a/after-03.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-2102a/after-03.png') })
       await dialog.locator('button[aria-label="关闭"]').first().click().catch(() => page.keyboard.press('Escape'))
     })
 

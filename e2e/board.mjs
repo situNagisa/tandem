@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * 任务看板端到端：临时 Host（TANDEM_HOME=/tmp/tandem-board，端口 8321）+ 本地 mock provider（OpenAI 兼容 SSE，
- * 按提示词里的指令返回不同结果：写文件 / 慢 / 失败 / 要审批的命令 / 高花费）+ /tmp 下的 git 仓库。
+ * 任务看板端到端：临时 Host（TANDEM_HOME 在 os.tmpdir() 下的 tandem-board-<随机>，端口 8321）+ 本地 mock provider（OpenAI 兼容 SSE，
+ * 按提示词里的指令返回不同结果：写文件 / 慢 / 失败 / 要审批的命令 / 高花费）+ 同一临时根目录下的 git 仓库。
  * 覆盖：依赖顺序、并发上限、审批门、worktree 合入依赖与按序合并、冲突、失败重试、预算上限、工具审批、
  * 收件箱 board 事件、Host 重启续跑。不读真实 Key、不连公网。
  *
@@ -12,14 +12,18 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { createRunDir, installSignalCleanup, removeTree } from '../scripts/lib/tmp-run.mjs'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const HOST_ENTRY = path.join(ROOT, 'packages/server/dist/cli.js')
-const HOME = '/tmp/tandem-board'
-const REPO = '/tmp/board-repo'
+const RUN = createRunDir('tandem-board')
+const HOME = path.join(RUN, 'tandem-board')
+const HOST_HOME = path.join(RUN, 'home')
+const REPO = path.join(RUN, 'board-repo')
 const PORT = 8321
 const TOKEN = 'board-e2e-token'
 const KEEP = process.argv.includes('--keep')
+if (!KEEP) installSignalCleanup(() => removeTree(RUN))
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // ---------- mock provider ----------
@@ -153,7 +157,7 @@ function startHost() {
     cwd: ROOT,
     env: {
       ...process.env,
-      HOME: `${HOME}-home`,
+      HOME: HOST_HOME,
       TANDEM_HOME: HOME,
       TANDEM_DEBUG_ACCOUNT: '0',
       TANDEM_BOARD_RETRY_MS: '600',
@@ -417,9 +421,9 @@ async function main() {
         setTimeout(resolve, 5000)
       })
       mock.close()
-      for (const dir of [HOME, `${HOME}-home`, REPO]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      removeTree(RUN)
     } else {
-      console.log(`保留：Host http://127.0.0.1:${PORT}/?token=${TOKEN} ，mock 端口 ${mockPort}（Ctrl+C 结束）`)
+      console.log(`保留：Host http://127.0.0.1:${PORT}/?token=${TOKEN} ，mock 端口 ${mockPort}；临时目录 ${RUN}（Ctrl+C 结束）`)
       await new Promise(() => {})
     }
   }

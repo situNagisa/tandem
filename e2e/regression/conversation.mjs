@@ -462,7 +462,7 @@ desktop('轮次大纲滚轮只预览、点击未加载轮能定位（反馈10#01
       assert.equal(await page.locator('.msg-jump-hit').count(), 0, '跳转后消息仍被高亮')
       const jumped = await read()
       assert.match(jumped.count, new RegExp(`第 ${row.pos} / 320 轮`), '点击大纲后没有定位到目标轮')
-      await page.screenshot({ path: '/tmp/fb10-after/01.png' })
+      await page.screenshot({ path: path.join(shots, 'fb10-after/01.png') })
     })
 
 desktop('占位条标注未加载轮次并可分段加载（反馈11#05 R40）', async (page) => {
@@ -488,7 +488,7 @@ desktop('占位条标注未加载轮次并可分段加载（反馈11#05 R40）',
         () => document.querySelector('.msg-row[data-message-id]')?.dataset.messageId ?? '',
       )
       assert.equal(firstId, 'hu1', `加载前 10 轮后首条不是 hu1（${firstId}）`)
-      await page.screenshot({ path: '/tmp/fb11-after/05-band.png' })
+      await page.screenshot({ path: path.join(shots, 'fb11-after/05-band.png') })
     })
 
 desktop('固定轮次滚到底部仍挂载、中间占位条可加载（反馈11#05 R40）', async (page) => {
@@ -570,7 +570,7 @@ desktop('固定轮次滚到底部仍挂载、中间占位条可加载（反馈11
       assert.equal(Math.round(height), 40, `占位条高度 ${height}px，不是固定 40px`)
       await mountedGap.getByRole('button', { name: '显示' }).click()
       await page.locator('[data-turn-id="hu6"]').waitFor({ state: 'attached', timeout: 10_000 })
-      await page.screenshot({ path: '/tmp/fb11-after/05.png' })
+      await page.screenshot({ path: path.join(shots, 'fb11-after/05.png') })
     })
 
 desktop('大纲标识未加载轮次并可点击跳转（反馈11#05 R40）', async (page) => {
@@ -644,7 +644,7 @@ desktop('大纲标识未加载轮次并可点击跳转（反馈11#05 R40）', as
       )
       assert.equal(await page.locator('.msg-jump-hit').count(), 0, '跳转到未加载轮后消息仍被高亮')
       assert.ok(row, '点击未加载轮没有跳转到位')
-      await page.screenshot({ path: '/tmp/fb11-after/05-rail.png' })
+      await page.screenshot({ path: path.join(shots, 'fb11-after/05-rail.png') })
     })
 
 desktop('跳转统一：会话图与轮次大纲调用同一个实现（反馈0220#03）', async (page) => {
@@ -705,7 +705,7 @@ desktop('跳转统一：会话图与轮次大纲调用同一个实现（反馈02
       await page.waitForTimeout(900)
       log = await page.evaluate(() => window.__jumpLog)
       assert.equal(log.length, 2, '大纲跳转后仍在反复派发事件')
-      await page.screenshot({ path: '/tmp/jump-0220/reg-unified.png' })
+      await page.screenshot({ path: path.join(shots, 'jump-0220/reg-unified.png') })
     })
 
 desktop('跳转有动画：点击后 scrollTop 在 ≥3 帧内逐步变化（反馈1110）', async (page) => {
@@ -742,7 +742,7 @@ desktop('跳转有动画：点击后 scrollTop 在 ≥3 帧内逐步变化（反
       const biggest = Math.max(...steps.map(Math.abs))
       assert.ok(biggest < total, `跳转在一帧内完成了全部 ${total}px 位移，没有动画`)
       // 动画中间帧截图（深/浅）：再点一次，在弹簧滑入途中取帧。
-      const dir = '/tmp/fix-1110'
+      const dir = path.join(shots, 'fix-1110')
       mkdirSync(dir, { recursive: true })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
       await nodes.nth(Math.max(0, Math.floor(count * 0.7))).click()
@@ -753,7 +753,7 @@ desktop('跳转有动画：点击后 scrollTop 在 ≥3 帧内逐步变化（反
       await nodes.nth(Math.max(0, Math.floor(count * 0.15))).click()
       await page.waitForTimeout(90)
       await page.screenshot({ path: `${dir}/jump-anim-mid-light.png` })
-      await page.screenshot({ path: '/tmp/jump-0220/reg-anim.png' })
+      await page.screenshot({ path: path.join(shots, 'jump-0220/reg-anim.png') })
     })
 
 desktop('跳转动画结束后不再写 scrollTop、之后滚轮不被拉回（反馈0220#03 R68）', async (page) => {
@@ -799,7 +799,7 @@ desktop('跳转动画结束后不再写 scrollTop、之后滚轮不被拉回（�
       let pulledBack = 0
       for (let i = 1; i < after.length; i++) if (after[i] > after[i - 1] + 3) pulledBack += 1
       assert.equal(pulledBack, 0, `用户滚轮后视口被拉回 ${pulledBack} 次（跳转的定时补正仍在执行）`)
-      await page.screenshot({ path: '/tmp/jump-0220/reg-wheel.png' })
+      await page.screenshot({ path: path.join(shots, 'jump-0220/reg-wheel.png') })
     })
 
 desktop('大纲未加载轮标注、点击只取该片段（反馈0220#03 R40）', async (page) => {
@@ -875,7 +875,7 @@ desktop('大纲未加载轮标注、点击只取该片段（反馈0220#03 R40）
         new RegExp(`第 ${row.no} / 320 轮`),
         '点击未加载轮后大纲没有定位到该轮',
       )
-      await page.screenshot({ path: '/tmp/jump-0220/reg-unloaded-rail.png' })
+      await page.screenshot({ path: path.join(shots, 'jump-0220/reg-unloaded-rail.png') })
     })
 
 desktop('固定轮次初次打开、滚动、跳转后始终挂载（反馈0220#03 R40）', async (page) => {
@@ -931,7 +931,7 @@ desktop('固定轮次初次打开、滚动、跳转后始终挂载（反馈0220#
         1,
         '跳转后固定的第 5 轮不在了',
       )
-      await page.screenshot({ path: '/tmp/jump-0220/reg-pinned.png' })
+      await page.screenshot({ path: path.join(shots, 'jump-0220/reg-pinned.png') })
     })
 
 desktop('轮次大纲悬停显示该轮用量、全文可读（#01 R15）', async (page) => {
@@ -1239,7 +1239,7 @@ desktop('警告与状态色饱和、对比度达标（反馈13#03）', async (pa
     })
 
 desktop('反馈0220#05：一轮内只有最后一条回复保留操作行', async (page) => {
-      const outDir = '/tmp/fix-0220c/regression'
+      const outDir = path.join(shots, 'fix-0220c/regression')
       mkdirSync(outDir, { recursive: true })
       await openSession(page, 'trail')
       await page.evaluate(() => document.documentElement.classList.add('dark'))
@@ -1485,9 +1485,9 @@ desktop('反馈16#02：代码块有文字且落在可见区域、表格不缺列
       }
 
       // 存档整页与消息列截图，便于对照反馈里的元素截图。
-      mkdirSync('/tmp/fb16-after', { recursive: true })
-      await page.screenshot({ path: '/tmp/fb16-after/regression-codeblock.png' })
-      await row.screenshot({ path: '/tmp/fb16-after/regression-codeblock-row.png' })
+      mkdirSync(path.join(shots, 'fb16-after'), { recursive: true })
+      await page.screenshot({ path: path.join(shots, 'fb16-after/regression-codeblock.png') })
+      await row.screenshot({ path: path.join(shots, 'fb16-after/regression-codeblock-row.png') })
     })
 
 desktop('反馈1919#07：流式输出时在底部自动跟随，上滚后停止，回到底部后恢复', async (page) => {
@@ -1584,7 +1584,7 @@ fb2102('反馈2102#01：切换会话时主区不闪：旧会话画面保留到�
         return { gaps: window.__fb01.gaps, samples: window.__fb01.samples, skeleton: window.__fb01.skeleton }
       })
       assert.ok(state.samples > 0, '切换期间没有采样到主区')
-      await page.screenshot({ path: '/tmp/fix-2102a/after-01.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-2102a/after-01.png') })
       assert.equal(
         state.gaps,
         0,
@@ -1668,7 +1668,7 @@ desktop('反馈1601#02：来回切换会话，消息区与右栏从新会话首�
         window.__fb1601.on = false
         return window.__fb1601.frames
       })
-      if (process.env.FB1601_DEBUG) writeFileSync('/tmp/fix-1601a/frames-1601.json', JSON.stringify(frames, null, 1))
+      if (process.env.FB1601_DEBUG) writeFileSync(path.join(shots, 'fix-1601a/frames-1601.json'), JSON.stringify(frames, null, 1))
       assert.ok(frames.length > 30, `切换期间采样帧太少：${frames.length}`)
       // 任何一帧都不能把主区清空、显示骨架，或让右栏出现骨架。
       const blank = frames.filter((f) => f.rows === 0 || f.skeleton > 0 || f.panelSkeleton > 0)
@@ -1766,7 +1766,7 @@ desktop('反馈16#10：等首个 token / 工具运行时显示 spinner 与已运
       await activity.waitFor({ state: 'detached', timeout: 20_000 })
       await page.locator('[data-tool-elapsed]').first().waitFor({ state: 'detached', timeout: 10_000 })
       assert.equal(await page.locator('[data-turn-activity]').count(), 0, '回合结束后活动行仍在')
-      await page.screenshot({ path: '/tmp/fb16-after/regression-activity.png' }).catch(() => {})
+      await page.screenshot({ path: path.join(shots, 'fb16-after/regression-activity.png') }).catch(() => {})
     })
 
 desktop('反馈16#11：运行中 Enter 发出的插队消息送达后留在所在轮次里', async (page) => {
@@ -1842,8 +1842,8 @@ desktop('反馈16#01：用量行默认隐藏、悬停显示、左缘一致、时
       await page.waitForTimeout(900)
       const tip = await page.locator('[role="tooltip"]').last().innerText().catch(() => '')
       assert.match(tip, /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/, `时间 tooltip 没有完整日期时间：${tip}`)
-      mkdirSync('/tmp/fb16-after', { recursive: true })
-      await page.locator('[data-message-id="r16a3"]').screenshot({ path: '/tmp/fb16-after/regression-usage-hover.png' })
+      mkdirSync(path.join(shots, 'fb16-after'), { recursive: true })
+      await page.locator('[data-message-id="r16a3"]').screenshot({ path: path.join(shots, 'fb16-after/regression-usage-hover.png') })
     })
 
 desktop('反馈12#02：自动换行时行号与代码逐行对齐、工具条不压内容', async (page) => {
@@ -1938,9 +1938,9 @@ desktop('用量卡悬停显示按模型的金额明细与差额（反馈1724#06�
       assert.match(text, /\$0\.113/, `差额金额不对：${text}`)
       assert.match(text, /合计[\s\S]*\$0\.12/, `合计与总量不一致：${text}`)
       assert.match(text, /历史不重算/, '缺少历史金额不重算的说明')
-      mkdirSync('/tmp/fix-1724', { recursive: true })
+      mkdirSync(path.join(shots, 'fix-1724'), { recursive: true })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/fix-1724/1724-06-usage-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-1724/1724-06-usage-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
     })
 
@@ -2299,7 +2299,7 @@ desktop('轮次固定：命中区 ≥24px、一个视图两用（Alt/点击只�
     })
 
 desktop('反馈0220#04：只为明确的文件引用生成链接（R06）', async (page) => {
-      const outDir = '/tmp/fix-0220c/regression'
+      const outDir = path.join(shots, 'fix-0220c/regression')
       mkdirSync(outDir, { recursive: true })
       await openSession(page, 'links2')
       await page.evaluate(() => document.documentElement.classList.add('dark'))
@@ -2501,7 +2501,7 @@ desktop('编辑消息保持气泡宽度并随内容自适应（反馈11#07 R45�
       await page.waitForTimeout(150)
       const height = await editor.evaluate((el) => el.getBoundingClientRect().height)
       assert.ok(height > oneLine + 20, `编辑框高度没有随内容增长：${oneLine} → ${height}`)
-      await page.screenshot({ path: '/tmp/fb11-after/07.png' })
+      await page.screenshot({ path: path.join(shots, 'fb11-after/07.png') })
       await page.keyboard.press('Escape')
       await editor.waitFor({ state: 'hidden', timeout: 5_000 })
       const restored = await row.evaluate((el) => {
@@ -2536,7 +2536,7 @@ desktop('回退对话框精简为单行引用/单选/一行警告（反馈11#08 
       const warning = dialog.locator('.text-warning').last()
       const w = await warning.boundingBox()
       assert.ok(w && w.height <= 32, `警告占到 ${w?.height}px，不是一行`)
-      await page.screenshot({ path: '/tmp/fb11-after/08.png' })
+      await page.screenshot({ path: path.join(shots, 'fb11-after/08.png') })
     })
 
 desktop('工具行调高且工具-only 行收紧空白（反馈11#04 R47）', async (page) => {
@@ -2555,7 +2555,7 @@ desktop('工具行调高且工具-only 行收紧空白（反馈11#04 R47）', as
         return value
       })
       assert.ok(margin < 0, `工具-only 行没有收紧上下间距（${margin}px）`)
-      await page.screenshot({ path: '/tmp/fb11-after/04.png' })
+      await page.screenshot({ path: path.join(shots, 'fb11-after/04.png') })
 
       const dialog = await openSettings(page, '外观', 'desktop')
       const preview = dialog.locator('[data-setting-id="appearance.theme"] button').first()
@@ -2575,7 +2575,7 @@ desktop('会话信息面板不再提供删除会话（反馈11#02 R05）', async
       const panel = page.locator('aside').filter({ has: page.locator('[data-group]') }).first()
       await panel.waitFor({ state: 'visible', timeout: 10_000 })
       assert.equal(await panel.getByText('删除会话', { exact: true }).count(), 0, '会话信息面板仍有删除会话')
-      await page.screenshot({ path: '/tmp/fb11-after/02.png' })
+      await page.screenshot({ path: path.join(shots, 'fb11-after/02.png') })
       const row = page.locator('[data-session-id="long"]').first()
       await row.hover()
       await row.getByRole('button', { name: '会话操作' }).click()
@@ -3476,9 +3476,9 @@ desktop('公式渲染：行内与块级用 KaTeX、代码里的 $ 保持源码�
       assert.equal(info.preKatex, false, '代码块里也渲染了公式')
       assert.ok(info.inlineCode.some((text) => text.includes('$HOME')), '行内代码里的 $ 被当成公式')
       assert.equal(info.rawTexVisible, false, '公式仍然显示 TeX 源码')
-      mkdirSync('/tmp/fix-1724', { recursive: true })
+      mkdirSync(path.join(shots, 'fix-1724'), { recursive: true })
       await page.evaluate(() => document.documentElement.classList.add('dark'))
-      await page.screenshot({ path: '/tmp/fix-1724/1724-04-math-dark.png' })
+      await page.screenshot({ path: path.join(shots, 'fix-1724/1724-04-math-dark.png') })
       await page.evaluate(() => document.documentElement.classList.remove('dark'))
     })
 

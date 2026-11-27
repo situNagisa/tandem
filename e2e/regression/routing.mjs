@@ -299,7 +299,7 @@ desktop('自动模型路由：简单快速、困难强力、失败升级、连�
     })
 
 desktop('分工路由：取向关闭不注入取向段、分工关闭零派发、取向省钱整单交执行者、分工积极协作、确认卡与学到的偏好', async (page) => {
-        const shotsDir = '/tmp/route2-shots'
+        const shotsDir = path.join(shots, 'route2-shots')
         mkdirSync(shotsDir, { recursive: true })
         const divisionSettings = {
           preference: 'balanced',

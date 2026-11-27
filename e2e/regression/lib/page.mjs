@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { api } from './seeds.mjs'
 import { DESKTOP, sleep } from './common.mjs'
 
-export function createPageHelpers({ appUrl, today, base, token }) {
+export function createPageHelpers({ appUrl, today, base, token, shots }) {
     const newPage = async (ctx, viewport, opts = {}) => {
       const page = await ctx.newPage()
       page.setDefaultTimeout(15_000)
@@ -296,7 +296,7 @@ export function createPageHelpers({ appUrl, today, base, token }) {
     const clientHostIdOf = (page) =>
       page.evaluate(() => JSON.parse(localStorage.getItem('tandem.hosts.v1') ?? '[]')[0]?.id ?? null)
 
-    const fix1323Shots = '/tmp/fix-1323c'
+    const fix1323Shots = path.join(shots, 'fix-1323c')
     const shot1323 = (name) => path.join(fix1323Shots, name)
     /** 截图用：把页面切到浅色（主题由 root 的 dark 类控制）。 */
     const useLightTheme = async (page) => {
@@ -311,7 +311,7 @@ export function createPageHelpers({ appUrl, today, base, token }) {
 
 
     // 截图/调试用的固定目录与看板 API 助手（原先夹在用例之间定义）。
-    const shotDir = '/tmp/fix-2102b'
+    const shotDir = path.join(shots, 'fix-2102b')
     const boardCall = (pathname, init = {}) =>
       api(base, token, `/api/boards${pathname}`, {
         ...init,

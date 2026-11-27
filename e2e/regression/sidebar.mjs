@@ -508,7 +508,7 @@ desktop('反馈1603#01：超过 7 天的会话默认收起，点开才加载，�
         }
       })
       assert.ok(stored === null || !stored.length, `收起后仍记着展开状态：${JSON.stringify(stored)}`)
-      const dir = '/tmp/fix-1603c'
+      const dir = path.join(shots, 'fix-1603c')
       mkdirSync(dir, { recursive: true })
       await page.screenshot({ path: `${dir}/01-older-sessions-collapsed.png` })
       await older.click()
@@ -569,7 +569,7 @@ desktop('反馈1603#02：菜单危险项（删除）文字与图标常态 danger
         return item ? getComputedStyle(item).color : null
       })
       assert.ok(normal && normal !== danger, `普通菜单项也被染成 danger 色：${normal}`)
-      const dir = '/tmp/fix-1603c'
+      const dir = path.join(shots, 'fix-1603c')
       mkdirSync(dir, { recursive: true })
       await page.screenshot({ path: `${dir}/02-menu-danger-item.png` })
       await page.keyboard.press('Escape')

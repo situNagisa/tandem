@@ -222,7 +222,7 @@ desktop('反馈1603#03：审批卡宽度 352、按钮 拒绝/更多/允许一次
       const innerBox = await inner.boundingBox()
       const gap = innerBox.y + innerBox.height - (allowBox.y + allowBox.height)
       assert.ok(Math.abs(gap - 12) <= 2, `按钮行离卡片底部 ${Math.round(gap)}px，没有贴底`)
-      const dir = '/tmp/fix-1603c'
+      const dir = path.join(shots, 'fix-1603c')
       mkdirSync(dir, { recursive: true })
       await page.screenshot({ path: `${dir}/03-permission-card.png` })
     })

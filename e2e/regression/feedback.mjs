@@ -828,7 +828,7 @@ fbAdjust('调整说明：同元素连续改尺寸/移动合并为一条、选择
       })
       assert.equal(resolved.some((count) => count < 0), false, '有选择器无法解析')
       assert.equal(resolved.some((count) => count === 0), false, '有选择器在副本里挂不上')
-      const dir = '/tmp/fix-1603c'
+      const dir = path.join(shots, 'fix-1603c')
       mkdirSync(dir, { recursive: true })
       await page.screenshot({ path: `${dir}/adjust-merged-changes.png` })
 
@@ -848,7 +848,7 @@ checks.push({
         const state = await api(base, token, '/api/demo')
         if (!state.active) await api(base, token, '/api/demo', { method: 'POST', body: JSON.stringify({}) })
         const chatId = (await api(base, token, '/api/demo')).scenarios.find((item) => item.id === 'chat-tools').sessionIds[0]
-        const shotDir = '/tmp/fb-adjust-3'
+        const shotDir = path.join(shots, 'fb-adjust-3')
         mkdirSync(shotDir, { recursive: true })
 
         const assertLayout = async (target, viewport, label) => {

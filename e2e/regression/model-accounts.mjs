@@ -204,7 +204,7 @@ desktop('配额将尽时交接卡可切换备用分组', async (page) => {
     })
 
 desktop('反馈0220#02：额度将尽时可继续使用当前分组跑完本轮', async (page) => {
-      const outDir = '/tmp/fix-0220c/regression'
+      const outDir = path.join(shots, 'fix-0220c/regression')
       mkdirSync(outDir, { recursive: true })
       await openSession(page, 'quota-continue')
       await page.evaluate(() => document.documentElement.classList.add('dark'))
@@ -244,7 +244,7 @@ desktop('反馈0220#02：额度将尽时可继续使用当前分组跑完本轮'
     })
 
 desktop('反馈0220#02：关闭额度交接后不再出现交接卡', async (page) => {
-      const outDir = '/tmp/fix-0220c/regression'
+      const outDir = path.join(shots, 'fix-0220c/regression')
       mkdirSync(outDir, { recursive: true })
       const original = await api(base, token, '/api/settings')
       try {
@@ -668,7 +668,7 @@ desktop('账号编辑：Key 掩码不回传、拉取模型只选最新、无原�
         0,
         '已有 Key 时仍渲染可编辑的密码输入框',
       )
-      await page.screenshot({ path: '/tmp/fb10-after/05.png' })
+      await page.screenshot({ path: path.join(shots, 'fb10-after/05.png') })
 
       // 拉取模型：默认只勾选每个系列的最新一代（反馈10#04）。
       await page.getByRole('button', { name: /自动拉取模型/ }).click()
@@ -684,7 +684,7 @@ desktop('账号编辑：Key 掩码不回传、拉取模型只选最新、无原�
         ['claude-fable-5-1', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'],
         `拉取后默认勾选不对：${checked.join(', ')}`,
       )
-      await page.screenshot({ path: '/tmp/fb10-after/04.png' })
+      await page.screenshot({ path: path.join(shots, 'fb10-after/04.png') })
 
       // 改分组倍率后保存，Key 不能被清空。
       await dialog.locator('[id^="group-multiplier-"]').fill('0.5')
@@ -715,7 +715,7 @@ desktop('账号编辑：Key 掩码不回传、拉取模型只选最新、无原�
       await page.waitForTimeout(400)
       assert.equal(await priceInput.getAttribute('aria-expanded'), 'true', '单价候选列表没有打开')
       assert.ok((await page.getByRole('menuitem').count()) > 0, '单价候选列表为空')
-      await page.screenshot({ path: '/tmp/fb10-after/06.png' })
+      await page.screenshot({ path: path.join(shots, 'fb10-after/06.png') })
       await page.keyboard.press('Escape')
       await closeSettings(page)
     })
@@ -743,7 +743,7 @@ desktop('菜单行文字行高不被裁切（反馈10#07 R44）', async (page) =
           .filter((row) => row.label && row.scroll > row.client + 1)
       })
       assert.deepEqual(clipped, [], `菜单/选项卡文字被裁切：${JSON.stringify(clipped)}`)
-      await page.screenshot({ path: '/tmp/fb10-after/07.png' })
+      await page.screenshot({ path: path.join(shots, 'fb10-after/07.png') })
       await page.keyboard.press('Escape')
     })
 
