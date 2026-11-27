@@ -213,11 +213,11 @@ function replyText(res: http.ServerResponse, value: string): void {
 }
 
 /** 在已开始的这一步后面追加一个 Read 工具调用并结束响应。 */
-function finishWithRead(res: http.ServerResponse): void {
+function finishWithRead(res: http.ServerResponse, toolUseId = 'toolu_read'): void {
   if (res.destroyed || res.writableEnded) return;
   sseEvent(res, 'content_block_start', {
     index: 1,
-    content_block: { type: 'tool_use', id: 'toolu_read', name: 'Read', input: {} },
+    content_block: { type: 'tool_use', id: toolUseId, name: 'Read', input: {} },
   });
   sseEvent(res, 'content_block_delta', {
     index: 1,
@@ -471,9 +471,11 @@ test('[CONV-26] 同一线上四处给出的轮完全一致：摘要/工具结果
 
 // ---------- CONV-26：message_start ----------
 
-test('[CONV-26] message_start：开一轮时带 turn（轮号 = 已有轮数 + 1、preview 是首行）；助手/工具结果/插队不带', { timeout: 90_000 }, async () => {
+test('[CONV-26] message_start：开一轮时带 turn（轮号 = 已有轮数 + 1、preview 是首行）；助手/工具结果/并入当前轮的插队不带；作为新一轮发出的插队带', { timeout: 90_000 }, async () => {
   const stepHeld = deferred();
   const stepGate = deferred();
+  const endingHeld = deferred();
+  const endingGate = deferred();
   const fake = await startFake(async (request, res) => {
     if (request.isTitle) return replyText(res, '标题');
     if (request.isCompact) return replyText(res, SUMMARY_TEXT);
@@ -481,10 +483,19 @@ test('[CONV-26] message_start：开一轮时带 turn（轮号 = 已有轮数 + 1
       beginStep(res, '我先读文件。');
       return finishWithRead(res);
     }
-    if (request.lastUserText.includes('慢步骤')) {
+    // 慢步骤以一次工具调用结束：同一轮里还有下一次请求，插队消息并入当前轮（CONV-10）。
+    if (request.lastUserText.includes('慢步骤带工具')) {
       beginStep(res, '正在处理。');
       stepHeld.resolve();
       await Promise.race([stepGate.promise, closed(res)]);
+      if (res.destroyed || res.writableEnded) return;
+      return finishWithRead(res, 'toolu_read_slow');
+    }
+    // 慢步骤之后本轮正好结束：插队消息作为新的一轮发出（CONV-14）。
+    if (request.lastUserText.includes('慢步骤即结束')) {
+      beginStep(res, '正在处理。');
+      endingHeld.resolve();
+      await Promise.race([endingGate.promise, closed(res)]);
       if (res.destroyed || res.writableEnded) return;
       return finishStep(res);
     }
@@ -519,38 +530,95 @@ test('[CONV-26] message_start：开一轮时带 turn（轮号 = 已有轮数 + 1
     assert.equal(secondEvent!.turn?.turn, 2, '第二条用户消息的轮号应为该线已有轮数 + 1');
     assert.equal(secondEvent!.turn?.messageId, secondUser!.id);
 
-    // 第三轮：运行中再发一条插队消息（插队的 message_start 不带 turn）。
-    const mark3 = recording.events.length;
-    const third = env.host.send(env.sessionId, [text('第三轮：慢步骤')]);
+    // 第三轮：慢步骤以工具调用结束，运行中发的插队并入当前轮（CONV-10）：它的 message_start 不带 turn。
+    const markMerged = recording.events.length;
+    const third = env.host.send(env.sessionId, [text('慢步骤带工具')]);
     await stepHeld.promise;
-    await env.host.send(env.sessionId, [text('第三轮里的插队')]);
+    await env.host.send(env.sessionId, [text('并入当前轮的插队')]);
     stepGate.resolve();
     await third;
 
-    const finalSession = await fetchSession(env);
-    const thirdUser = finalSession.messages.find(
-      (message) => message.role === 'user' && textsOf(message).includes('第三轮：慢步骤'),
+    const afterMerged = await fetchSession(env);
+    const thirdUser = afterMerged.messages.find(
+      (message) => message.role === 'user' && textsOf(message).includes('慢步骤带工具'),
     );
-    const thirdEvent = turnEventOf(recording.events.slice(mark3), thirdUser!.id);
+    assert.ok(thirdUser, '第三条用户消息不在历史里');
+    const thirdEvent = turnEventOf(recording.events.slice(markMerged), thirdUser!.id);
     assert.ok(thirdEvent, '第三条用户消息的 message_start 没有下发');
     assert.equal(thirdEvent!.turn?.turn, 3, '第三条用户消息的轮号应为该线已有轮数 + 1');
+
+    const merged = afterMerged.messages.find(
+      (message) => message.role === 'user' && textsOf(message).includes('并入当前轮的插队'),
+    );
+    assert.ok(merged, '并入当前轮的插队消息没有进入历史');
+    const mergedEvent = turnEventOf(recording.events.slice(markMerged), merged!.id);
+    assert.ok(mergedEvent, '并入当前轮的插队消息的 message_start 没有下发');
+    assert.equal(mergedEvent!.turn, undefined, '并入当前轮的插队消息的 message_start 不应带 turn');
+    assert.equal(
+      requireTurns(afterMerged, '并入当前轮').some((mark) => mark.messageId === merged!.id),
+      false,
+      '并入当前轮的插队消息不应出现在快照的 turns 里',
+    );
+
+    // 第四轮：慢步骤之后本轮正好结束，那条插队作为新的一轮发出（CONV-14）——开这一轮的消息带 turn。
+    const markOpener = recording.events.length;
+    const fourth = env.host.send(env.sessionId, [text('慢步骤即结束')]);
+    await endingHeld.promise;
+    await env.host.send(env.sessionId, [text('作为新一轮发出的插队')]);
+    endingGate.resolve();
+    await fourth;
+    await until('插队作为新的一轮发出并结束', () => {
+      const messages = env.host.getSession(env.sessionId)!.messages;
+      const opener = messages.find(
+        (message) => message.role === 'user' && textsOf(message).includes('作为新一轮发出的插队'),
+      );
+      return !!opener && opener.delivery !== 'pending-steer' && !env.host.isRunning(env.sessionId);
+    });
+
+    const finalSession = await fetchSession(env);
+    const fourthUser = finalSession.messages.find(
+      (message) => message.role === 'user' && textsOf(message).includes('慢步骤即结束'),
+    );
+    assert.ok(fourthUser, '第四条用户消息不在历史里');
+    const fourthEvent = turnEventOf(recording.events.slice(markOpener), fourthUser!.id);
+    assert.ok(fourthEvent, '第四条用户消息的 message_start 没有下发');
+    assert.equal(fourthEvent!.turn?.turn, 4, '第四条用户消息的轮号应为该线已有轮数 + 1');
+
+    const opener = finalSession.messages.find(
+      (message) => message.role === 'user' && textsOf(message).includes('作为新一轮发出的插队'),
+    );
+    assert.ok(opener, '插队消息没有作为新的一轮发出');
+    const openerEvent = turnEventOf(recording.events.slice(markOpener), opener!.id);
+    assert.ok(openerEvent, '开这一轮的消息的 message_start 没有下发');
+    const finalTurns = requireTurns(finalSession, '新一轮');
+    assert.equal(openerEvent!.turn?.messageId, opener!.id, '开这一轮的消息的 messageId 应是它自己');
+    assert.equal(openerEvent!.turn?.turn, finalTurns.length, '开这一轮的消息的轮号应为该线已有轮数 + 1');
+    assert.equal(
+      finalTurns[finalTurns.length - 1]!.messageId,
+      opener!.id,
+      '快照 turns 的最后一项应是这条消息',
+    );
+    assert.equal(
+      openerEvent!.turn?.turn,
+      finalTurns[finalTurns.length - 1]!.turn,
+      '开这一轮的消息的轮号与快照不符',
+    );
 
     // 助手消息与工具结果的 message_start 不带 turn。
     const assistantIds = finalSession.messages.filter((message) => message.role === 'assistant').map((message) => message.id);
     const toolResultIds = finalSession.messages
       .filter((message) => message.content.some((block) => block.type === 'tool_result'))
       .map((message) => message.id);
-    const steer = finalSession.messages.find((message) => textsOf(message).includes('第三轮里的插队'));
-    assert.ok(steer, '插队消息没有进入历史');
     assert.ok(assistantIds.length > 0, '历史里没有助手消息');
     assert.ok(toolResultIds.length > 0, '历史里没有工具结果消息');
-    for (const id of [...assistantIds, ...toolResultIds, steer!.id]) {
+    for (const id of [...assistantIds, ...toolResultIds, merged!.id]) {
       const event = turnEventOf(recording.events.slice(mark1), id);
       assert.ok(event, `消息 ${id} 的 message_start 没有下发`);
       assert.equal(event!.turn, undefined, `消息 ${id} 不该带 turn`);
     }
   } finally {
     stepGate.resolve();
+    endingGate.resolve();
     recording.close();
     await fake.close();
     await dispose(env);

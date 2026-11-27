@@ -384,6 +384,31 @@ async function untilIdleAfterRequest(fake: FakeUpstream, env: Env, needle: strin
   await until(label, () => requestIndexAfterCompact(fake, needle) >= 0 && !env.host.isRunning(env.sessionId));
 }
 
+/** 把一条原线完整读出来：尾页 + 向前翻页拼齐。 */
+async function readWholeLine(env: Env, lineId: string): Promise<Message[]> {
+  const view = await fetchLineView(env, lineId);
+  const collected: Message[] = [...view.messages];
+  const pager: { before?: string; hasEarlier: boolean } = {
+    before: view.firstMessageId,
+    hasEarlier: view.hasEarlier,
+  };
+  while (pager.hasEarlier && pager.before) {
+    const res = await getJson(
+      env,
+      `/api/sessions/${env.sessionId}/messages?line=${encodeURIComponent(lineId)}&before=${encodeURIComponent(
+        pager.before,
+      )}&limit=50`,
+    );
+    assert.equal(res.status, 200, res.raw);
+    const page = res.body as { messages: Message[]; firstMessageId?: string; hasEarlier: boolean };
+    assert.ok(page.messages.length > 0, '向前翻页返回了空页');
+    collected.unshift(...page.messages);
+    pager.before = page.firstMessageId;
+    pager.hasEarlier = page.hasEarlier;
+  }
+  return collected;
+}
+
 /** 会话目录里的原线文件（<会话id>.line-<线id>.jsonl）。 */
 function lineFiles(home: string, sessionId: string): string[] {
   const dir = path.join(home, 'sessions');
@@ -507,7 +532,10 @@ test('[TREE-30] 连续压缩两次：两条原线各自内容正确', { timeout:
     const first = await fetchSession(env);
     assertCompactedShape(first, 1, '第一次压缩后');
     const firstLineId = requireLines(first)[0]!.id;
-    const firstLineMessages = structuredClone((await fetchLineView(env, firstLineId)).messages);
+    const firstLineMessages = await readWholeLine(env, firstLineId);
+
+    // 第二次压缩会冻结当时的当前线：先整份取一次。
+    const beforeSecond = (await fetchSession(env)).messages;
 
     // 当前线再放一条很长的发言，触发第二次自动压缩。
     await env.host.send(env.sessionId, [text(`第七轮：再压一次 ${BIG_TURN}`)]);
@@ -519,20 +547,24 @@ test('[TREE-30] 连续压缩两次：两条原线各自内容正确', { timeout:
     env.host.store.saveNow(env.sessionId);
     assert.equal(lineFiles(env.home, env.sessionId).length, 2, '每条原线应各有一个文件');
 
-    const secondLine = await fetchLineView(env, lines[1]!.id);
+    const secondLine = await readWholeLine(env, lines[1]!.id);
     assert.equal(
-      secondLine.messages[0]?.id,
+      secondLine[0]?.id,
       lines[0]!.summaryId,
       '第二条原线应包含第一次压缩的摘要消息（前一个原线段汇入的摘要）',
     );
-    const firstIds = new Set(firstLineMessages.map((message) => message.id));
-    for (const message of secondLine.messages) {
-      if (message.summary) continue;
-      assert.ok(firstIds.has(message.id), `第二条原线里出现了第一次压缩后不存在的消息 ${message.id}`);
-    }
+    const seventhUser = second.messages.find(
+      (message) => message.role === 'user' && textsOf(message).includes('第七轮：再压一次'),
+    );
+    assert.ok(seventhUser, '第七轮的用户消息不在当前线里');
+    assert.deepEqual(
+      secondLine,
+      [...beforeSecond, seventhUser!],
+      '第二条原线应逐条等于第二次压缩前的当前线加上第七轮的用户消息',
+    );
 
     // 第一条原线没有被第二次压缩改动。
-    assert.deepEqual((await fetchLineView(env, firstLineId)).messages, firstLineMessages, '第二次压缩改动了第一条原线');
+    assert.deepEqual(await readWholeLine(env, firstLineId), firstLineMessages, '第二次压缩改动了第一条原线');
   } finally {
     await fake.close();
     await dispose(env);
@@ -690,8 +722,8 @@ test('[TREE-30] 压缩之后的下一次请求只带当前线（摘要 + 保留�
     const seeded: Message[] = [
       userMessage('o1u', `被压缩段的独特标记 OLD-MARKER-7Q ${BIG_TURN}`),
       assistantMessage('o1a', '被压缩段的回答'),
-      userMessage('o2u', '保留轮二的标记 KEEP-2'),
-      assistantMessage('o2a', '保留轮二的回答'),
+      userMessage('o2u', '第二轮：稍后会被压缩的标记 DROPPED-2'),
+      assistantMessage('o2a', '第二轮的回答'),
       userMessage('o3u', '保留轮三的标记 KEEP-3'),
       assistantMessage('o3a', '保留轮三的回答'),
       userMessage('o4u', '保留轮四的标记 KEEP-4'),
@@ -706,6 +738,10 @@ test('[TREE-30] 压缩之后的下一次请求只带当前线（摘要 + 保留�
       fake.steps().some((step) => step.isCompact && JSON.stringify(step.body).includes('OLD-MARKER-7Q')),
       '夹具不对：被压缩段没有进入压缩请求',
     );
+    assert.ok(
+      fake.steps().some((step) => step.isCompact && JSON.stringify(step.body).includes('DROPPED-2')),
+      '夹具不对：第二轮的标记没有进入压缩请求',
+    );
     const session = await fetchSession(env);
     assertCompactedShape(session, 1, '压缩后');
 
@@ -718,9 +754,10 @@ test('[TREE-30] 压缩之后的下一次请求只带当前线（摘要 + 保留�
     assert.equal(raw.includes('OLD-MARKER-7Q'), false, '请求里带着被压缩的轮的内容');
     assert.ok(raw.includes(SUMMARY_TEXT), '请求里没有摘要消息');
     assert.ok(raw.includes('NEW-MARKER-3Z'), '请求里没有压缩后的新消息');
-    for (const kept of ['KEEP-2', 'KEEP-3', 'KEEP-4', 'KEEP-5']) {
+    for (const kept of ['KEEP-3', 'KEEP-4', 'KEEP-5']) {
       assert.ok(raw.includes(kept), `请求里缺少保留的轮 ${kept}`);
     }
+    assert.equal(raw.includes('DROPPED-2'), false, '请求里带着被压缩的第二轮内容');
 
     // 请求里的用户消息与当前线一一对应（顺序一致；同角色相邻消息会被上游协议合并，逐块比较）。
     const blockTexts = (messages: Array<{ role?: string; content?: unknown }>): string[] =>
@@ -1197,17 +1234,17 @@ test('[TREE-31] 读原线：尾页 / 向前翻页 / 按目标取段 / 大纲 / f
     const paged = await fetchSession(env, '?tail=4');
     assert.deepEqual(
       paged.messages.map((message) => message.id),
-      ['p2u', 'p2a', 'p3u', 'p3a'],
+      ['pu2', 'pa2', 'pu3', 'pa3'],
       `分页快照的尾页不对：${paged.messages.map((m) => m.id).join(',')}`,
     );
-    assert.equal(paged.firstMessageTurnId, 'p2u', '分页快照的 firstMessageTurnId 不对');
+    assert.equal(paged.firstMessageTurnId, 'pu2', '分页快照的 firstMessageTurnId 不对');
     const midTurn = await fetchSession(env, '?tail=5');
-    assert.equal(midTurn.messages[0]!.id, 'p1a');
-    assert.equal(midTurn.firstMessageTurnId, 'p1u', '分页快照从轮中间开始时 firstMessageTurnId 不对');
+    assert.equal(midTurn.messages[0]!.id, 'pa1');
+    assert.equal(midTurn.firstMessageTurnId, 'pu1', '分页快照从轮中间开始时 firstMessageTurnId 不对');
     const pageRes = await getJson(env, `/api/sessions/${env.sessionId}/messages?limit=4`);
     assert.equal(pageRes.status, 200, pageRes.raw);
-    assert.equal((pageRes.body.messages as Message[])[0]!.id, 'p2u');
-    assert.equal((pageRes.body as { firstMessageTurnId?: string }).firstMessageTurnId, 'p2u', '当前线分页的 firstMessageTurnId 不对');
+    assert.equal((pageRes.body.messages as Message[])[0]!.id, 'pu2');
+    assert.equal((pageRes.body as { firstMessageTurnId?: string }).firstMessageTurnId, 'pu2', '当前线分页的 firstMessageTurnId 不对');
   } finally {
     await fake.close();
     await dispose(env);
