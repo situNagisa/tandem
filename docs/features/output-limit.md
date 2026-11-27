@@ -1,6 +1,6 @@
 # 输出上限
 
-> 领域：MODEL、CONV。规格见 [product/features/output-limit.md](../../product/features/output-limit.md)（MODEL-17…20、CONV-20/21）。
+> 领域：MODEL、CONV。更新：2026-11-27。规格见 [product/features/output-limit.md](../../product/features/output-limit.md)（MODEL-17…20、CONV-20/21）。
 
 模型一次回复最多能输出多少 token（思考与回答合计）。上限是模型能力的一部分，和上下文窗口同级：用户看得到、改得了；回复被它截断时立刻知道。
 
