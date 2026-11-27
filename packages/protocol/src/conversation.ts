@@ -175,6 +175,22 @@ export interface MessagePage {
   firstMessageTurnId?: string;
 }
 
+/** 一轮的统计，由服务端给出；客户端只显示，不自己按轮汇总。 */
+export interface TurnStats {
+  /** 这一轮目前占用的上下文（估算 token）；轮次图按它着色。 */
+  contextTokens: number;
+  /** 这一轮里所有模型请求的用量之和；还没有带用量的回复时不带。 */
+  usage?: Usage;
+  /** usage 里含 Task 子代理（含孙代理）的用量。 */
+  subagents?: true;
+  /** 这一轮各次模型请求的耗时之和（毫秒）。 */
+  durationMs?: number;
+  /** 这一轮工具执行的耗时之和（毫秒）。 */
+  toolDurationMs?: number;
+  /** 这一轮首次请求的首 token 延迟（毫秒）。 */
+  firstTokenMs?: number;
+}
+
 export interface SessionTurnMark {
   /** 这一轮在它所在的线上的序号，从 1 起。 */
   turn: number;
@@ -182,6 +198,7 @@ export interface SessionTurnMark {
   messageId: string;
   /** 用户消息首行，最多 80 字。 */
   preview: string;
+  stats: TurnStats;
 }
 
 export interface SessionTurns {

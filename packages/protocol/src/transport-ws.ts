@@ -47,7 +47,8 @@ export type ServerMsg =
   // 新消息（用户消息也走这里，用于多端同步）；这条消息开一轮时带 turn。
   | { type: 'message_start'; sessionId: string; message: Message; turn?: SessionTurnMark }
   | { type: 'block_delta'; sessionId: string; messageId: string; index: number; delta: BlockDelta }
-  | { type: 'message_end'; sessionId: string; message: Message }         // 最终完整消息，客户端以此为准覆盖
+  // 最终完整消息，客户端以此为准覆盖；turn 是这条消息所在的轮的最新标记（统计随之更新）。
+  | { type: 'message_end'; sessionId: string; message: Message; turn?: SessionTurnMark }
   | { type: 'message_removed'; sessionId: string; messageId: string }    // 消息被收回（取消待送达的插队消息等）
   | { type: 'pending'; sessionId: string; pending: PendingSends }        // 待送达消息变化（跨端同步气泡操作与队列条）
   | { type: 'permission_request'; request: PermissionRequest; sessionId?: string } // sessionId=广播所属会话（子代理冒泡时为主会话），供客户端按会话 seq 排序
