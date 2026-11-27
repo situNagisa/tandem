@@ -3,7 +3,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { ChevronDown, GitFork, ShieldAlert, TriangleAlert } from 'lucide-react'
+import { GitFork, ShieldAlert, TriangleAlert } from 'lucide-react'
 import type { PermissionRequest, TeamPresence } from '@tandem/protocol'
 import { useAppStore } from '../store/useAppStore'
 import { useDevicesStore } from '../store/useDevicesStore'
@@ -24,6 +24,7 @@ import {
 } from '../conversation'
 import { cn } from '../lib/cn'
 import { MessageList } from './MessageList'
+import { BackToBottom } from './chat/BackToBottom'
 import { HandoffCard } from './chat/HandoffCard'
 import { SessionWelcome, HomeView } from './Welcome'
 import { PlanCard } from './PlanCard'
@@ -113,11 +114,6 @@ export function ChatView() {
     clearViewedLineUnless(sessionKeyOf(hostId, sessionId))
   }, [hostId, sessionId])
   useEffect(() => () => leaveViewedLine(), [])
-  const [showJump, setShowJump] = useState(false)
-  useEffect(
-    () => scroll.subscribe(() => setShowJump(scroll.showFollowButton())),
-    [scroll],
-  )
   // 反馈13#02：环境条选了另一台主机但在选文件夹之前，输入框禁用并提示。
   const [pendingHostSwitch, setPendingHostSwitch] = useState<PendingHostSwitch | null>(null)
   // 消息操作条用：用户消息 id → 检查点 id。回合结束后刷新。
@@ -357,8 +353,11 @@ export function ChatView() {
             <TurnRail scrollRef={scrollRef} sessionId={sessionId} />
           )}
 
-          <IconButton
-            onClick={() =>
+          <BackToBottom
+            scroll={scroll}
+            hasLater={windowHasLater}
+            running={running}
+            onPress={() =>
               backToBottom({
                 scroll,
                 hasLater: windowHasLater,
@@ -368,23 +367,7 @@ export function ChatView() {
                     : Promise.resolve(false),
               })
             }
-            label="回到底部"
-            tooltipSide="top"
-            className={cn(
-              'chat-jump absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-surface text-text-soft shadow-md hover:text-text max-md:size-11',
-              showJump || windowHasLater
-                ? 'pointer-events-auto translate-y-0 opacity-100'
-                : 'pointer-events-none opacity-0',
-            )}
-          >
-            <ChevronDown size={16} />
-            {running && windowHasLater && (
-              <span
-                className="absolute right-1 top-1 size-1.5 rounded-full bg-text-secondary running-dot"
-                data-tip="运行中"
-              />
-            )}
-          </IconButton>
+          />
         </div>
 
         <div
