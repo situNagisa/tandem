@@ -3,6 +3,7 @@ import type { StreamRequest, StreamResult } from './types.js';
 import { streamAnthropic, testAnthropic } from './anthropic.js';
 import { streamOpenAI, testOpenAI } from './openai.js';
 import { streamViaWorkstation } from './workstation.js';
+import { ensureToolPairing } from './pairing.js';
 import type { StoredProfile } from '../types.js';
 import { upstreamModelFor } from '../config.js';
 import { IS_DEBUG_FLAVOR } from '../flavor.js';
@@ -14,6 +15,8 @@ export { listModels } from './models.js';
 export type { ListModelsResult } from './models.js';
 
 export async function streamChat(req: StreamRequest): Promise<StreamResult> {
+  // 发请求前统一补齐悬空的工具配对（Anthropic / OpenAI 兼容两条通道共用，不改写落盘历史）。
+  req = { ...req, messages: ensureToolPairing(req.messages) };
   // 账号级模型账号：主机没有 Key，一律交给工作站代理（个人模式走进程内直连）。
   if (req.profile.proxied) {
     if (!req.proxy) throw new Error('账号级模型账号需要通过工作站代理，但主机未连接工作站');
