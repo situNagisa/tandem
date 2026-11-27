@@ -11,6 +11,7 @@ import type {
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
 import { streamChat } from '../providers/index.js';
+import { truncatedByLimit } from '../providers/output-limit.js';
 import { executeTool } from '../tools/index.js';
 import { isReadOnlySubagentInput } from '../tools/task.js';
 import { errorMessage, truncateMiddle } from '../util/text.js';
@@ -729,6 +730,47 @@ export async function runTurn(
       if (result) {
         host.observeBudgets(rec);
         host.refreshQuota(rec);
+      }
+
+      // 回复被输出上限截断：工具参数可能残缺，不执行；补错误 tool_result 保持历史有效，
+      // 然后按请求失败结束本轮（界面显示错误行），而不是当成正常完成。
+      if (result && truncatedByLimit(result.stopReason)) {
+        const maxTokens = result.maxTokens ?? MAX_TOKENS;
+        const truncatedToolUses = assistant.content.filter((b) => b.type === 'tool_use');
+        if (truncatedToolUses.length > 0) {
+          const orphanMessage: Message = {
+            id: randomUUID(),
+            role: 'user',
+            content: truncatedToolUses.map<ContentBlock>((t) => ({
+              type: 'tool_result',
+              toolUseId: t.id,
+              content: '输出在上限处被截断，工具调用未执行',
+              isError: true,
+            })),
+            createdAt: Date.now(),
+          };
+          rec.messages.push(orphanMessage);
+          host.hub.broadcastSession(rec.id, {
+            type: 'message_start',
+            sessionId: rec.id,
+            message: orphanMessage,
+          });
+          host.hub.broadcastSession(rec.id, {
+            type: 'message_end',
+            sessionId: rec.id,
+            message: orphanMessage,
+          });
+          host.store.markDirty(rec.id, true);
+          host.broadcastSummary(rec);
+        }
+        const partial = assistant.content.some(
+          (b) => (b.type === 'text' && b.text.trim()) || b.type === 'tool_use',
+        );
+        reason = 'error';
+        errorText =
+          `回复到达输出上限（${maxTokens} tokens）被截断：` +
+          (partial ? '回答只输出了一部分' : '本次输出全部是思考，没有产生回答');
+        break;
       }
 
       if (!result) {
