@@ -63,7 +63,7 @@ import type {
   ToolResult,
 } from './types.js';
 import { UsageStore } from './usage.js';
-import { loadModelPrices } from './model-prices.js';
+import { loadModelPrices } from './model/index.js';
 import { GatewayStore } from './gateway/store.js';
 import { BudgetStore } from './budgets.js';
 import { Inbox } from './inbox.js';

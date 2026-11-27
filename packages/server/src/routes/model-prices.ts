@@ -5,7 +5,7 @@ import {
   modelPriceTable,
   refreshVendorPrices,
   updateVendorConfig,
-} from '../model-prices.js';
+} from '../model/index.js';
 import { bad, str, type RouteDeps } from './common.js';
 
 export function registerModelPriceRoutes(app: FastifyInstance, _deps: RouteDeps): void {

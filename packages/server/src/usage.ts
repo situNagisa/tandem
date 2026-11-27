@@ -1,11 +1,11 @@
 // 用量统计：每轮模型调用后按 day/host/profile/model 累加到 ~/.tandem/usage.json。
-// 单价只有两个来源：分组自定义单价，或价格表里的官方价（唯一实现在 model-prices.ts）；
+// 单价只有两个来源：分组自定义单价，或价格表里的官方价（唯一实现在 model/）；
 // 未收录的型号视为未知单价。倍率只属于分组。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ProviderKind, Usage, UsageStatsRow } from '@tandem/protocol';
 import type { StoredProfile } from './types.js';
-import { modelNameVariants, normalizeModel, officialPriceFor, type Price, type PriceRates } from './model-prices.js';
+import { modelNameVariants, normalizeModel, officialPriceFor, type Price, type PriceRates } from './model/index.js';
 
 export type { Price, PriceRates };
 

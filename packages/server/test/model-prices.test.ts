@@ -12,7 +12,7 @@ import {
   officialPriceFor,
   refreshVendorPrices,
   updateVendorConfig,
-} from '../src/model-prices.js';
+} from '../src/model/index.js';
 
 async function withHome(fn: (home: string) => Promise<void> | void) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-model-prices-'));
