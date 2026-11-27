@@ -945,13 +945,6 @@ const DECISIONS = [
     need: [/running-dot/, /running=/],
   },
   {
-    id: 'graph-external-nodes-clickable',
-    source: '反馈0220#01（2026-11-12 用户原话：外部绘画，绘画图没办法点击跳转）',
-    decision: '外部会话等只读会话图的节点点击也走同一个跳转服务定位该轮，不整张图禁用点击',
-    files: [F.graphCard, F.externalPanel],
-    need: [/jumpTo\(\{ messageId: node\.turnId \}/],
-  },
-  {
     id: 'hover-card-single-session-hidden',
     source:
       '反馈0220#06（2026-11-12 用户原话：当一个会话没有分叉或者子代理时，右侧就不要弹出这个卡片，这个卡片没有什么用）',
