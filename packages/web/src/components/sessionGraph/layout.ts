@@ -9,10 +9,13 @@
  * - 其余会话的独有轮次从它们与主线的分叉点分到分支泳道；分叉点的来源会话在分叉点之后的
  *   轮次也是一条分支泳道。
  * - 子代理泳道挂在各自父轮上（主线轮的也要显示），最后一行汇回父会话的下一轮或轨道下一行。
+ * - 压缩开出的原线段各自一条泳道：节点紧挨在汇入的摘要节点之前（更早），末端汇入摘要节点；
+ *   有接入轮时从那个节点分出（TREE-30）。
  * - 行号在布局末尾按方向翻转（默认最新在上，flipRow），最新一轮在最上或最下。
  */
 
 import type { GraphDirection } from '../../lib/types'
+import { lineConnectors, lineJoins } from './lines'
 
 export interface GraphTurn {
   id: string
@@ -20,16 +23,22 @@ export interface GraphTurn {
   no: number
   preview: string
   pinned?: boolean
+  /** 摘要消息：压缩开出的线上接替被压缩那一段的节点，它不是轮。 */
+  summary?: true
 }
 
 export interface GraphSession {
   id: string
   title: string
-  /** root = 树根会话；fork = 分叉；subagent = Task 子代理会话。 */
-  kind: 'root' | 'fork' | 'subagent'
-  /** 父会话 id（分叉 = forkedFrom；子代理 = parentId）。 */
+  /** root = 树根会话；fork = 分叉；subagent = Task 子代理会话；line = 一条原线里被压缩的那一段。 */
+  kind: 'root' | 'fork' | 'subagent' | 'line'
+  /** kind = line：原线 id。 */
+  lineId?: string
+  /** kind = line：这一段汇入的摘要节点。 */
+  joinTurnId?: string
+  /** 父会话 id（分叉 = forkedFrom；子代理 = parentId；原线段 = 所属会话）。 */
   parentId?: string
-  /** 接入点所属会话（可能是祖先会话）与接入轮次。 */
+  /** 接入点所属会话（可能是祖先会话或原线段）与接入轮次。 */
   attachSessionId?: string
   attachTurnId?: string
   /** 该会话正在运行：它最新一轮的节点显示运行动画。 */
@@ -55,7 +64,7 @@ export interface GraphLayoutOptions {
   direction?: GraphDirection
 }
 
-export type GraphNodeKind = 'turn' | 'subagent-turn' | 'fork'
+export type GraphNodeKind = 'turn' | 'subagent-turn' | 'fork' | 'line'
 
 export interface GraphNode {
   key: string
@@ -69,14 +78,18 @@ export interface GraphNode {
   label: string
   sessionId: string
   sessionTitle: string
-  relation: 'root' | 'fork' | 'subagent'
+  relation: 'root' | 'fork' | 'subagent' | 'line'
+  /** 原线段里的节点所属的线。 */
+  lineId?: string
+  /** 摘要消息节点。 */
+  summary?: true
   /** 主线（当前会话祖先链）上的节点。 */
   trunk?: boolean
   /** 属于当前打开的会话。 */
   current?: boolean
   /** 该会话在图里的会话名节点（会话起点；紧凑模式只在这里显示会话名）。 */
   sessionLabel?: boolean
-  /** 该轮派出了子代理或分出了分叉（紧凑模式必须保留的拓扑节点）。 */
+  /** 有一条线（分叉、子代理、原线段）从这一轮接入。 */
   attachPoint?: boolean
   subagentId?: string
   forkSessionId?: string
@@ -87,7 +100,7 @@ export interface GraphNode {
   waiting?: boolean
 }
 
-export type GraphEdgeKind = 'main' | 'subagent' | 'fork'
+export type GraphEdgeKind = 'main' | 'subagent' | 'fork' | 'line'
 
 export interface GraphEdge {
   fromLane: number
@@ -112,7 +125,7 @@ export interface GraphLayout {
   columnOf: number[]
   columns: number
   /** 每条泳道的类型。 */
-  laneKinds: Array<'main' | 'subagent' | 'fork'>
+  laneKinds: Array<'main' | 'subagent' | 'fork' | 'line'>
   /** 每条泳道归属的会话（点线跳转用；主线泳道是当前会话）。 */
   sessionOfLane: string[]
 }
@@ -177,6 +190,9 @@ function assignColumns(
     if (edge.fromLane === edge.toLane) continue
     if (edge.toLane > edge.fromLane) {
       childrenOf.set(edge.fromLane, [...(childrenOf.get(edge.fromLane) ?? []), edge.toLane])
+    } else if (edge.kind === 'line' && edge.merge) {
+      // 原线段汇入摘要节点：线段泳道是汇入点所在泳道的子分支（放在它的右侧）。
+      childrenOf.set(edge.toLane, [...(childrenOf.get(edge.toLane) ?? []), edge.fromLane])
     }
   }
 
@@ -275,6 +291,8 @@ export function layoutSessionGraph(
       turnData.set(turn.id, turn)
     })
   }
+  /** 汇入同一个摘要节点的原线段，按传入顺序（压缩先后）。 */
+  const joinsOf = lineJoins(sessions)
   const chainNext = (turnId: string): string | undefined => {
     const session = turnSession.get(turnId)
     if (!session) return undefined
@@ -282,6 +300,8 @@ export function layoutSessionGraph(
   }
   const ownersOfAttach = new Map<string, string[]>()
   for (const session of sessions) {
+    // 原线段在汇入点之前单独铺，不按接入轮当分支铺。
+    if (session.kind === 'line') continue
     if (!session.attachTurnId || session.turns.length === 0) continue
     const list = ownersOfAttach.get(session.attachTurnId) ?? []
     list.push(session.id)
@@ -340,7 +360,7 @@ export function layoutSessionGraph(
 
   const nodes: GraphNode[] = []
   const edges: GraphEdge[] = []
-  const laneKinds: Array<'main' | 'subagent' | 'fork'> = ['main']
+  const laneKinds: Array<'main' | 'subagent' | 'fork' | 'line'> = ['main']
   const sessionOfLane: string[] = [activeSessionId]
   let nextLane = 1
   const rowOf = new Map<string, number>()
@@ -352,7 +372,7 @@ export function layoutSessionGraph(
   const takeLane = (kind: GraphSession['kind'], sessionId: string): number => {
     const lane = nextLane
     nextLane += 1
-    laneKinds[lane] = kind === 'subagent' ? 'subagent' : 'fork'
+    laneKinds[lane] = kind === 'subagent' ? 'subagent' : kind === 'line' ? 'line' : 'fork'
     sessionOfLane[lane] = sessionId
     return lane
   }
@@ -361,7 +381,13 @@ export function layoutSessionGraph(
     const turn = turnData.get(turnId)!
     const relation = session.kind
     const kind: GraphNodeKind =
-      relation === 'fork' ? 'fork' : relation === 'subagent' ? 'subagent-turn' : 'turn'
+      relation === 'fork'
+        ? 'fork'
+        : relation === 'subagent'
+          ? 'subagent-turn'
+          : relation === 'line'
+            ? 'line'
+            : 'turn'
     nodes.push({
       key: `${session.id}:${turnId}`,
       kind,
@@ -374,8 +400,10 @@ export function layoutSessionGraph(
       sessionId: session.id,
       sessionTitle: session.title,
       relation,
+      ...(session.lineId ? { lineId: session.lineId } : {}),
+      ...(turn.summary ? { summary: true } : {}),
       ...(turnOrder.get(turnId) === 0 ? { sessionLabel: true } : {}),
-      ...(ownersOfAttach.has(turnId) ? { attachPoint: true } : {}),
+      ...(attachTurns.has(turnId) ? { attachPoint: true } : {}),
       ...(trunkSet.has(turnId) ? { trunk: true } : {}),
       ...(session.id === activeSessionId ? { current: true } : {}),
       ...(turn.pinned ? { pinned: true } : {}),
@@ -389,9 +417,25 @@ export function layoutSessionGraph(
     lastOfSession.set(session.id, turnId)
   }
 
+  /**
+   * 紧挨着汇入的摘要节点之前铺它的原线段：节点行在摘要节点之前（更早），
+   * 返回摘要节点所在的行。嵌套时后一段里的摘要节点同样先铺前一段。
+   */
+  const layJoins = (turnId: string, lane: number, startRow: number): number => {
+    let cursor = startRow
+    for (const line of joinsOf.get(turnId) ?? []) {
+      const first = line.turns[0]
+      if (!first || trunkSet.has(first.id) || rowOf.has(first.id)) continue
+      const lineLane = takeLane('line', line.id)
+      const span = layChain(first.id, lineLane, cursor)
+      cursor = Math.max(cursor, span.next)
+    }
+    return cursor
+  }
+
   /** 铺一条泳道上的会话链（含其派出的子代理与分叉）。 */
   const layChain = (turnId: string, lane: number, startRow: number): Span => {
-    let row = startRow
+    let row = layJoins(turnId, lane, startRow)
     place(turnId, lane, row)
     let cursor = row + 1
     for (const childId of ownersOfAttach.get(turnId) ?? []) {
@@ -426,6 +470,7 @@ export function layoutSessionGraph(
   for (let index = 0; index < trunk.length; index += 1) {
     const turnId = trunk[index]!
     const nextTrunk = trunk[index + 1]
+    row = layJoins(turnId, 0, row)
     place(turnId, 0, row)
     laidAny = true
     let cursor = row + 1
@@ -517,6 +562,9 @@ export function layoutSessionGraph(
       merge: true,
     })
   }
+
+  // 原线段：有接入轮时从那个节点分出；末端汇入接替它的摘要节点。
+  edges.push(...lineConnectors({ sessions, rowOf, laneOf, lastOfSession }))
 
   // 每条泳道一条连续竖线（闂盖所有节点与连线端点），主线即一条直线上去。
   const laneSpan = new Map<number, [number, number]>()

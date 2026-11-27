@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'session-graph'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [59, 132, 133, 133.5, 134, 135, 136, 137, 138, 139, 140, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202]
+export const order = [59, 132, 133, 133.5, 134, 135, 136, 137, 138, 139, 140, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203]
 
 export function register(checks, ctx) {
   const {
@@ -2043,6 +2043,144 @@ desktop('会话图卡片滚动后能看到并点到更早的轮', async (page) =
         },
         null,
         { timeout: 12_000 },
+      )
+    })
+
+desktop('会话图：压缩过的会话画出原线段泳道，末端汇入摘要节点', async (page) => {
+      const readGraph = async () => {
+        await page.waitForFunction(
+          () => {
+            const el = document.querySelector('[data-group="graph"] [data-graph-count]')
+            return Number(el?.getAttribute('data-graph-count') ?? 0) > 0
+          },
+          null,
+          { timeout: 15_000 },
+        )
+        return page.evaluate(() => {
+          const root = document.querySelector('[data-group="graph"]')
+          const nodes = [...root.querySelectorAll('div[data-graph-turn-id]')].map((el) => {
+            const marker = el.querySelector('[data-marker="circle"]')
+            const box = (marker ?? el).getBoundingClientRect()
+            return {
+              id: el.getAttribute('data-graph-turn-id'),
+              kind: el.getAttribute('data-kind'),
+              lineId: el.getAttribute('data-line-id'),
+              summary: el.getAttribute('data-summary') === 'true',
+              sessionLabel: el.getAttribute('data-session-label') === 'true',
+              trunk: el.getAttribute('data-trunk') === 'true',
+              row: Number(el.getAttribute('data-row')),
+              lane: Number(el.getAttribute('data-lane')),
+              tip: el.getAttribute('data-tip') ?? '',
+              label: (el.querySelector('span.flex-1')?.textContent ?? '').trim(),
+              text: (el.textContent ?? '').trim(),
+              pointerEvents: getComputedStyle(el).pointerEvents,
+              x: box.left + box.width / 2,
+            }
+          })
+          const edges = [...root.querySelectorAll('[data-session-graph-edges] path[data-kind="line"]')].map(
+            (el) => ({
+              owner: el.getAttribute('data-edge-owner'),
+              merge: el.getAttribute('data-merge') === '1',
+              fromLane: Number(el.getAttribute('data-from-lane')),
+              toLane: Number(el.getAttribute('data-to-lane')),
+              fromRow: Number(el.getAttribute('data-from-row')),
+              toRow: Number(el.getAttribute('data-to-row')),
+            }),
+          )
+          return { nodes, edges }
+        })
+      }
+      const summaryRowAdjacent = (lineRows, summaryRow, join) => {
+        const rows = [...lineRows].sort((a, b) => a - b)
+        assert.deepEqual(
+          rows,
+          Array.from({ length: rows.length }, (_, index) => rows[0] + index),
+          `原线段的节点不在连续的行上：${rows.join(',')}`,
+        )
+        const above = summaryRow === rows[rows.length - 1] + 1
+        const below = summaryRow === rows[0] - 1
+        assert.ok(above || below, `原线段没有紧挨在摘要节点之前：线段 ${rows.join(',')}，摘要 ${summaryRow}`)
+        assert.equal(join.fromRow, above ? rows[rows.length - 1] : rows[0], '原线段末端没有连到摘要节点')
+        assert.equal(join.toRow, summaryRow, '汇入线没有落在摘要节点行')
+      }
+
+      // 压缩一次并保留轮：一条原线段（旧轮一），摘要节点在当前线上。
+      await openSession(page, 'compact')
+      let state = await readGraph()
+      let lines = state.nodes.filter((node) => node.kind === 'line')
+      assert.equal(lines.length, 1, `压缩一次的会话没有画出一条原线段：${lines.length}`)
+      assert.equal(lines[0].lineId, 'cmp-line-1', '原线段节点没有带所属的线')
+      assert.equal(lines[0].sessionLabel, true, '原线段缺少名字行')
+      assert.match(lines[0].text, /原线/, '原线段的名字行不是「原线」')
+      assert.equal(lines[0].pointerEvents, 'none', '原线段的节点仍可点')
+      assert.equal(lines[0].trunk, false, '原线段的节点画在了主线上')
+      let summaries = state.nodes.filter((node) => node.summary)
+      assert.equal(summaries.length, 1, `摘要节点数量不对：${summaries.length}`)
+      assert.equal(summaries[0].id, 'cmp-summary')
+      assert.equal(summaries[0].label, '摘要', `摘要节点的文字不是「摘要」：${summaries[0].label}`)
+      assert.match(summaries[0].tip, /此前对话摘要/, `摘要节点的悬停提示不是摘要首行：${summaries[0].tip}`)
+      let joins = state.edges.filter((edge) => edge.merge && edge.owner === 'compact#cmp-line-1')
+      assert.equal(joins.length, 1, `原线段末端没有汇入摘要的连线：${joins.length}`)
+      assert.equal(joins[0].toLane, 0, '原线段末端没有汇入主线上的摘要节点')
+      summaryRowAdjacent(
+        lines.map((node) => node.row),
+        summaries[0].row,
+        joins[0],
+      )
+
+      // 连续压缩两次：两条原线段；前一段汇入的摘要节点在后一段里。
+      await openSession(page, 'compact2')
+      state = await readGraph()
+      lines = state.nodes.filter((node) => node.kind === 'line')
+      assert.equal(lines.length, 4, `连续压缩两次的原线段节点数不对：${lines.length}`)
+      assert.deepEqual(
+        [...new Set(lines.map((node) => node.lineId))].sort(),
+        ['c2-line-1', 'c2-line-2'],
+        '连续压缩两次没有两条原线段',
+      )
+      assert.equal(
+        lines.filter((node) => node.sessionLabel).length,
+        2,
+        '两条原线段各自应有名字行',
+      )
+      for (const node of lines.filter((node) => node.sessionLabel)) {
+        assert.match(node.text, /原线/, '原线段的名字行不是「原线」')
+      }
+      summaries = state.nodes.filter((node) => node.summary)
+      assert.equal(summaries.length, 2, `连续压缩两次的摘要节点数量不对：${summaries.length}`)
+      assert.ok(summaries.every((node) => node.label === '摘要'), '摘要节点的文字不是「摘要」')
+      const summary1 = summaries.find((node) => node.id === 'c2-summary-1')
+      const summary2 = summaries.find((node) => node.id === 'c2-summary-2')
+      assert.ok(summary1 && summary2, '连续压缩两次的摘要节点不全')
+      assert.equal(summary1.kind, 'line', '前一次的摘要节点应画在后一个原线段里')
+      assert.equal(summary2.trunk, true, '最近一次的摘要节点应在主线上')
+      const join1 = state.edges.find((edge) => edge.merge && edge.owner === 'compact2#c2-line-1')
+      const join2 = state.edges.find((edge) => edge.merge && edge.owner === 'compact2#c2-line-2')
+      assert.ok(join1 && join2, '连续压缩两次缺少原线段汇入摘要的连线')
+      assert.equal(join1.toLane, summary1.lane, '前一段没有汇入后一段里的摘要节点')
+      assert.equal(join1.toRow, summary1.row, '前一段汇入的行不对')
+      assert.equal(join2.toLane, 0, '后一段没有汇入主线上的摘要节点')
+      assert.equal(join2.toRow, summary2.row, '后一段汇入的行不对')
+      summaryRowAdjacent(
+        lines.filter((node) => node.lineId === 'c2-line-1').map((node) => node.row),
+        summary1.row,
+        join1,
+      )
+      summaryRowAdjacent(
+        lines.filter((node) => node.lineId === 'c2-line-2').map((node) => node.row),
+        summary2.row,
+        join2,
+      )
+      // 嵌套的两条原线段不在同一列：前一段在后一段的右侧。
+      const line1 = lines.find((node) => node.lineId === 'c2-line-1')
+      const line2 = lines.find((node) => node.lineId === 'c2-line-2')
+      assert.ok(line1.x > line2.x, `两条原线段没有分开的泳道：${line1.x} / ${line2.x}`)
+      // 节点与连线不随「正在看哪条线」变化：同一会话再读一次相同。
+      const again = await readGraph()
+      assert.deepEqual(
+        again.nodes.map((node) => `${node.id}:${node.row}:${node.lane}`).sort(),
+        state.nodes.map((node) => `${node.id}:${node.row}:${node.lane}`).sort(),
+        '会话图的节点与连线不稳定',
       )
     })
 }
