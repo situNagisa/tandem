@@ -4379,6 +4379,7 @@ desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，�
         64000,
         '纠正后的输出上限没有写进该分组',
       )
+      await page.reload({ waitUntil: 'domcontentloaded' })
       const dialog = await openSettings(page, '账号与模型', 'desktop')
       const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
       await accountRow.waitFor({ timeout: 10_000 })

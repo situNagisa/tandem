@@ -105,7 +105,7 @@ interface Reply {
   body: string;
 }
 
-/** 本地回环假上游：记录全部请求体，按路径/次数返回固定响应；模型列表默认 404。 */
+/** 本地回环假上游：记录全部请求体，按路径/对话请求次序返回固定响应；模型列表默认 404。 */
 async function withUpstream(
   respond: (captured: Captured, attempt: number) => Reply,
   run: (baseUrl: string, captured: Captured[]) => Promise<void>,
@@ -123,9 +123,11 @@ async function withUpstream(
       }
       const entry: Captured = { path: (req.url ?? '').split('?')[0] ?? '', body };
       captured.push(entry);
+      // attempt 只数对话请求：能力接口查询模型列表的 GET 不算一次。
+      const attempt = captured.filter((item) => !item.path.endsWith('/models')).length;
       let out: Reply;
       try {
-        out = respond(entry, captured.length);
+        out = respond(entry, attempt);
       } catch (err) {
         out = { status: 500, body: JSON.stringify({ error: (err as Error).message }) };
       }
