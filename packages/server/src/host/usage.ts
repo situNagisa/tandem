@@ -20,7 +20,6 @@ import {
 import { listModels as fetchModelList } from '../providers/index.js';
 import type { ListModelsResult } from '../providers/index.js';
 import { applyModelCapabilities } from '../providers/capabilities.js';
-import { upstreamModelFor } from '../config.js';
 import { costOfUsage, priceForModel, priceInfoFor, resolvePriceForModel } from '../usage.js';
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
@@ -307,42 +306,14 @@ export async function modelCapabilities(host: Host, profileId: string,
     model: string): Promise<ModelInfo | undefined> {
   const profile = host.profileFor(profileId, groupId);
   if (!profile || !model) return undefined;
-  // 覆盖/上报值变化时换 key：保存分组后模型菜单与会话信息立刻读到新的输出上限（MODEL-19）。
-  const overrideSig = JSON.stringify([profile.modelCapabilities ?? null, profile.reportedLimits ?? null]);
+  // 覆盖变化时换 key：保存分组后模型菜单与会话信息立刻读到新的输出上限（MODEL-19）。
+  const overrideSig = JSON.stringify(profile.modelCapabilities ?? null);
   const key = `${profileId}:${groupId ?? ''}:${model}:${overrideSig}`;
   const cached = host.capabilityCache.get(key);
   if (cached && Date.now() - cached.at < 5 * 60_000) return { ...cached.info };
 
-  let info: ModelInfo = { id: model };
-  try {
-    const result = await listModels(host, {
-      kind: profile.kind,
-      baseUrl: profile.baseUrl,
-      ...(profile.apiKey ? { apiKey: profile.apiKey } : {}),
-      profileId,
-      groupId,
-    });
-    const found = result.ok ? result.models.find((m) => m.id === model) : undefined;
-    // 列表里的能力（含输出上限与来源）已经按当前分组覆盖解析过；列表不可用时才用内置表兜底。
-    info = found
-      ? { ...found }
-      : applyModelCapabilities(
-          { id: model },
-          profile.kind,
-          profile.modelCapabilities,
-          undefined,
-          upstreamModelFor(profile, model),
-        );
-  } catch {
-    // provider 列表不可用：仍返回内置能力
-    info = applyModelCapabilities(
-      { id: model },
-      profile.kind,
-      profile.modelCapabilities,
-      undefined,
-      upstreamModelFor(profile, model),
-    );
-  }
+  // 显示的值与发送用同一个入口，不向 provider 拉模型列表（MODEL-19）。
+  const info = applyModelCapabilities({ id: model }, profile.kind, profile.modelCapabilities);
   host.capabilityCache.set(key, { at: Date.now(), info: { ...info } });
   return info;
 }

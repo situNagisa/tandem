@@ -7,6 +7,9 @@ import { errorMessage } from '../util/text.js';
 import type { Host } from '../host.js';
 import { MAX_PLAN_CARDS, parsePlan } from './graph.js';
 
+/** 看板规划请求的单次输出上限：固定小请求（MODEL-17）。 */
+const PLAN_MAX_TOKENS = 4000;
+
 export const PLANNER_SYSTEM = '你是任务看板规划器。把用户的目标拆成若干可由编程 agent 独立完成的任务卡，只输出 JSON，不要解释。';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', '.venv']);
@@ -99,7 +102,7 @@ export async function planCards(host: Host, board: Board, goal: string): Promise
       model,
       system: PLANNER_SYSTEM,
       prompt: plannerPrompt(host, board, goal),
-      maxTokens: 4000,
+      maxTokens: PLAN_MAX_TOKENS,
       signal: controller.signal,
     });
     host.markKeySuccess(profileId, groupId, candidate?.keyId);

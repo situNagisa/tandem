@@ -986,6 +986,20 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     },
   ]
 
+  // MODEL-17：官方模型表里没有最大输出的模型名（夹具造的 mock-* / route-* 等）在账号与分组上
+  // 显式写出输出上限，回归里的会话才能发送；已有的设置不动。
+  const FIXTURE_MAX_OUTPUT_TOKENS = 64_000
+  const fillOutputLimits = (holder) => {
+    const capabilities = (holder.modelCapabilities ??= {})
+    for (const model of holder.models ?? []) {
+      if (!capabilities[model]) capabilities[model] = { maxOutputTokens: FIXTURE_MAX_OUTPUT_TOKENS }
+    }
+  }
+  for (const profile of profiles) {
+    fillOutputLimits(profile)
+    for (const group of profile.groups ?? []) fillOutputLimits(group)
+  }
+
   const common = {
     cwd: repo,
     profileId: 'p-main',

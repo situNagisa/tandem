@@ -250,8 +250,7 @@ export async function streamAccountModel(
         blocks,
         signal,
         idleTimeoutSec: input.idleTimeoutSec ?? 180,
-        maxTokens: input.maxTokens || 8192,
-        ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
+        maxOutputTokens: input.maxOutputTokens ?? input.maxTokens,
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.longContext ? { longContext: true } : {}),
         onRateLimit: (info) => {
@@ -274,6 +273,10 @@ export async function streamAccountModel(
         if (Object.keys(retained).length > 0) send({ type: 'block_final', index, ...retained });
       });
       if (key) updateKeySuccess(ctx.profiles, ctx.accountId, input.profileId, input.groupId, key.id);
+      // 上游限制更小的上限：写进拥有分组数据的存储，重启后仍用它（MODEL-20）。
+      if (response.limitCorrected !== undefined) {
+        store.recordOutputLimit(input.profileId, input.groupId, model, response.limitCorrected);
+      }
       const price = resolvePriceForModel(effective, model);
       const costUsd = costOfUsage(price?.price, response.usage, callProfile.kind) ?? 0;
       ctx.usage.record({

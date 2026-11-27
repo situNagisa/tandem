@@ -11,7 +11,7 @@ import type {
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
 import { streamChat } from '../providers/index.js';
-import { maxOutputTokensFor } from '../providers/capabilities.js';
+import { missingOutputLimitMessage, outputLimitFor } from '../model/index.js';
 import { upstreamModelFor } from '../config.js';
 import { truncatedByLimit } from '../providers/output-limit.js';
 import { executeTool } from '../tools/index.js';
@@ -63,7 +63,6 @@ import {
 } from '../run-state.js';
 
 const MAX_ITERATIONS = 100;
-const MAX_TOKENS = 8192;
 /** 这些工具之间没有副作用，可以并行执行。 */
 const PARALLEL_TOOLS = new Set(['Read', 'Glob', 'Grep']);
 
@@ -284,6 +283,13 @@ export async function runTurn(
       if (!profile) throw new Error('当前会话的账号不存在，请在界面上重新选择账号');
       const model = routed?.model || rec.model || profile.defaultModel;
       if (!model) throw new Error('当前账号没有配置模型');
+      // 单次输出上限未知（MODEL-17）：发出任何上游请求之前让这一轮以出错结束。
+      const outputLimit = outputLimitFor(model, profile.modelCapabilities);
+      if (!outputLimit) {
+        reason = 'error';
+        errorText = missingOutputLimitMessage(model);
+        break;
+      }
       // 分组 Key 全部冷却/停用：交给交接流程（切换备用分组或等待重置），而不是直接失败
       if (!profile.proxied && !selection.candidates.some((candidate) => candidate.profile.apiKey)) {
         if (handoffs < 3) {
@@ -472,16 +478,7 @@ export async function runTurn(
                       blocks: assistant.content,
                       signal: stepSignal,
                       idleTimeoutSec: host.config.idleTimeoutSec ?? 180,
-                      maxTokens: MAX_TOKENS,
-                      maxOutputTokens: maxOutputTokensFor(
-                        candidate.profile.kind,
-                        model,
-                        candidate.profile.modelCapabilities,
-                        // 上报值按上游 id 存（拉取列表里的 id）；有映射时模型名查不到就查上游 id。
-                        candidate.profile.reportedLimits?.[model] ??
-                          candidate.profile.reportedLimits?.[upstreamModelFor(candidate.profile, model)],
-                        upstreamModelFor(candidate.profile, model),
-                      ).maxOutputTokens,
+                      maxOutputTokens: outputLimit.maxOutputTokens,
                       effort: rec.effort,
                       ...(rec.longContext !== undefined ? { longContext: rec.longContext } : {}),
                       ...(retryCoolingKeys ? { includeCoolingKeys: true } : {}),
@@ -736,7 +733,7 @@ export async function runTurn(
       // 助手消息里可能只剩没有签名的思考块：发给上游时会被跳过，前后两条用户消息按既有
       // 逻辑合并成一条（模型同时看到未得到回答的上一条和新消息），不加任何占位。
       const truncated = !!result && truncatedByLimit(result.stopReason);
-      const truncatedMaxTokens = truncated ? (result!.maxTokens ?? MAX_TOKENS) : 0;
+      const truncatedMaxTokens = truncated ? (result!.maxTokens ?? outputLimit.maxOutputTokens) : 0;
       const truncatedPartial = truncated
         ? assistant.content.some((b) => (b.type === 'text' && b.text.trim()) || b.type === 'tool_use')
         : false;
@@ -789,9 +786,13 @@ export async function runTurn(
         host.appendNotice(rec, `上游拒绝了思考参数：${effortDropped}（本轮已去掉思考参数后重试）`);
       }
       if (result && limitCorrected !== undefined) {
+        // 工作站代理的账号在本机写不了分组数据：实际值由工作站写进它的存储。
+        if (!profile.proxied) {
+          host.profiles.recordOutputLimit(requestProfileId, requestGroupId, model, limitCorrected);
+        }
         host.appendNotice(
           rec,
-          `上游限制单次输出为 ${limitCorrected} tokens，本次已按此值重试。`,
+          `已按上游上限重试成功。本次实际使用 ${limitCorrected} tokens，并写入分组的输出上限。`,
         );
         limitCorrected = undefined;
       }

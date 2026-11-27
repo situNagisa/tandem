@@ -37,8 +37,8 @@ function demoProfileInput() {
     models: PROFILE_MODELS,
     defaultModel: PROFILE_MODELS[0]!,
     modelCapabilities: {
-      'demo-model': { contextWindow: 32_000, efforts: [] },
-      'demo-backup': { contextWindow: 32_000, efforts: [] },
+      'demo-model': { contextWindow: 32_000, efforts: [], maxOutputTokens: 8_192 },
+      'demo-backup': { contextWindow: 32_000, efforts: [], maxOutputTokens: 8_192 },
     },
   };
 }
