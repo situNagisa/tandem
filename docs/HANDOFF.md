@@ -51,5 +51,5 @@
 - heavy 档子代理多次长时间只读不写；优先 midheavy/standard，任务拆小、写明第一步命令。
 - 多个子代理并行时按文件划分；各自只 add 自己的文件；验证已提交状态用干净 worktree。
 - 不读 git remote 的值、不 push；不连公网；测试 Host 一律 TANDEM_HOME=/tmp/…；不用 pkill -f。
-- 回归跑的是 `packages/web/dist`：只改源码不构建，新界面在回归里不存在。新增 lucide 图标后要跑 `node scripts/feedback-adjust-icons.mjs` 重新生成。
+- 回归跑的是 web 的构建产物：只改源码不构建，新界面在回归里不存在。新增 lucide 图标后要跑 `node scripts/feedback-adjust-icons.mjs` 重新生成。
 - 回归用例之间会经共享会话、最近使用的模型、固定的轮互相影响：全量失败而 `--only` 单跑通过时，用 `--from/--to` 与重复 `--only` 找前序用例；时序类问题用 CDP `Emulation.setCPUThrottlingRate` 放大。

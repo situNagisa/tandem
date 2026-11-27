@@ -7,8 +7,6 @@
  *    （带 *、<、…、{ 的模式串跳过；a.ts:123 去掉行号再查）；
  * 4. 行数上限：design ≤150、每份 features ≤80、HANDOFF ≤60、AGENTS ≤50。
  *
- * HANDOFF.md 由协调者维护，其中的失效路径只记警告。
- *
  * 用法：node scripts/docs-check.mjs
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -30,7 +28,6 @@ const ROOT_ALLOW_DIRS = new Set(['features', 'test-guides'])
 // 行内代码里的仓库路径：按前缀识别，模式串与带行号的写法各有处理。
 const PATH_PREFIX = /^(packages|scripts|e2e|docs|product)\//
 const PATH_PATTERN = /[*<…{}]/
-const LINK_ONLY_WARN = new Set(['docs/HANDOFF.md'])
 
 const errors = []
 const warnings = []
@@ -92,9 +89,7 @@ for (const file of walk(DOCS)) {
       if (!PATH_PREFIX.test(target) || PATH_PATTERN.test(target)) continue
       target = target.replace(/:\d+(?:-\d+)?$/, '').replace(/\/$/, '')
       if (existsSync(path.join(ROOT, target))) continue
-      const message = `${rel}:${index + 1}：路径不存在 → ${match[1]}`
-      if (LINK_ONLY_WARN.has(rel)) warnings.push(message)
-      else errors.push(message)
+      errors.push(`${rel}:${index + 1}：路径不存在 → ${match[1]}`)
     }
   })
 }
