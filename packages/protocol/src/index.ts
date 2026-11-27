@@ -878,7 +878,7 @@ export interface CompactionNotice {
   savedTokens: number;       // 压缩节省的估算 token
   keptTurns: number;         // 保留原文的最近轮数
   auto: boolean;             // 自动触发 / 手动压缩
-  /** 被压掉的原文已留档（仅最近一次压缩），可查看与撤销。 */
+  /** 最近一次压缩的原文备份就是这条提示（服务端按备份文件下发），可查看与撤销。 */
   canUndo?: boolean;
 }
 

@@ -232,11 +232,6 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       ...backup.messages.filter((message) => message.id !== noticeId),
       ...rec.messages.slice(index + 1),
     ];
-    for (const message of rec.messages) {
-      if (message.compaction) {
-        if (message.compaction.canUndo) delete message.compaction.canUndo;
-      }
-    }
     host.store.markDirty(id, true);
     host.broadcastSnapshot(rec);
     host.broadcastSummary(rec);

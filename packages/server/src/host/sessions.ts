@@ -32,6 +32,7 @@ import type { Host } from '../host.js';
 import { EFFORTS, PERMISSION_MODES, httpError, sanitizeVoiceSettings } from './helpers.js';
 import { notifyExternalSessionsChanged } from './external.js';
 import { normalizeHandoffSettings } from '../handoff.js';
+import { withCompactionUndo } from './compaction.js';
 import {
   normalizeDelegation,
   normalizeRouteBias,
@@ -258,7 +259,7 @@ export function markScheduled(host: Host, id: string, info: { id: string; name: 
 export function toSession(host: Host, rec: SessionRecord): Session {
   return {
     ...host.toSummary(rec),
-    messages: rec.messages,
+    messages: withCompactionUndo(host.home, rec.id, rec.messages),
     todos: rec.todos,
     pending: host.pendingOf(rec.id),
     ...(rec.plan ? { plan: { ...rec.plan } } : {}),
@@ -271,7 +272,7 @@ export function toSessionPaged(host: Host, rec: SessionRecord, tail: number): Se
   const messages = truncateLargeToolOutputs(page);
   return {
     ...host.toSummary(rec),
-    messages,
+    messages: withCompactionUndo(host.home, rec.id, messages),
     todos: rec.todos,
     pending: host.pendingOf(rec.id),
     ...(rec.plan ? { plan: { ...rec.plan } } : {}),
@@ -386,7 +387,7 @@ export function messagePage(
   const paged = truncateLargeToolOutputs(messages);
   return {
     // 分页接口同样发给客户端：剥掉只用于回传上游的凭证。
-    messages: stripMessagesCredentials(paged),
+    messages: stripMessagesCredentials(withCompactionUndo(host.home, rec.id, paged)),
     totalMessages,
     ...(paged[0] ? { firstMessageId: paged[0].id } : {}),
     ...(lastMessageId ? { lastMessageId } : {}),

@@ -1,7 +1,7 @@
 // 历史压缩：复用 /compact 提示词，把较早的对话压成摘要，并保留最近若干轮原文。
 // 供手动 /compact、请求前自动压缩、上下文超长报错后的兜底压缩共用。
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ContentBlock, Message } from '@tandem/protocol';
 import type { Host } from '../host.js';
@@ -45,12 +45,22 @@ function backupPath(home: string, sessionId: string): string {
   return path.join(home, 'sessions', `${safe}.compact.json`);
 }
 
+interface BackupNotice {
+  mtimeMs: number;
+  size: number;
+  noticeId: string | undefined;
+}
+
+/** 备份文件按 mtime/size 缓存，避免每次下发会话都读整份原文。 */
+const noticeCache = new Map<string, BackupNotice>();
+
 export function writeCompactionBackup(home: string, sessionId: string, backup: CompactionBackup): void {
   const file = backupPath(home, sessionId);
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   writeFileSync(tmp, JSON.stringify(backup), { encoding: 'utf8', mode: 0o600 });
   renameSync(tmp, file);
+  noticeCache.delete(file);
 }
 
 export function readCompactionBackup(home: string, sessionId: string): CompactionBackup | undefined {
@@ -64,11 +74,54 @@ export function readCompactionBackup(home: string, sessionId: string): Compactio
 }
 
 export function clearCompactionBackup(home: string, sessionId: string): void {
+  const file = backupPath(home, sessionId);
+  noticeCache.delete(file);
   try {
-    rmSync(backupPath(home, sessionId), { force: true });
+    rmSync(file, { force: true });
   } catch {
     // 留档清理失败不影响会话本身
   }
+}
+
+/** 最近一次压缩备份对应的提示 id；备份不存在或损坏时为 undefined。 */
+export function compactionNoticeId(home: string, sessionId: string): string | undefined {
+  const file = backupPath(home, sessionId);
+  let stat;
+  try {
+    stat = statSync(file);
+  } catch {
+    noticeCache.delete(file);
+    return undefined;
+  }
+  const cached = noticeCache.get(file);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.noticeId;
+  }
+  const noticeId = readCompactionBackup(home, sessionId)?.noticeId;
+  noticeCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, noticeId });
+  return noticeId;
+}
+
+/**
+ * 下发给客户端的消息：canUndo 由备份文件的 noticeId 决定，消息里不存这个值。
+ * 只有与最近一次压缩备份对得上的提示可查看原文 / 撤销。
+ */
+export function withCompactionUndo(
+  home: string,
+  sessionId: string,
+  messages: Message[],
+): Message[] {
+  const noticeId = compactionNoticeId(home, sessionId);
+  return messages.map((message) => {
+    if (!message.compaction) return message;
+    if (message.id !== noticeId) {
+      if (message.compaction.canUndo === undefined) return message;
+      const { canUndo: _stale, ...rest } = message.compaction;
+      return { ...message, compaction: rest };
+    }
+    if (message.compaction.canUndo === true) return message;
+    return { ...message, compaction: { ...message.compaction, canUndo: true } };
+  });
 }
 
 export interface CompactHistoryResult {
@@ -203,9 +256,6 @@ export async function compactHistory(
   };
 
   // 原文留档：界面可展开原文并提供撤销；只保留最近一次压缩。
-  for (const message of history) {
-    if (message.compaction) delete message.compaction.canUndo;
-  }
   try {
     writeCompactionBackup(host.home, rec.id, {
       noticeId: notice.id,
@@ -213,7 +263,6 @@ export async function compactHistory(
       summary,
       messages: older,
     });
-    notice.compaction!.canUndo = true;
   } catch (err) {
     console.warn('[tandem] 保存压缩原文失败:', errorMessage(err));
   }
