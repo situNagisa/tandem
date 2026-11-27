@@ -4,7 +4,6 @@ export {
   useConversation,
   useCurrentTurn,
   useLocalWindow,
-  useJumpRunner,
   useTurnList,
   type Conversation,
   type ConversationOptions,
@@ -14,8 +13,10 @@ export { currentTurnNo, topTurnNoAt, useCurrentTurnTracking } from './currentTur
 export { useWindowEdges } from './windowEdges'
 export { useTurnNav, type TurnProgress } from './progress'
 export {
+  JumpRunner,
   goalOf,
   isJumpCurrent,
+  isJumpPending,
   jumpTo,
   markJumpTarget,
   sessionJumpKey,
@@ -46,7 +47,6 @@ export {
   capWindow,
   dropFromEnd,
   dropFromStart,
-  narrowAround,
   tailWindow,
   turnOfMessage,
   turnStartSet,

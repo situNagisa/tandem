@@ -4,7 +4,7 @@ import { GitFork } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useSessionView } from './session/SessionScope'
 import { cn } from '../lib/cn'
-import { useChatScroll, useConversation, useJumpRequest, useJumpRunner, useLocalWindow, useWindowEdges, type WindowApi } from '../conversation'
+import { JumpRunner, useChatScroll, useConversation, useLocalWindow, useWindowEdges, type WindowApi } from '../conversation'
 import { activeToolUses } from '../lib/turnActivity'
 import { navigate } from '../lib/router'
 import { prettyModel } from '../lib/modelName'
@@ -363,10 +363,6 @@ function MessageListInner({
         activeHostId && storeSessionId
           ? useAppStore.getState().jumpWindowTail({ hostId: activeHostId, sessionId: storeSessionId })
           : Promise.resolve(false),
-      narrow: (messageId) =>
-        activeHostId && storeSessionId
-          ? useAppStore.getState().narrowWindow({ hostId: activeHostId, sessionId: storeSessionId }, messageId)
-          : false,
       trim: (side, count) => {
         if (!activeHostId || !storeSessionId) return
         useAppStore.getState().trimWindow({ hostId: activeHostId, sessionId: storeSessionId }, side, count)
@@ -402,14 +398,9 @@ function MessageListInner({
     const next = rootRef.current?.closest<HTMLElement>('.chat-scroll') ?? null
     if (next !== box) setBox(next)
   })
-  const jumpRequest = useJumpRequest(conversation.key)
-  useJumpRunner({ conversation, box, scroll })
-  useWindowEdges({
-    box,
-    conversation,
-    version: `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`,
-    paused: jumpRequest !== null,
-  })
+  // 跳转的执行者自己订阅请求，一次跳转不会让消息列表重新渲染。
+  const windowVersion = `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`
+  useWindowEdges({ box, conversation, version: windowVersion })
   // 贴底跟随只在线尾生效：窗口还没到线尾时，滚到窗口末端不算到底。
   const hasLater = conversation.hasLater
   useEffect(() => {
@@ -743,6 +734,13 @@ function MessageListInner({
 
   return (
     <div ref={rootRef} data-conv-reply-region="" className="flex flex-col gap-6 pb-2">
+      <JumpRunner
+        conversationKey={conversation.key}
+        windowApi={conversation.window}
+        box={box}
+        scroll={scroll}
+        version={windowVersion}
+      />
       {!messagesProp && <InjectionsNote cwd={cwd} />}
       {segmentRows}
       {leftoverRows}

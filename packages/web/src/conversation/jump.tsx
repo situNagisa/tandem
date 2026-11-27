@@ -1,6 +1,9 @@
 // 跳转：目标是什么（贴在顶部还是居中）、谁在等这次跳转、落点怎么算、高亮怎么挂。
 // 滚动由滚动控制器完成；这里只发布请求与算落点，不写 scrollTop。
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ConversationScroll } from './scrollApi'
+import { JUMP_MS } from './scrollState'
+import type { WindowApi } from './useConversation'
 
 export type JumpAlign = 'start' | 'center'
 
@@ -77,6 +80,11 @@ export function isJumpCurrent(token: number): boolean {
   return active !== null && active.token === token
 }
 
+/** 这个视图正在等一次跳转：窗口接续在此期间让位（换窗口由跳转自己取段）。 */
+export function isJumpPending(key: string): boolean {
+  return active !== null && active.key === key
+}
+
 /** 订阅跳转；挂载时先交付仍在进行的那一次（从搜索/收件箱跨路由进来时列表还没挂载）。 */
 export function subscribeJump(listener: (request: JumpRequest | null) => void): () => void {
   listeners.add(listener)
@@ -126,4 +134,79 @@ export function markJumpTarget(el: HTMLElement): void {
   if (!row) return
   row.classList.add('msg-jump-hit')
   window.setTimeout(() => row.classList.remove('msg-jump-hit'), HIGHLIGHT_MS)
+}
+
+/**
+ * 跳转的执行者：只订阅本视图的跳转请求并驱动滚动，自己渲染空内容，
+ * 所以一次跳转不会牵动消息列表重新渲染。
+ *
+ * 目标已挂在 DOM 里时只滚动：一屏半以内滑过去；更远时第一帧就把目标放到落点前
+ * 一小段再滑完（视口外的行本来就不参与布局）。只有目标不在窗口里才取目标附近的
+ * 一段换窗口（先只挂载目标前后一屏多），换完重跑一次。
+ */
+export function JumpRunner({
+  conversationKey,
+  windowApi,
+  box,
+  scroll,
+  version,
+}: {
+  conversationKey: string
+  windowApi: WindowApi | null
+  box: HTMLElement | null
+  scroll: ConversationScroll | null
+  /** 窗口变了（条数 / 首条 / 末条）时重跑这次跳转。 */
+  version: string
+}): null {
+  const request = useJumpRequest(conversationKey)
+  // 这次请求换过窗口没有：只在找不到目标时换一次，换完还找不到就结束。
+  const phase = useRef<{ token: number; replaced: boolean } | null>(null)
+
+  useEffect(() => {
+    if (!scroll) return
+    return scroll.onJumpEnd((token) => {
+      if (phase.current && phase.current.token === token) phase.current = null
+      settleJump(token)
+    })
+  }, [scroll])
+
+  useEffect(() => {
+    if (!request) {
+      phase.current = null
+      return
+    }
+    if (!box || !scroll) return
+    if (!phase.current || phase.current.token !== request.token) {
+      phase.current = { token: request.token, replaced: false }
+    }
+    const current = phase.current
+    const id = request.target.messageId
+    const el = targetElement(box, request.target)
+    if (!el || !el.isConnected) {
+      if (windowApi && !current.replaced) {
+        current.replaced = true
+        void (id ? windowApi.around(id) : windowApi.tail())
+        return
+      }
+      settleJump(request.token)
+      return
+    }
+    const goal = goalOf(box, el, request.align)
+    const far = Math.abs(goal - box.scrollTop) > box.clientHeight * 1.5
+    const initial = far ? goal + (request.align === 'start' ? 24 : 36) : undefined
+    // 每帧按目标元素当前的位置算落点：远跳时视口外的行参与布局后位置会变。
+    scroll.animateTo({
+      token: request.token,
+      getGoal: () => {
+        const live = targetElement(box, request.target)
+        const next = live && live.isConnected ? goalOf(box, live, request.align) : goal
+        return next
+      },
+      maxMs: JUMP_MS + 80,
+      ...(initial !== undefined ? { initial } : {}),
+    })
+    if (request.target.highlight === true) markJumpTarget(el)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, box, scroll, windowApi, version])
+  return null
 }

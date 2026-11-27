@@ -1,5 +1,6 @@
 // 窗口接续：视口离窗口某一端不到 2.5 屏时接上相邻的一段；快滚时一次接不上就在落地后再接。
 import { useEffect } from 'react'
+import { isJumpPending, subscribeJump } from './jump'
 import type { Conversation } from './useConversation'
 import { WINDOW_INITIAL_ROWS, WINDOW_MAX_ROWS } from './window'
 
@@ -31,17 +32,16 @@ function edgeIndex(
  * 滚到窗口边缘时接上相邻的一段：视口离边缘不到 2.5 屏、那一端不是线尽头时取一段。
  * 触发不只靠滚动事件——视口已经贴在窗口末端时滚轮不会再改变位置，所以滚轮也要查；
  * 每次接上之后再查一次（快速滚动时连接几段），贴在窗口两端时也照样查。
+ * 跳转途中不接续（换窗口由跳转自己取段，接续会改变正在滑动的落点），落定后再查一次。
  */
 export function useWindowEdges(options: {
   box: HTMLElement | null
   conversation: Conversation
   /** 窗口变了（接续落地）时重查一次边缘。 */
   version: string
-  /** 跳转途中不接续（换窗口由跳转自己做，接续会改变正在滑动的落点）。 */
-  paused?: boolean
 }): void {
   const { box, conversation, version } = options
-  const paused = options.paused === true
+  const scopeKey = conversation.key
   const windowApi = conversation.window
   useEffect(() => {
     if (!box || !windowApi) return
@@ -81,7 +81,7 @@ export function useWindowEdges(options: {
     }
     const check = () => {
       frame = 0
-      if (busy || stopped || paused) return
+      if (busy || stopped || isJumpPending(scopeKey)) return
       const wantFill =
         conversation.fill &&
         conversation.hasEarlier &&
@@ -107,13 +107,18 @@ export function useWindowEdges(options: {
     box.addEventListener('scroll', schedule, { passive: true })
     // 贴住窗口末端时滚轮不会改变位置、没有滚动事件：滚轮本身也要触发检查。
     box.addEventListener('wheel', schedule, { passive: true })
+    // 跳转结束那一帧再查一次：跳转期间让位的接续要补上。
+    const unsubscribe = subscribeJump(() => {
+      if (!isJumpPending(scopeKey)) schedule()
+    })
     schedule()
     return () => {
       stopped = true
+      unsubscribe()
       if (frame) cancelAnimationFrame(frame)
       box.removeEventListener('scroll', schedule)
       box.removeEventListener('wheel', schedule)
     }
-  }, [box, windowApi, conversation.hasEarlier, conversation.hasLater, conversation.fill, conversation.messages.length, paused, version])
+  }, [box, windowApi, scopeKey, conversation.hasEarlier, conversation.hasLater, conversation.fill, conversation.messages.length, version])
 }
 
