@@ -1,6 +1,6 @@
 # 账号与模型（设置）
 
-> 设计原则见 [design.md](../design.md) 的 P21。协议字段见 `packages/protocol/src/index.ts`。
+> 设计原则见 [design.md](../design.md) 的 P21。协议字段见 `packages/protocol/src/model.ts`。
 
 ## 归属：工作站账号级（反馈12#01 · R59）
 

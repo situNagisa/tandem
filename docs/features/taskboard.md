@@ -35,7 +35,7 @@
 ## 数据与代码位置
 
 - 服务端：`packages/server/src/board/`（`manager.ts` 调度、`store.ts` 落盘、`plan.ts` 拆分、`review.ts` AI 评审、`pr.ts` 聚合）。
-- 协议：`packages/protocol/src/index.ts` 的 `Board*` / `BoardCard*` / `BoardExec` / `BoardEvent`。
+- 协议：`packages/protocol/src/automation-board.ts` 的 `Board*` / `BoardCard*` / `BoardExec` / `BoardEvent`。
 - 前端：`packages/web/src/components/board/*`、`lib/boardRoute.ts`、`useBoardStore`。
 
 ## 限制与取舍

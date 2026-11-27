@@ -8,7 +8,7 @@
 ## 事实来源（按优先级）
 0. **`product/` —— 产品定义与原则，最高优先级，先读它。** `product/README.md`（领域表、功能索引）、`product/principles.md`（跨功能的原则与怎么守）、`product/features/`（每个功能一份规格）。与代码、文档冲突时以它为准。只能经产品所有者确认、以 `spec:` 单独提交修改；实现提交不得改 `product/`，也不得改动其中登记的验收测试（按用例比对，同一文件新增用例不算改）。
 1. 尚未写进 `product/` 的功能：`docs/features/<功能>.md`、`docs/design.md`（界面原则 P01–P22）、`scripts/decisions-check.mjs` 与 `scripts/ui-audit.mjs` 里的用户决定。用户明确提过的要求不要回退。
-2. `packages/protocol/src/index.ts` —— 客户端与 Host 的唯一契约；改接口先改这里。
+2. `packages/protocol/src/` —— 客户端与 Host 的唯一契约，按领域分文件（`index.ts` 的文件头说明每个文件放什么）；改接口先改这里。
 3. `docs/architecture.md` —— 模块地图、数据流、"改 X 去哪里"；`README.md` —— 构建、打包、目录；代测步骤在 `docs/test-guides/`。
 
 ## 工作方式

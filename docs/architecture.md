@@ -1,13 +1,13 @@
 # Tandem 架构地图
 
 > 目标：新加入的人或 agent 只读这一页 + 目标目录的少量文件，就能安全修改；改完用 `node scripts/check.mjs` 自动发现回归。
-> 与 `AGENTS.md`、`docs/design.md`、`packages/protocol/src/index.ts` 冲突时，以它们为准。
+> 与 `AGENTS.md`、`docs/design.md`、`packages/protocol/src/` 冲突时，以它们为准。
 
 ## 1. 顶层目录
 
 | 路径 | 职责 |
 |---|---|
-| `packages/protocol/src/index.ts` | 客户端 ↔ 工作站/主机唯一契约：REST/WS 消息、Session/Profile/Permission/Budget 等类型 |
+| `packages/protocol/src/` | 客户端 ↔ 工作站/主机唯一契约，按领域分文件：REST/WS 消息、Session/Profile/Permission/Budget 等类型；`index.ts` 汇总导出并说明每个文件放什么 |
 | `packages/server` | 工作站服务：账号、主机上下文（本机 + 执行器）、Fastify REST + WS、agent 循环、provider、工具、权限、持久化 |
 | `packages/web` | React 19 客户端；桌面端与安卓 App 复用同一份构建 |
 | `packages/desktop` | Electron 壳：内置工作站服务、窗口/托盘/通知、Windows 打包 |
@@ -154,7 +154,7 @@ sequenceDiagram
 
 ## 5. 关键约定
 
-1. **协议优先**：新增/修改 REST 字段、WS 消息、共享类型，先在 `packages/protocol/src/index.ts` 定义，再改 server/web。
+1. **协议优先**：新增/修改 REST 字段、WS 消息、共享类型，先在 `packages/protocol/src/` 对应领域的文件里定义，再改 server/web。
 2. **UI 原语唯一来源**：菜单、弹层、下拉、按钮只能来自 `packages/web/src/components/ui/`；禁止手写 `role="menu"`、`popover-panel`、原生 `<select>`。
 3. **ui-audit**：`node scripts/ui-audit.mjs` 必须 0 问题；确需例外在该行写 `ui-audit-ignore` 并说明原因。
 4. **测试 Host 隔离**：一律 `TANDEM_HOME=/tmp/tandem-xxx` + 独立端口；不碰 `~/.tandem`。真实 Key 只放 `/tmp` 副本，测试后删除，Key/中转 URL 不进日志与文档。
