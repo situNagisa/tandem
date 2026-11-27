@@ -192,6 +192,7 @@ export async function runExecutorCheck(home) {
           apiKey: `sk-exec-${randomUUID()}`,
           models: ['exec-model'],
           defaultModel: 'exec-model',
+          modelCapabilities: { 'exec-model': { maxOutputTokens: 64000 } },
         }),
       },
       alice.accessToken,

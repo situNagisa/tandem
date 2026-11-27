@@ -113,9 +113,9 @@ export function registerProfileRoutes(app: FastifyInstance, deps: RouteDeps): vo
     if (accountModeReply(host, reply)) return;
     try {
       const input = parseProfileInput(req.body);
-      // 分组的能力覆盖（含输出上限）可能变了：丢掉能力缓存，模型菜单/会话信息立刻读到新值。
-      host.capabilityCache.clear();
-      return host.profiles.toPublic(host.profiles.create(input));
+      const created = host.profiles.create(input);
+      host.notifyProfilesChanged();
+      return host.profiles.toPublic(created);
     } catch (err) {
       return bad(reply, (err as Error).message);
     }
@@ -128,8 +128,9 @@ export function registerProfileRoutes(app: FastifyInstance, deps: RouteDeps): vo
     try {
       const input = parseProfileInput(req.body);
       const updated = host.profiles.update(id, input);
-      host.capabilityCache.clear();
-      return updated ? host.profiles.toPublic(updated) : bad(reply, '账号不存在', 404);
+      if (!updated) return bad(reply, '账号不存在', 404);
+      host.notifyProfilesChanged();
+      return host.profiles.toPublic(updated);
     } catch (err) {
       return bad(reply, (err as Error).message);
     }
@@ -139,7 +140,7 @@ export function registerProfileRoutes(app: FastifyInstance, deps: RouteDeps): vo
     if (accountModeReply(host, reply)) return;
     const { id } = req.params as { id: string };
     if (!host.profiles.delete(id)) return bad(reply, '账号不存在', 404);
-    host.capabilityCache.clear();
+    host.notifyProfilesChanged();
     return reply.code(204).send();
   });
 

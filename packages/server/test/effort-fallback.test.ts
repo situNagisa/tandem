@@ -75,7 +75,7 @@ function call(p: StoredProfile, model: string, onEffortDropped: (detail: string)
     blocks: [],
     signal: new AbortController().signal,
     idleTimeoutSec: 30,
-    maxTokens: 8192,
+    maxOutputTokens: 64_000,
     effort: 'medium',
     onEffortDropped,
     onRateLimit: () => {},
@@ -140,14 +140,15 @@ test('OpenAI 兼容：中转包装后的 reasoning_effort 拒绝，去掉后重�
 });
 
 test('OpenAI 兼容：与思考无关的 400 不降级，按上限重试一次后报错', async () => {
-  const unrelated = JSON.stringify({ error: { message: 'max_tokens is too large for this model' } });
+  const unrelated = JSON.stringify({ error: { message: 'This model supports at most 4096 completion tokens, but you requested 64000.' } });
   const details: string[] = [];
   await withServer(
     () => ({ status: 400, body: unrelated }),
     async (baseUrl, bodies) => {
-      await assert.rejects(call(profile('openai-compatible', `${baseUrl}/v1`), 'gpt-6-luna', (d) => details.push(d)), /max_tokens is too large/);
-      // 输出上限超限按当前值减半重试一次；仍 400 就报错，不计为思考参数降级。
+      await assert.rejects(call(profile('openai-compatible', `${baseUrl}/v1`), 'gpt-6-luna', (d) => details.push(d)), /supports at most 4096/);
+      // 按上游明确给出的最大值重试一次；仍 400 就报错，不计为思考参数降级。
       assert.equal(bodies.length, 2);
+      assert.equal(bodies[1]!.max_tokens, 4096);
     },
   );
   assert.deepEqual(details, []);

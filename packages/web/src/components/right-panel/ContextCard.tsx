@@ -105,18 +105,17 @@ export function ContextCard({ data }: { data: ContextBreakdownData }) {
           )
         })}
       </div>
-      {data.outputLimit ? (
-        <div
-          data-output-limit
-          className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-1.5 text-[12px] leading-4 text-muted"
-        >
-          <span>单次输出上限</span>
-          <span className="font-mono tabular-nums text-text-soft">
-            {formatTokens(data.outputLimit.maxOutputTokens)}
-            {data.outputLimit.source === 'default' ? '（默认）' : ''}
-          </span>
-        </div>
-      ) : null}
+      <div
+        data-output-limit
+        className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-1.5 text-[12px] leading-4 text-muted"
+      >
+        <span>单次输出上限</span>
+        <span className="font-mono tabular-nums text-text-soft">
+          {data.outputLimit
+            ? `${formatTokens(data.outputLimit.maxOutputTokens)}（${data.outputLimit.source === 'group' ? '分组' : '官方'}）`
+            : '未知'}
+        </span>
+      </div>
       {quota && (
         <div
           className="mt-2 border-t border-border pt-1.5 text-[12px] leading-4 text-muted"

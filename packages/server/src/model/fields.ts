@@ -1,0 +1,26 @@
+// 官方模型表的字段集合，以及比较字段值用的稳定序列化。
+export const PRICE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h'] as const;
+export const FIELD_KEYS = [...PRICE_FIELDS, 'maxOutputTokens'] as const;
+
+export interface TableEntryFields {
+  model: string;
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite5m?: number;
+  cacheWrite1h?: number;
+  maxOutputTokens?: number;
+  longPrompt?: { threshold: number; rates: import('@tandem/protocol').UnitPrice };
+}
+
+export function hasAnyField(entry: TableEntryFields): boolean {
+  return FIELD_KEYS.some((key) => entry[key] !== undefined);
+}
+
+/** 与键顺序无关的 JSON（比较分段价时，解析顺序不同不算调价）。 */
+export function stableJson(value: unknown): string {
+  if (value === null || value === undefined || typeof value !== 'object') return JSON.stringify(value ?? null);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(',')}}`;
+}

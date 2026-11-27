@@ -80,8 +80,8 @@ function request(baseUrl: string, model: string, onEffortDropped: () => void, bl
     blocks: blocks as any,
     signal: new AbortController().signal,
     idleTimeoutSec: 30,
-    maxTokens: 8192,
-    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+    // 单次输出上限由调用方给出（MODEL-17）；这里默认 64000，个别用例显式传。
+    maxOutputTokens: maxOutputTokens ?? 64_000,
     effort,
     onEffortDropped,
     onRateLimit: () => {},
@@ -172,12 +172,12 @@ test('上游提示 thinking.type.enabled 不支持：改用 adaptive 重试成�
 });
 
 test('与思考无关的 400（如 max_tokens 超限）不被当成思考不支持而降级，按上限重试一次后报错', async () => {
-  const maxTokensError = '{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 99999 > 64000, which is the maximum allowed"}}';
+  const maxTokensError = '{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 99999 > 64000, which is the maximum allowed number of output tokens for claude-opus-5-5"}}';
   let dropped = 0;
   await withServer(
     () => ({ status: 400, body: maxTokensError }),
     async (baseUrl, captured) => {
-      await assert.rejects(request(baseUrl, 'claude-opus-5-5', () => dropped++), /max_tokens: 99999/);
+      await assert.rejects(request(baseUrl, 'claude-opus-5-5', () => dropped++, [], 'medium', 99_999), /max_tokens: 99999/);
       // 解析出允许值 64000，重试一次；仍然 400 就报错，不再继续。
       assert.equal(captured.length, 2);
       assert.equal(captured[1]!.body.max_tokens, 64000);
@@ -187,7 +187,7 @@ test('与思考无关的 400（如 max_tokens 超限）不被当成思考不支�
 });
 
 test('手动思考型号：400 纠正到更小的上限后重夹 budget_tokens，避免二次 400', async () => {
-  const reject = '{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 128000 > 8000, which is the maximum allowed"}}';
+  const reject = '{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 128000 > 8000, which is the maximum allowed number of output tokens for claude-sonnet-4-5"}}';
   await withServer(
     (_captured, attempt) => (attempt === 1 ? { status: 400, body: reject } : { status: 200, body: OK_STREAM }),
     async (baseUrl, captured) => {

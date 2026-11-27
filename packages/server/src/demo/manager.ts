@@ -27,7 +27,8 @@ interface DemoStateFile {
 const PROFILE_NAME = '演示模型';
 const PROFILE_MODELS = ['demo-model', 'demo-backup'];
 
-function demoProfileInput() {
+/** 演示工作区的账号：两个演示模型都在分组能力里显式写出输出上限（MODEL-17）。 */
+export function demoProfileInput() {
   return {
     name: PROFILE_NAME,
     kind: 'demo' as const,
@@ -37,8 +38,8 @@ function demoProfileInput() {
     models: PROFILE_MODELS,
     defaultModel: PROFILE_MODELS[0]!,
     modelCapabilities: {
-      'demo-model': { contextWindow: 32_000, efforts: [] },
-      'demo-backup': { contextWindow: 32_000, efforts: [] },
+      'demo-model': { contextWindow: 32_000, efforts: [], maxOutputTokens: 8_192 },
+      'demo-backup': { contextWindow: 32_000, efforts: [], maxOutputTokens: 8_192 },
     },
   };
 }

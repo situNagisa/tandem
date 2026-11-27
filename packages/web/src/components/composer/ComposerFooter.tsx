@@ -17,6 +17,7 @@ import { VoiceButton, type VoiceButtonHandle } from '../voice/VoiceButton'
 import { ModelMenu } from './ModelMenu'
 import { MobileMoreMenu, PermissionModeMenu, ThinkingModeMenu } from './ComposerMenus'
 import { MAX_ATTACHMENTS } from './composerTypes'
+import type { ModelOutputLimit } from '../../lib/types'
 
 interface ComposerFooterProps {
   disabled: boolean
@@ -60,7 +61,7 @@ interface ComposerFooterProps {
   longContext: boolean | undefined
   longContextInfo: LongContextCapability | undefined
   contextNote: string | undefined
-  outputLimit: { maxOutputTokens: number; source: 'override' | 'provider' | 'official' | 'default' } | undefined
+  outputLimit: ModelOutputLimit | undefined
   profilesLoading: boolean
   modelDisabled: boolean
   modelMenuOpen: boolean

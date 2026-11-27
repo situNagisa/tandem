@@ -20,6 +20,9 @@ import { costOf, priceForModel } from '../usage.js';
 import { errorMessage } from '../util/text.js';
 import type { QueuedUserInput, SessionRecord, SessionRuntime } from '../types.js';
 import type { Host } from '../host.js';
+
+/** 会话标题请求的单次输出上限：固定小请求，不查模型的上限（MODEL-17）。 */
+const TITLE_MAX_TOKENS = 200;
 import { compactHistory } from './compaction.js';
 import { cleanTitle, isContentBlock, rememberTextOf } from './helpers.js';
 
@@ -382,7 +385,7 @@ export async function autoTitle(host: Host, rec: SessionRecord, firstText: strin
         { text: firstText.slice(0, 2000) },
         rec.cwd,
       ),
-      maxTokens: 200,
+      maxTokens: TITLE_MAX_TOKENS,
       signal: controller.signal,
     });
     host.markKeySuccess(rec.profileId, rec.groupId, titleKey?.keyId);

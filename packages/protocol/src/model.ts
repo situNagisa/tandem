@@ -31,7 +31,7 @@ export interface ModelCapabilities {
   longContext?: LongContextCapability;
   /** 上下文相关提示（如 Haiku 5.5 超过 100K token 的提示按更高价格计费）。 */
   contextNote?: string;
-  /** 单次输出上限（思考与回答合计）；账号/分组里手动覆盖该型号的默认值。 */
+  /** 单次输出上限（思考与回答合计）：分组里为这个模型设置的值，优先于官方模型表。 */
   maxOutputTokens?: number;
 }
 
@@ -124,11 +124,9 @@ export interface ProfileGroup {
   fallbackGroupIds?: string[];
   /** 模型映射表：模型名（界面显示的名字）→ 发给上游的模型 id；没收录的模型原样发送。 */
   modelMap?: Record<string, string>;
-  /** 拉取模型列表时上游上报的单次输出上限（模型名 → max_tokens），保存后请求时直接用。 */
-  reportedLimits?: Record<string, number>;
 }
 
-export interface ProfileGroupInput { id?: string; name: string; kind?: ProviderKind; apiKey?: string; /** 单 Key 快捷字段，等价于 apiKeys=[{apiKey}] */ apiKeys?: ProfileKeyInput[]; keyStrategy?: KeyStrategy; baseUrl?: string; models: string[]; defaultModel: string; multiplier?: number; price?: Record<string, UnitPrice>; modelCapabilities?: Record<string, ModelCapabilities>; longContext?: boolean; fallbackGroupIds?: string[]; modelMap?: Record<string, string>; reportedLimits?: Record<string, number> }
+export interface ProfileGroupInput { id?: string; name: string; kind?: ProviderKind; apiKey?: string; /** 单 Key 快捷字段，等价于 apiKeys=[{apiKey}] */ apiKeys?: ProfileKeyInput[]; keyStrategy?: KeyStrategy; baseUrl?: string; models: string[]; defaultModel: string; multiplier?: number; price?: Record<string, UnitPrice>; modelCapabilities?: Record<string, ModelCapabilities>; longContext?: boolean; fallbackGroupIds?: string[]; modelMap?: Record<string, string> }
 
 /** 余额查询平台：auto 按 baseUrl 识别已知平台；none 关闭；custom 用 url/path。 */
 export type BalancePlatform =
@@ -188,8 +186,10 @@ export interface ModelInfo {
   effortNote?: string; // 该协议下的生效说明（如中转是否透传）
   longContext?: LongContextCapability; // 支持 1M 上下文时菜单显示 200K / 1M 开关
   contextNote?: string; // 上下文提示（如 Haiku 5.5 超 100K 价更高）
-  /** 单次输出上限（思考与回答合计）。 */
+  /** 单次输出上限（思考与回答合计）；分组没有设置、官方模型表里也没有时不返回。 */
   maxOutputTokens?: number;
-  /** 输出上限的来源：分组/账号覆盖、上游模型列表上报、官方表、保守默认值。 */
-  maxOutputTokensSource?: 'override' | 'provider' | 'official' | 'default';
+  /** 输出上限的来源：分组里的设置，或官方模型表。 */
+  maxOutputTokensSource?: 'group' | 'official';
+  /** 官方模型表里这个模型名的单次输出上限，与分组是否设置无关；表里没有时不返回。 */
+  officialMaxOutputTokens?: number;
 }

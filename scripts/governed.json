@@ -7,6 +7,14 @@
         "wire.ts"
       ],
       "imports": []
+    },
+    {
+      "path": "packages/server/src/model",
+      "entry": "index.ts",
+      "imports": [
+        "@tandem/protocol",
+        "packages/server/src/util"
+      ]
     }
   ],
   "docs": [
@@ -112,6 +120,29 @@
       ],
       "note": "官方单价只在 packages/server/src/model-prices.ts 维护（内置表 + 工作站数据目录的 model-prices.json）；计价用 usage.ts 的 resolvePriceForModel，设置页按厂商配置解析规则并刷新。",
       "enforced": false
+    },
+    {
+      "id": "output-limit",
+      "name": "单次输出上限（分组设置与官方模型表两个来源）",
+      "home": [
+        "packages/server/src/model/"
+      ],
+      "features": [
+        {
+          "what": "给单次输出上限接一个数字兜底",
+          "pattern": "max(?:Output)?Tokens\\s*(?:\\?\\?|\\|\\|)\\s*\\d"
+        },
+        {
+          "what": "用写死的数字常量当输出上限默认值",
+          "pattern": "(?:MAX|DEFAULT)_(?:MAX_)?OUTPUT_TOKENS\\s*=\\s*\\d"
+        },
+        {
+          "what": "按模型名正则写死输出上限",
+          "pattern": "officialMaxOutputTokens\\s*\\(|maxOutputTokensFor\\s*\\("
+        }
+      ],
+      "note": "输出上限只来自分组设置或官方模型表（MODEL-17），解析入口只有 packages/server/src/model/ 的 outputLimitFor；显示与发送都调用它（MODEL-19）。",
+      "enforced": true
     }
   ]
 }

@@ -937,6 +937,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     {
       // MODEL-17…20 / CONV-20/21：输出上限。四个分组各自独立，避免用例之间互相改坏：
       // g-limit-a 编辑上限、g-limit-b 展示上限、g-limit-c 截断流程、g-limit-reject 上游拒绝。
+      // MODEL-17：输出上限只来自官方模型表或分组设置；表里没有的模型名在分组上显式写出上限。
       id: 'p-limit',
       name: '输出上限账号',
       kind: 'anthropic',
@@ -951,6 +952,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-limit-a',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
+          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
         },
         {
           id: 'g-limit-b',
@@ -958,6 +960,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-limit-b',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
+          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
         },
         {
           id: 'g-limit-c',
@@ -965,6 +968,10 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-limit-c',
           models: ['claude-sonnet-5-5', 'claude-sonnet-4-5'],
           defaultModel: 'claude-sonnet-5-5',
+          modelCapabilities: {
+            'claude-sonnet-5-5': { maxOutputTokens: 128000 },
+            'claude-sonnet-4-5': { maxOutputTokens: 64000 },
+          },
         },
         {
           id: 'g-limit-reject',
@@ -972,11 +979,26 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-limit-reject',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
+          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
         },
       ],
       createdAt: Date.now() - 26_800,
     },
   ]
+
+  // MODEL-17：官方模型表里没有最大输出的模型名（夹具造的 mock-* / route-* 等）在账号与分组上
+  // 显式写出输出上限，回归里的会话才能发送；已有的设置不动。
+  const FIXTURE_MAX_OUTPUT_TOKENS = 64_000
+  const fillOutputLimits = (holder) => {
+    const capabilities = (holder.modelCapabilities ??= {})
+    for (const model of holder.models ?? []) {
+      if (!capabilities[model]) capabilities[model] = { maxOutputTokens: FIXTURE_MAX_OUTPUT_TOKENS }
+    }
+  }
+  for (const profile of profiles) {
+    fillOutputLimits(profile)
+    for (const group of profile.groups ?? []) fillOutputLimits(group)
+  }
 
   const common = {
     cwd: repo,
