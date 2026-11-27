@@ -145,6 +145,10 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
+/* 远跳前把落点视口里会露出的行按真实内容渲染（跳转模块按行标记）。 */
+.msg-row[data-jump-render] {
+  content-visibility: visible;
+}
 /* 只有工具调用的消息行上下收紧：工具行更紧凑，但不和正文贴在一起（反馈11#04）。 */
 .msg-row[data-tool-only="true"] {
   margin-top: -10px;

@@ -29,6 +29,8 @@ export function sessionJumpKey(hostId: string, sessionId: string): string {
 
 /** 每次跳转发一次的窗口事件（观察者据此知道正在跳转）。 */
 export const JUMP_EVENT = 'tandem-jump-message'
+/** 远跳前把落点视口里会露出的行标上这个属性：样式让它按真实内容渲染。 */
+export const LANDING_ATTR = 'data-jump-render'
 /** 高亮停留时长（CONV-29 要求短暂高亮）。 */
 const HIGHLIGHT_MS = 1200
 
@@ -117,6 +119,12 @@ export function goalOf(box: HTMLElement, el: HTMLElement, align: JumpAlign): num
   return Math.min(max, Math.max(0, rowTop - gap))
 }
 
+/** 落点时目标顶端到对话区顶端的距离：贴顶留 16px；比视口还高的行也贴顶；其余居中。 */
+export function landingOffset(box: HTMLElement, el: HTMLElement, align: JumpAlign): number {
+  const height = el.getBoundingClientRect().height
+  return align === 'start' || height >= box.clientHeight - 32 ? 16 : (box.clientHeight - height) / 2
+}
+
 /** 目标元素：消息行或工具卡（先展开折叠的工具行，落点按展开后的高度算）。 */
 export function targetElement(box: HTMLElement, target: JumpTarget): HTMLElement | null {
   if (target.toolUseId) {
@@ -126,6 +134,45 @@ export function targetElement(box: HTMLElement, target: JumpTarget): HTMLElement
   }
   if (target.messageId) return box.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target.messageId)}"]`)
   return null
+}
+
+/**
+ * 远跳之前把落点视口里会露出的行按真实内容渲染：从目标行起向后盖满视口下沿、
+ * 向前盖住视口上沿（贴顶时是目标上方露出的那一条，居中时是上半屏），两端各多留
+ * 第一帧那一小段（margin）。每轮按当前布局一次量完、整批标记，量出的覆盖不够再补一轮，
+ * 返回按真实高度算的落点。
+ */
+export function renderLanding(box: HTMLElement, el: HTMLElement, align: JumpAlign, margin = 0): number {
+  clearLanding(box)
+  const rows = [...box.querySelectorAll<HTMLElement>('.msg-row[data-message-id]')]
+  const targetRow = el.closest<HTMLElement>('.msg-row[data-message-id]')
+  const index = targetRow ? rows.indexOf(targetRow) : -1
+  if (!targetRow || index < 0) return goalOf(box, el, align)
+  let goal = goalOf(box, el, align)
+  for (let round = 0; round < 3; round += 1) {
+    goal = goalOf(box, el, align)
+    const base = box.scrollTop - box.getBoundingClientRect().top
+    const rects = rows.map((row) => row.getBoundingClientRect())
+    const needsBottom = goal + box.clientHeight + margin
+    let end = index
+    while (end + 1 < rows.length && rects[end]!.bottom + base < needsBottom) end += 1
+    let start = index
+    while (start > 0 && rects[start]!.top + base > goal - margin) start -= 1
+    let added = false
+    for (let i = start; i <= end; i += 1) {
+      if (rows[i]!.hasAttribute(LANDING_ATTR)) continue
+      rows[i]!.setAttribute(LANDING_ATTR, '')
+      added = true
+    }
+    if (!added) return goal
+  }
+  return goal
+}
+
+/** 跳转结束（到达、被打断、被替换）后去掉落点渲染标记；contain-intrinsic-size 会记住真实高度。 */
+export function clearLanding(box: HTMLElement | null): void {
+  if (!box) return
+  for (const row of box.querySelectorAll(`[${LANDING_ATTR}]`)) row.removeAttribute(LANDING_ATTR)
 }
 
 /** 跳到一条消息 / 一张工具卡：短暂高亮目标行（CONV-29）。 */
@@ -169,9 +216,10 @@ export function JumpRunner({
     if (!scroll) return
     return scroll.onJumpEnd((token) => {
       if (phase.current && phase.current.token === token) phase.current = null
+      clearLanding(box)
       settleJump(token)
     })
-  }, [scroll])
+  }, [scroll, box])
 
   useEffect(() => {
     if (!request) {
@@ -195,10 +243,25 @@ export function JumpRunner({
       settleJump(request.token)
       return
     }
-    const goal = goalOf(box, el, request.align)
+    const segment = request.align === 'start' ? 24 : 36
+    // 目标行被 content-visibility 跳过时它的位置只是估计：先把落点会露出的行按真实内容
+    // 渲染，落点才可信（视口高度、贴底钳制都按真实高度算）。
+    const skipped = !!el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })
+    const wanted = goalOf(box, el, request.align)
+    // 贴到估计的线尾（跨会话打开时目标后面的行还只是 96px 的估计）同样要先把落点会露出的行
+    // 渲染出来，否则越界的位置按估计的线尾被钳住，落点落在真正的目标下方。
+    const atEstimatedEnd = wanted >= Math.max(0, box.scrollHeight - box.clientHeight) - 0.5
+    let goal = skipped || atEstimatedEnd ? renderLanding(box, el, request.align, segment) : wanted
     const far = Math.abs(goal - box.scrollTop) > box.clientHeight * 1.5
-    const initial = far ? goal + (request.align === 'start' ? 24 : 36) : undefined
+    let initial: number | undefined
+    if (far) {
+      // 第一帧停在来的方向前一小段，之后从这一小段滑到位（向后跳从下往上、向前跳从上往下）。
+      goal = renderLanding(box, el, request.align, segment)
+      const direction = goal >= box.scrollTop ? 1 : -1
+      initial = goal - direction * segment
+    }
     // 每帧按目标元素当前的位置算落点：远跳时视口外的行参与布局后位置会变。
+    const landingId = request.target.messageId
     scroll.animateTo({
       token: request.token,
       getGoal: () => {
@@ -208,6 +271,7 @@ export function JumpRunner({
       },
       maxMs: JUMP_MS + 80,
       ...(initial !== undefined ? { initial } : {}),
+      ...(landingId ? { landing: { id: landingId, offset: landingOffset(box, el, request.align) } } : {}),
     })
     if (request.target.highlight === true) markJumpTarget(el)
     // eslint-disable-next-line react-hooks/exhaustive-deps

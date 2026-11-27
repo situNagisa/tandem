@@ -14,11 +14,14 @@ export { useWindowEdges } from './windowEdges'
 export { useTurnNav, type TurnProgress } from './progress'
 export {
   JumpRunner,
+  LANDING_ATTR,
+  clearLanding,
   goalOf,
   isJumpCurrent,
   isJumpPending,
   jumpTo,
   markJumpTarget,
+  renderLanding,
   sessionJumpKey,
   settleJump,
   subscribeJump,
