@@ -222,7 +222,7 @@ function locateAndJump(options: {
   scroll: ConversationScroll
   windowApi: WindowApi | null
   request: JumpRequest
-  phase: { token: number; replaced: boolean; extended: boolean; direction: number }
+  phase: { token: number; replaced: boolean; extended: number; direction: number }
   attempt: { current: () => void }
 }): void {
   const { box, scroll, windowApi, request, phase, attempt } = options
@@ -239,22 +239,22 @@ function locateAndJump(options: {
       return
     }
     const segment = request.align === 'start' ? 24 : 36
-    // 换回来的这一段在落点处不够长（后面的行还没取回来）时先多取一页：落点要能停到目标上，
-    // 不能按这段的线尾钳住。取不到（到线尾了）就按钳住的位置走。
+    // 目标行被 content-visibility 跳过时它的位置只是估计：先把落点会露出的行按真实内容
+    // 渲染，落点才可信（视口高度、贴底钳制都按真实高度算）。
+    const skipped = !!el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })
     const wanted = goalWanted(box, el, request.align)
     const max = Math.max(0, box.scrollHeight - box.clientHeight)
-    if (wanted > max + 0.5 && windowApi && !current.extended) {
-      current.extended = true
+    let goal = skipped || wanted > max + 0.5 ? renderLanding(box, el, request.align, segment) : Math.min(max, wanted)
+    // 落点下面已挂载的内容要盖满视口（按量到的真实高度，不按行数）：没盖满而后面还有
+    // 内容，就再接一段再起跳；接不到（到线尾了）按当前窗口的末端走。
+    const covered = goalWanted(box, el, request.align) <= Math.max(0, box.scrollHeight - box.clientHeight) + 0.5
+    if (!covered && windowApi && current.extended < 3) {
+      current.extended += 1
       void windowApi.extendLater().then((ok) => {
         if (!ok) attempt.current()
       })
       return
     }
-    // 目标行被 content-visibility 跳过时它的位置只是估计：先把落点会露出的行按真实内容
-    // 渲染，落点才可信（视口高度、贴底钳制都按真实高度算）。
-    const skipped = !!el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })
-    const atEnd = wanted > max + 0.5
-    let goal = skipped || atEnd ? renderLanding(box, el, request.align, segment) : Math.min(max, wanted)
     // 换过窗口的那一次没有「起跳位置」可言：一律从落点前一小段开始，方向按发起时的来向。
     const far = current.replaced || Math.abs(goal - box.scrollTop) > box.clientHeight * 1.5
     let initial: number | undefined
@@ -312,7 +312,7 @@ export function JumpRunner({
   const request = useJumpRequest(conversationKey)
   // 这次请求换过窗口没有：只在找不到目标时换一次，换完还找不到就结束。
   // direction 在发起跳转（还没换窗口）时定下来，换窗口后 scrollTop 与旧内容没有可比性。
-  const phase = useRef<{ token: number; replaced: boolean; extended: boolean; direction: number } | null>(null)
+  const phase = useRef<{ token: number; replaced: boolean; extended: number; direction: number } | null>(null)
   // 多取一页没取到时重跑一次（这时按当前窗口的线尾钳住走）。
   const attempt = useRef<() => void>(() => {})
 
@@ -333,7 +333,7 @@ export function JumpRunner({
     if (!box || !scroll) return
     if (!phase.current || phase.current.token !== request.token) {
       const id = request.target.messageId
-      phase.current = { token: request.token, replaced: false, extended: false, direction: id ? directionOf(id) : 1 }
+      phase.current = { token: request.token, replaced: false, extended: 0, direction: id ? directionOf(id) : 1 }
       if (id) onTarget(id)
     }
     locateAndJump({ box, scroll, windowApi, request, phase: phase.current, attempt })

@@ -76,6 +76,8 @@ export function useCurrentTurnTracking(options: {
   scrollRef: RefObject<HTMLElement | null>
   /** 窗口第一条消息所在的轮（视口顶部落在它上面时按它算当前轮）。 */
   leadingTurnId?: string
+  /** 窗口后面还有消息（不在线尾）：窗口的末端不算线的末端。 */
+  hasLater?: boolean
 }): void {
   const { scopeKey, turns, scrollRef } = options
   const leadingTurnNo = options.leadingTurnId
@@ -93,17 +95,19 @@ export function useCurrentTurnTracking(options: {
     }
     const turnNoById = new Map(turns.map((turn) => [turn.id, turn.no]))
     let frame = 0
+    const atTail = options.hasLater !== true
     const measure = () => {
       frame = 0
       const store = useTurnNav.getState()
       const distance = root.scrollHeight - root.scrollTop - root.clientHeight
-      // 跳转目标一直算当前轮，直到用户移动视图；贴到最底是最后一轮（CONV-27），
-      // 「回到底部」这类把视图带到线尾的动作也算移动。
-      if (store.progress[scopeKey]?.sticky && distance >= 40) return
+      // 贴到线尾的最底才是最后一轮；窗口后面还有内容时窗口末端不算到底（CONV-27）。
+      const atBottom = atTail && distance < 40
+      // 跳转目标一直算当前轮，直到用户移动视图；「回到底部」把视图带到线尾也算移动。
+      if (store.progress[scopeKey]?.sticky && !atBottom) return
       const no = currentTurnNo({
         topTurnNo: topTurnNoAt(root, turnNoById, leadingTurnNo),
         total: turns.length,
-        atBottom: distance < 40,
+        atBottom,
       })
       const turn = turns[no - 1]
       if (!turn) return
@@ -152,5 +156,5 @@ export function useCurrentTurnTracking(options: {
       root.removeEventListener('pointerdown', onUserScroll)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [scopeKey, turns, scrollRef, leadingTurnNo])
+  }, [scopeKey, turns, scrollRef, leadingTurnNo, options.hasLater])
 }

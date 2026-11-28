@@ -67,6 +67,7 @@ class ScrollImpl extends ScrollCore implements ConversationScroll, ScrollInputHo
       this.writeBottom()
       this.schedule()
     }
+    this.updateButton()
   }
 
   detachDom(): void {
@@ -95,6 +96,7 @@ class ScrollImpl extends ScrollCore implements ConversationScroll, ScrollInputHo
     this.followRun.stop()
     if (!keepJump) this.jump.abandon()
     this.followRun.open()
+    this.updateButton()
   }
 
   setTail(tail: boolean): void {

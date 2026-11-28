@@ -119,6 +119,7 @@ export function TurnRail({
     turns: conversation.turns,
     scrollRef,
     ...(leadingTurn ? { leadingTurnId: leadingTurn.id } : {}),
+    hasLater: conversation.hasLater,
   })
   // 反馈8#07：着色固定表示上下文占用，不再提供「花费 / 上下文」切换。
   const weights = useMemo(() => turns.map((turn) => turnWeight(turn.stats)), [turns])

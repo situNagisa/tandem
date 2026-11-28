@@ -22,7 +22,7 @@ export class ScrollCore {
   protected lastHeight = -1
   protected heightAtFrame = -1
   protected boxSize = ''
-  protected buttonShown = false
+  protected buttonShown: boolean | null = null
 
   protected writes = 0
   protected lastWriteAt = 0
