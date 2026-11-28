@@ -92,7 +92,7 @@
 | `src/lib/types.ts` | 客户端内部类型（UiMessage、SettingsTab、路由） |
 | `src/lib/fileLinks.ts` | 文件引用识别：Markdown 链接、行内代码、纯文本路径 |
 | `src/lib/format.ts` / `profileModels.ts` / `turnWindow.ts` | 纯函数：格式化、账号模型分组、轮次大纲的可见区间 |
-| `src/conversation/` | 轮的只读视图与交互的家（已治理，入口 `index.ts`）：`model.ts`（把服务端 `turns` 变成视图用的轮）、`useConversation.ts`（轮列表、当前轮状态、窗口操作）、`currentTurn.ts`（视口顶部所在的轮）、`jump.tsx`（`JumpRunner` 与跳转请求/落点）、`scroll*.ts`（跟随、贴底、滚动输入与锚定，唯一写 `scrollTop` 的地方）、`window.ts`/`windowEdges.ts`（一段连续窗口与边缘接续）、`fetch.ts`（按方向/目标/线尾取数）、`viewedLine.ts`（正在看哪条线）、`lineSession.ts`（原线数据来源）、`progress.ts`（每个视图的轮次导航状态） |
+| `src/conversation/` | 轮的只读视图与交互的家（已治理，入口 `index.ts`）：`model.ts`（把服务端 `turns` 变成视图用的轮）、`useConversation.ts`（轮列表、当前轮状态、窗口操作）、`currentTurn.ts`（视口顶部所在的轮）、`jump.tsx`（`JumpRunner`、跳转请求、落点与落点处的行先渲染）、`jumpMotion.ts`（跳转的运动：位置 = 此刻的落点 + 起跳距离 ×（1 − 缓动进度））、`scrollCore.ts`（状态与写入，唯一写 `scrollTop` 的地方）、`scroll.ts`（打开/跟随/跳转/事件分发）、`scrollFollow.ts`（贴底跟随）、`scrollJump.ts`（跳转的启动、推进、结束与打断）、`scrollAnchor.ts`（阅读时按视口首行保持位置）、`scrollDom.ts`/`scrollInput.ts`/`scrollObservers.ts`（DOM 观察与输入，只报告不写位置）、`backToBottom.ts`（回到底部：窗口不在线尾时先换成线尾一页）、`window.ts`/`windowEdges.ts`（一段连续窗口与边缘接续）、`fetch.ts`（按方向/目标/线尾取数）、`viewedLine.ts`（正在看哪条线）、`lineSession.ts`（原线数据来源）、`progress.ts`（每个视图的轮次导航状态） |
 | `src/components/readonly/` | 只读会话视图的唯一实现：`ReadOnlySessionView.tsx`（外部会话、子代理、看原线共用消息列表、轮次图、窗口与跳转）、`LineSessionView.tsx`（看原线的顶部说明与「回到当前线」） |
 | `src/components/sessionGraph/` | 会话图：`layout.ts`（唯一布局、列复用与行序）、`lines.ts`（原线段汇入摘要节点与接入连线）、`data.ts`（服务端树/只读消息流 → 布局输入）、`useGraphTree.ts`（按树拉取缓存）、`SessionGraphView.tsx`/`SessionGraphCard.tsx`（渲染、卡片与全高）、`GraphDirectionButton.tsx`（方向切换） |
 | `src/components/ui/*` | Button/Menu/Modal/Tooltip/Controls 等唯一 UI 原语来源 |
@@ -164,6 +164,8 @@ sequenceDiagram
 - **压缩 = 在同一个会话里开一条新线**：当前线完整写成原线文件，当前线日志原子地换成「摘要消息 + 保留的轮」，保留的轮沿用消息 id。分叉是在新会话里开线。四个压缩入口共用 `packages/server/src/host/compaction.ts` 的 `compactLine`。
 - **轮由服务端算**：`packages/server/src/conversation/` 从一条线的消息得出轮列表。协议里 `Session.turns`（`SessionTurnMark[]`）是当前线的完整大纲，`Session.lines`（`SessionLine[]`）是原线登记，`MessagePage.firstMessageTurnId` 是本页第一条消息所在的轮；WS `message_start` / `message_end` 在开一轮时带 `turn`。读原线用 `GET /api/sessions/:id/lines/:lineId` → `SessionLineView`，分页与大纲接口接受 `line=<线id>`。
 - **位置只用消息 id**（轮的 id = 它开头那条消息的 id），轮号只用于显示。
+- **替换当前线只走一个函数**：`packages/server/src/host/line-replace.ts` 的 `replaceLine`（压缩、撤销压缩、清空、回退、删掉空的助手占位都调用它）换消息并落盘、更新会话的更新时间、按新的当前线重估上下文占用、广播快照与会话摘要。会话上的占用是「最近一次请求（按真实 usage 校准）或最近一次替换当前线」时的数。`scripts/governed.json` 的 `current-line-replace` 概念强制别处不直接改写消息数组。
+- **跳转的画面**：动画的量是「目标到落点的距离」，每一帧与途中内容高度变化的同一帧绘制前都按目标元素此刻的位置重算；远处与未加载的目标先出现在落点前一小段（从来的方向，来向在发起跳转时按消息先后定）再滑入；第一帧之前，落点处视口里会露出的行先按真实内容渲染。消息行按可见范围渲染（`content-visibility: auto`），含表格或代码块的行由行组件标记为一直渲染。
 - **客户端**：`packages/web/src/conversation/` 用服务端的轮标记组织轮列表与当前轮；对话区只挂载所看那条线上连续的一段，两端接近时自动接续；跳转按目标消息 id 取段并滚动。看原线时数据来自 `lineSession.ts`，只读视图共用 `components/readonly/`。
 
 ## 5. 关键约定
@@ -195,8 +197,8 @@ sequenceDiagram
 | 改会话发送/循环 | `server/src/host/turns.ts` 的 `send/handleUserContent/sendToModel` → `server/src/agent/loop.ts`；一轮的每一步在 `server/src/agent/turn/` |
 | 改 agent 一轮里的某一步 | `server/src/agent/turn/` 按步骤分文件（请求构造 `request-build.ts`、发送 `request.ts`、响应 `response.ts`、工具 `tool-step.ts`/`tools.ts`、收尾 `stop.ts`/`finish.ts` 等）；编排在 `server/src/agent/loop.ts` |
 | 改轮怎么算 / 轮的用量 | 服务端 `server/src/conversation/turns.ts`（唯一的轮函数与轮号）、`stats.ts`（用量、耗时、上下文占用）；协议 `SessionTurnMark` / `TurnStats` 在 `packages/protocol/src/conversation.ts` |
-| 改压缩与原线 | 服务端 `server/src/host/compaction.ts`（四个入口共用的 `compactLine` 与撤销）、`server/src/conversation/lines.ts`（原线文件与登记）、`server/src/host/graph.ts`（原线段）；前端看原线 `web/src/conversation/lineSession.ts` + `components/readonly/LineSessionView.tsx` |
-| 改对话区的加载窗口 / 跳转 / 滚动 | `web/src/conversation/`：`window.ts` + `windowEdges.ts`（一段连续窗口与边缘接续）、`fetch.ts`（取数）、`jump.tsx`（跳转）、`scroll.ts`（唯一写 `scrollTop` 的地方）；`MessageList.tsx` 只渲染窗口 |
+| 改压缩与原线 | 服务端 `server/src/host/compaction.ts`（四个入口共用的 `compactLine` 与撤销）、`server/src/host/line-replace.ts`（替换当前线的唯一入口）、`server/src/conversation/lines.ts`（原线文件与登记）、`server/src/host/graph.ts`（原线段）；前端看原线 `web/src/conversation/lineSession.ts` + `components/readonly/LineSessionView.tsx` |
+| 改对话区的加载窗口 / 跳转 / 滚动 | `web/src/conversation/`：`window.ts` + `windowEdges.ts`（一段连续窗口与边缘接续）、`fetch.ts`（取数）、`jump.tsx` + `jumpMotion.ts` + `scrollJump.ts`（跳转）、`scrollFollow.ts` + `backToBottom.ts`（贴底与回到底部，按钮是 `components/chat/BackToBottom.tsx`，普通会话与只读视图共用）、`scrollCore.ts`（唯一写 `scrollTop` 的地方）；`MessageList.tsx` 只渲染窗口 |
 | 改只读视图 | `web/src/components/readonly/ReadOnlySessionView.tsx`（外部会话、子代理、看原线共用）；`ExternalSessionView.tsx`、`chat/SubagentSessionView.tsx`、`readonly/LineSessionView.tsx` 只提供数据来源与顶部 |
 | 改会话图的线段 | `web/src/components/sessionGraph/lines.ts`（原线段汇入摘要节点的连线）与 `layout.ts`（列复用、行序）；数据来自 `server/src/host/graph.ts` |
 | 改 provider | `server/src/providers/<kind>.ts` + `providers/index.ts`；上游转发/SSE/usage 共用部分在 `src/upstream/`；协议类型在 `providers/types.ts` |
