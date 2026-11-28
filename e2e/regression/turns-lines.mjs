@@ -372,7 +372,7 @@ export function register(checks, ctx) {
 
   desktop('[CONV-26] 界面上的轮与服务端 turns 一致（普通、工具、插队、压缩、连续压缩、手动压缩、外部会话）', async (page) => {
     const steps = [
-      { id: 'long', label: '普通长会话', expected: Array.from({ length: 40 }, (_, i) => `u${i + 1}`) },
+      { id: 'turns-long', label: '普通长会话', expected: Array.from({ length: 40 }, (_, i) => `tl${i + 1}`) },
       { id: 'turns4', label: '含工具调用的会话', expected: ['t41', 't44', 't46', 't48'] },
       { id: 'turns-steer', label: '含已送达插队消息的会话', expected: ['ts1', 'ts6'] },
       { id: 'compact', label: '压缩过一次的会话', compressed: true, expected: ['cu2', 'ck1'] },
@@ -447,9 +447,9 @@ export function register(checks, ctx) {
   })
 
   desktop('[CONV-27] 视口顶部所在的轮：顶栏与轮次图（普通会话、压缩会话）', async (page) => {
-    const longTurns = await sessionTurns(base, token, 'long')
-    assert.equal(longTurns.length, 40, `long 会话轮数不是 40（${longTurns.length}）`)
-    await openSession(page, 'long')
+    const longTurns = await sessionTurns(base, token, 'turns-long')
+    assert.equal(longTurns.length, 40, `turns-long 会话轮数不是 40（${longTurns.length}）`)
+    await openSession(page, 'turns-long')
     for (const no of await reachableTurnNos(page, longTurns)) {
       await bringTurnToTop(page, longTurns[no - 1].messageId, no === 1)
       const indicators = await readIndicators(page)
@@ -492,8 +492,8 @@ export function register(checks, ctx) {
       }
     }
 
-    const longTurns = await sessionTurns(base, token, 'long')
-    await openSession(page, 'long')
+    const longTurns = await sessionTurns(base, token, 'turns-long')
+    await openSession(page, 'turns-long')
     await ensureGraph(page)
     for (const no of await reachableTurnNos(page, longTurns)) {
       await check(`普通会话第 ${no} 轮`, async () => {
@@ -523,8 +523,8 @@ export function register(checks, ctx) {
   })
 
   desktop('[CONV-27] 点轮次图一行跳转后，滚轮改按视口顶部', async (page) => {
-    const turns = await sessionTurns(base, token, 'long')
-    await openSession(page, 'long')
+    const turns = await sessionTurns(base, token, 'turns-long')
+    await openSession(page, 'turns-long')
     await ensureGraph(page)
     await scrollToBottom(page)
     const visible = await openRail(page)
@@ -552,8 +552,8 @@ export function register(checks, ctx) {
   })
 
   desktop('[CONV-27] 点会话图节点跳转：三处都指被点的那一轮', async (page) => {
-    const turns = await sessionTurns(base, token, 'long')
-    await openSession(page, 'long')
+    const turns = await sessionTurns(base, token, 'turns-long')
+    await openSession(page, 'turns-long')
     await ensureGraph(page)
     const nodes = page.locator('[data-group="graph"] [data-graph-turn-id]')
     const count = await nodes.count()
@@ -576,8 +576,8 @@ export function register(checks, ctx) {
   })
 
   mobile('[CONV-27] 手机顶栏：视口顶部与最底', async (page) => {
-    const turns = await sessionTurns(base, token, 'long')
-    await openSession(page, 'long')
+    const turns = await sessionTurns(base, token, 'turns-long')
+    await openSession(page, 'turns-long')
     for (const no of await reachableTurnNos(page, turns)) {
       await bringTurnToTop(page, turns[no - 1].messageId, no === 1)
       const indicators = await readIndicators(page)

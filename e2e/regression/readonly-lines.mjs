@@ -113,7 +113,23 @@ async function ensureGraph(page) {
   if (await page.locator('[data-group="graph"] [data-graph-turn-id]').count()) return
   const group = page.locator('[data-group="graph"]')
   if (!(await group.count())) {
-    await page.getByRole('button', { name: '切换信息面板' }).first().click()
+    // 右下角的提示（登录、升级导览）会盖住顶栏按钮：先关掉，实在盖着就强制点。
+    await page
+      .locator('[aria-label="关闭提示"], [aria-label="暂时关闭新功能提示"]')
+      .first()
+      .click({ timeout: 1000 })
+      .catch(() => {})
+    const toggle = page.getByRole('button', { name: '切换信息面板' }).first()
+    if (!(await toggle.count())) {
+      // 页面没起来时没有任何按钮：把当前状态打出来，省得以后只看到定位超时。
+      const diag = await page.evaluate(() => ({
+        hash: window.location.hash,
+        turnRows: document.querySelectorAll('[data-turn-id]').length,
+        buttons: [...document.querySelectorAll('button')].length,
+      }))
+      throw new Error(`顶栏没有「切换信息面板」按钮：${JSON.stringify(diag)}`)
+    }
+    await toggle.click({ timeout: 5000 }).catch(() => toggle.click({ force: true }))
   }
   await page.locator('[data-group="graph"] [data-graph-turn-id]').first().waitFor({ timeout: 15_000 })
   await page.waitForTimeout(300)
@@ -141,6 +157,8 @@ async function measureTurn(page, turnId) {
     if (!root || !row) return null
     return {
       offset: row.getBoundingClientRect().top - root.getBoundingClientRect().top,
+      height: row.getBoundingClientRect().height,
+      client: root.clientHeight,
       top: root.scrollTop,
       maxTop: root.scrollHeight - root.clientHeight,
     }
@@ -206,6 +224,59 @@ async function clickRail(page, no, label, problems) {
 }
 
 /** 会话图：在虚拟列表里滚到目标节点并点它。 */
+/**
+ * 只读视图里的「回到底部」：离开底部后界面上要有可见的这个按钮，点了到线尾
+ * （距底部 0、最后一条消息可见、当前轮是最后一轮）。
+ */
+async function checkBackToBottom(page, turns, label, problems) {
+  const button = page.getByRole('button', { name: '回到底部' }).first()
+  if (!(await button.count())) {
+    problems.push(`${label}：离开底部后界面上没有「回到底部」的按钮`)
+    return
+  }
+  const shown = await button
+    .evaluate((el) => {
+      const style = getComputedStyle(el)
+      const rect = el.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0 && Number(style.opacity) > 0.5 && style.pointerEvents !== 'none'
+    })
+    .catch(() => false)
+  if (!shown) {
+    problems.push(`${label}：「回到底部」的按钮在界面上不可见`)
+    return
+  }
+  await button.click()
+  const reached = await page
+    .waitForFunction(
+      () => {
+        const el = document.querySelector('.chat-scroll')
+        return !!el && el.scrollHeight - el.scrollTop - el.clientHeight <= 1
+      },
+      null,
+      { timeout: 20_000 },
+    )
+    .then(() => true)
+    .catch(() => false)
+  if (!reached) problems.push(`${label}：点「回到底部」后 20 秒内没有到线尾`)
+  await page.waitForTimeout(600)
+  const tail = await page.evaluate(() => {
+    const el = document.querySelector('.chat-scroll')
+    const rows = [...(el?.querySelectorAll('.msg-row') ?? [])]
+    const last = rows[rows.length - 1]
+    const box = el?.getBoundingClientRect()
+    const rect = last?.getBoundingClientRect()
+    return {
+      distance: el ? el.scrollHeight - el.scrollTop - el.clientHeight : null,
+      lastVisible: !!box && !!rect && rect.bottom > box.top + 1 && rect.top < box.bottom - 1,
+    }
+  })
+  if (tail.distance === null || tail.distance > 1) {
+    problems.push(`${label}：点「回到底部」后距底部 ${tail.distance === null ? 'null' : tail.distance.toFixed(1)}px（应贴底）`)
+  }
+  if (!tail.lastVisible) problems.push(`${label}：点「回到底部」后最后一条消息不在视口里`)
+  assertCurrent(await readIndicators(page), turns, turns.length, `${label}点「回到底部」后`, problems)
+}
+
 async function clickGraph(page, turnId, label, problems) {
   const scroller = page.locator('[data-group="graph"] [data-graph-height]').first()
   try {
@@ -353,6 +424,11 @@ export function register(checks, ctx) {
       assertCurrent(await readIndicators(page), turns, no, `外部会话点会话图第 ${no} 轮`, problems)
     }
     assertSpread(offsets, '外部会话的落点', problems)
+    // 只读视图里的「回到底部」：跳到第 1 轮（换过窗口）后按钮在，点了到线尾。
+    if (await clickRail(page, 1, '外部会话回到第 1 轮', problems)) {
+      await landing(page, turns[0].messageId, '外部会话第 1 轮（回到底部前）', problems)
+      await checkBackToBottom(page, turns, '外部会话', problems)
+    }
     const indicators = await readIndicators(page)
     if (indicators.input) problems.push('外部会话的只读视图里有输入框')
     await expectReadonlyRoot(page, 'external', '外部会话', problems)
@@ -434,6 +510,37 @@ export function register(checks, ctx) {
     const forkIndicators = await readIndicators(page)
     if (!forkIndicators.input) problems.push('打开分叉会话后没有输入框（分叉是普通会话）')
 
+    // 别的会话里比视口还高的最后一轮：点它的节点，开始那一轮的开头停在顶部
+    // （与同会话内跳转相同的落点范围）；三处当前轮指示都是这一轮。
+    await openSession(page, 'line-tree')
+    await page.locator('[aria-label="消息输入框"]').waitFor({ timeout: 25_000 })
+    await ensureGraph(page)
+    const tallTurns = await turnsOf(base, token, 'line-tree-tall')
+    assert.ok(tallTurns.length >= 3, `高轮会话的轮数太少（${tallTurns.length}）`)
+    const tallTarget = tallTurns[tallTurns.length - 1].messageId
+    if (!(await clickGraph(page, tallTarget, '点高轮会话的节点', problems))) {
+      assert.equal(problems.length, 0, `点会话图节点失败：\n- ${problems.join('\n- ')}`)
+    }
+    await page.waitForFunction((id) => window.location.hash.includes(`/s/${id}`), 'line-tree-tall', { timeout: 12_000 })
+    await page.locator(`[data-turn-id="${tallTarget}"]`).waitFor({ state: 'attached', timeout: 20_000 })
+    await page.waitForTimeout(600)
+    const tallState = await landing(page, tallTarget, '高轮会话的最后一轮（比视口高）', problems)
+    // 这一轮比视口高：它开头到线尾的高度（最后一轮，线尾就是这轮的结尾）大于视口。
+    const tallHeight = await page.evaluate((id) => {
+      const root = document.querySelector('.chat-scroll')
+      const row = root?.querySelector(`[data-turn-id="${CSS.escape(id)}"]`)
+      if (!root || !row) return null
+      const offset = row.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop
+      return { turnHeight: root.scrollHeight - offset, client: root.clientHeight }
+    }, tallTarget)
+    if (tallState && tallHeight && tallHeight.turnHeight <= tallHeight.client) {
+      problems.push(
+        `高轮会话的最后一轮从开头到线尾只有 ${tallHeight.turnHeight.toFixed(0)}px，视口 ${tallHeight.client}px：种子没有比视口高，用例测不到这个情形`,
+      )
+    }
+    assertCurrent(await readIndicators(page), tallTurns, tallTurns.length, '点高轮会话的节点后', problems)
+
+
     // 子代理：从主会话的会话图点它的一个节点（不是最后一轮），以只读视图打开并落在那一轮。
     await openSession(page, 'line-tree')
     await ensureGraph(page)
@@ -505,6 +612,8 @@ export function register(checks, ctx) {
       await landing(page, lineTurns[no - 1].messageId, `看原线第 ${no} 轮`, problems)
       assertCurrent(await readIndicators(page), lineTurns, no, `看原线点轮次图第 ${no} 轮`, problems)
     }
+    // 只读视图里的「回到底部」：看原线时也是同一条规则。
+    await checkBackToBottom(page, lineTurns, '看原线', problems)
 
     // 刷新：规格没有要求记住「正在看原线」，回到当前线。
     await page.reload({ waitUntil: 'domcontentloaded' })
