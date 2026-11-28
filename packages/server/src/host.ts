@@ -172,6 +172,7 @@ import {
   buildSystemFor,
   calibrateContext,
   contextFor,
+  estimateContext,
   injectionsFor,
   sessionUsageBreakdown,
   listModels,
@@ -511,6 +512,11 @@ export class Host {
 
   contextFor(rec: SessionRecord): ContextBreakdown {
     return contextFor(this, rec);
+  }
+
+  /** 按当前线的消息估算上下文占用，不看会话上缓存的数（替换当前线时用）。 */
+  estimateContext(rec: SessionRecord): ContextBreakdown {
+    return estimateContext(this, rec);
   }
 
   usageBreakdown(rec: SessionRecord): import('@tandem/protocol').SessionUsageBreakdown {

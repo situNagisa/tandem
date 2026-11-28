@@ -4,7 +4,6 @@ import type {
   InjectionSnapshot,
   InjectionSegment,
   ListModelsInput,
-  Message,
   ModelInfo,
   ModelPriceInfo,
   SessionUsageBreakdown,
@@ -27,23 +26,8 @@ import type { Host } from '../host.js';
 import { formatUsd } from './helpers.js';
 import { withLiveWindow } from './sessions.js';
 
-/** 当前线身份：条数与全部消息 id 的哈希，用来判断会话上的占用缓存是否仍对应当前线。 */
-function lineSignature(messages: readonly Message[]): string {
-  let hash = 2166136261;
-  for (const message of messages) {
-    for (let i = 0; i < message.id.length; i += 1) {
-      hash ^= message.id.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    hash ^= 0x1f;
-    hash = Math.imul(hash, 16777619);
-  }
-  return `${messages.length}:${(hash >>> 0).toString(36)}`;
-}
-
 export function setContext(host: Host, rec: SessionRecord, context: ContextBreakdown, broadcast = true): void {
   rec.context = context;
-  rec.contextLine = lineSignature(rec.messages);
   if (broadcast) host.broadcastSummary(rec);
 }
 
@@ -180,10 +164,19 @@ export function contextFor(host: Host, rec: SessionRecord): ContextBreakdown {
     threshold: settings.autoCompactThreshold,
   };
   const quota = host.estimateQuota(rec);
-  // 缓存仍对应当前线时直接用（含上一次请求按真实 usage 校准的数）；对不上就按当前线重新估算。
-  if (rec.context && rec.contextLine === lineSignature(rec.messages)) {
-    return { ...withLiveWindow(host, rec, rec.context), autoCompact, quota };
-  }
+  // 有缓存时用最近一次请求（按真实 usage 校准）或最近一次替换当前线写下的数；没有就按当前线估算。
+  if (rec.context) return { ...withLiveWindow(host, rec, rec.context), autoCompact, quota };
+  return estimateContext(host, rec);
+}
+
+/** 按当前线的消息估算上下文占用，不看会话上缓存的数。 */
+export function estimateContext(host: Host, rec: SessionRecord): ContextBreakdown {
+  const settings = normalizeContextSettings(host.config.context);
+  const autoCompact = {
+    enabled: settings.autoCompact,
+    threshold: settings.autoCompactThreshold,
+  };
+  const quota = host.estimateQuota(rec);
   const profile = host.profileFor(rec.route?.profileId ?? rec.profileId, rec.route?.groupId ?? rec.groupId);
   const model = rec.route?.model || rec.model || profile?.defaultModel || '';
   const system = host.buildSystemFor(rec).system;

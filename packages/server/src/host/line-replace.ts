@@ -7,7 +7,7 @@ export function replaceLine(host: Host, rec: SessionRecord, messages: Message[])
   rec.updatedAt = Date.now();
   host.store.replaceMessages(rec.id, messages);
   // 会话上的占用按新当前线重新估算，替换之前的数不再参与自动压缩判断。
-  host.setContext(rec, host.contextFor(rec), false);
+  host.setContext(rec, host.estimateContext(rec), false);
   host.observeBudgets(rec);
   host.broadcastSnapshot(rec);
   host.broadcastSummary(rec);

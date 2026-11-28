@@ -146,8 +146,6 @@ export interface SessionRecord extends Omit<Session, 'turns' | 'lines'> {
   importedFrom?: { source: ExternalSource; id: string };
   /** 最近一次请求的上下文占用（内存态，随 session_updated 下发）。 */
   context?: import('@tandem/protocol').ContextBreakdown;
-  /** 计算 context 时的当前线签名（条数与消息 id 的哈希）：对不上时按当前线重新估算。 */
-  contextLine?: string;
   /** 未完成运行的恢复意图：Host 重启后据此续跑（落盘，不随接口下发）。 */
   runState?: RunState;
   /** 运行中收到的排队消息（落盘）：不在对话里，本轮结束后各自成一轮发出。 */
