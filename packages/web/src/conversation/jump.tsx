@@ -111,13 +111,18 @@ export function useJumpRequest(key: string | null): JumpRequest | null {
 }
 
 /** 目标行 / 工具卡该落的 scrollTop：贴顶留 16px；比视口还高的行也贴顶；其余居中。 */
-export function goalOf(box: HTMLElement, el: HTMLElement, align: JumpAlign): number {
+export function goalWanted(box: HTMLElement, el: HTMLElement, align: JumpAlign): number {
   const boxTop = box.getBoundingClientRect().top
   const rect = el.getBoundingClientRect()
   const rowTop = box.scrollTop + rect.top - boxTop
   const gap = align === 'start' || rect.height >= box.clientHeight - 32 ? 16 : (box.clientHeight - rect.height) / 2
+  return Math.max(0, rowTop - gap)
+}
+
+/** 目标该落到的位置：按内容高度夹到能滚到的范围里。 */
+export function goalOf(box: HTMLElement, el: HTMLElement, align: JumpAlign): number {
   const max = Math.max(0, box.scrollHeight - box.clientHeight)
-  return Math.min(max, Math.max(0, rowTop - gap))
+  return Math.min(max, goalWanted(box, el, align))
 }
 
 /** 首次取目标附近一段时挂载的行数：贴顶只要目标上方那一小条，居中要盖住上半屏；下方够盖满视口。 */
@@ -211,6 +216,71 @@ export function markJumpTarget(el: HTMLElement): void {
   window.setTimeout(() => row.classList.remove('msg-jump-hit'), HIGHLIGHT_MS)
 }
 
+/** 一次跳转的定位与起跳：目标不在窗口里先取段，落点被窗口线尾钳住先多取一页。 */
+function locateAndJump(options: {
+  box: HTMLElement
+  scroll: ConversationScroll
+  windowApi: WindowApi | null
+  request: JumpRequest
+  phase: { token: number; replaced: boolean; extended: boolean; direction: number }
+  attempt: { current: () => void }
+}): void {
+  const { box, scroll, windowApi, request, phase, attempt } = options
+  const current = phase
+  const run = () => {
+    const el = targetElement(box, request.target)
+    if (!el || !el.isConnected) {
+      if (windowApi && !current.replaced) {
+        current.replaced = true
+        void (request.target.messageId ? windowApi.around(request.target.messageId, landingRows(request.align)) : windowApi.tail())
+        return
+      }
+      settleJump(request.token)
+      return
+    }
+    const segment = request.align === 'start' ? 24 : 36
+    // 换回来的这一段在落点处不够长（后面的行还没取回来）时先多取一页：落点要能停到目标上，
+    // 不能按这段的线尾钳住。取不到（到线尾了）就按钳住的位置走。
+    const wanted = goalWanted(box, el, request.align)
+    const max = Math.max(0, box.scrollHeight - box.clientHeight)
+    if (wanted > max + 0.5 && windowApi && !current.extended) {
+      current.extended = true
+      void windowApi.extendLater().then((ok) => {
+        if (!ok) attempt.current()
+      })
+      return
+    }
+    // 目标行被 content-visibility 跳过时它的位置只是估计：先把落点会露出的行按真实内容
+    // 渲染，落点才可信（视口高度、贴底钳制都按真实高度算）。
+    const skipped = !!el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })
+    const atEnd = wanted > max + 0.5
+    let goal = skipped || atEnd ? renderLanding(box, el, request.align, segment) : Math.min(max, wanted)
+    // 换过窗口的那一次没有「起跳位置」可言：一律从落点前一小段开始，方向按发起时的来向。
+    const far = current.replaced || Math.abs(goal - box.scrollTop) > box.clientHeight * 1.5
+    let initial: number | undefined
+    if (far) {
+      // 第一帧停在来向那一侧的一小段之前，之后滑到位：去更晚的轮从下往上，去更早的轮从上往下。
+      goal = renderLanding(box, el, request.align, segment)
+      initial = goal - (current.direction < 0 ? -1 : 1) * segment
+    }
+    const landingId = request.target.messageId
+    scroll.animateTo({
+      token: request.token,
+      getGoal: () => {
+        const live = targetElement(box, request.target)
+        const next = live && live.isConnected ? goalOf(box, live, request.align) : goal
+        return next
+      },
+      maxMs: JUMP_MS + 80,
+      ...(initial !== undefined ? { initial } : {}),
+      ...(landingId ? { landing: { id: landingId, offset: landingOffset(box, el, request.align) } } : {}),
+    })
+    if (request.target.highlight === true) markJumpTarget(el)
+  }
+  attempt.current = run
+  run()
+}
+
 /**
  * 跳转的执行者：只订阅本视图的跳转请求并驱动滚动，自己渲染空内容，
  * 所以一次跳转不会牵动消息列表重新渲染。
@@ -226,6 +296,7 @@ export function JumpRunner({
   scroll,
   version,
   onTarget,
+  directionOf,
 }: {
   conversationKey: string
   windowApi: WindowApi | null
@@ -235,10 +306,15 @@ export function JumpRunner({
   version: string
   /** 一次跳转开始时告知目标消息：目标是一轮的开头时，调用方把它记为当前轮（CONV-27）。 */
   onTarget: (messageId: string) => void
+  /** 这次跳转在线上往哪个方向走：正数去更晚的轮（向下），负数去更早的轮。发起跳转时定一次。 */
+  directionOf: (messageId: string) => number
 }): null {
   const request = useJumpRequest(conversationKey)
   // 这次请求换过窗口没有：只在找不到目标时换一次，换完还找不到就结束。
-  const phase = useRef<{ token: number; replaced: boolean } | null>(null)
+  // direction 在发起跳转（还没换窗口）时定下来，换窗口后 scrollTop 与旧内容没有可比性。
+  const phase = useRef<{ token: number; replaced: boolean; extended: boolean; direction: number } | null>(null)
+  // 多取一页没取到时重跑一次（这时按当前窗口的线尾钳住走）。
+  const attempt = useRef<() => void>(() => {})
 
   useEffect(() => {
     if (!scroll) return
@@ -255,54 +331,12 @@ export function JumpRunner({
       return
     }
     if (!box || !scroll) return
-    const id = request.target.messageId
     if (!phase.current || phase.current.token !== request.token) {
-      phase.current = { token: request.token, replaced: false }
+      const id = request.target.messageId
+      phase.current = { token: request.token, replaced: false, extended: false, direction: id ? directionOf(id) : 1 }
       if (id) onTarget(id)
     }
-    const current = phase.current
-    const el = targetElement(box, request.target)
-    if (!el || !el.isConnected) {
-      if (windowApi && !current.replaced) {
-        current.replaced = true
-        void (id ? windowApi.around(id, landingRows(request.align)) : windowApi.tail())
-        return
-      }
-      settleJump(request.token)
-      return
-    }
-    const segment = request.align === 'start' ? 24 : 36
-    // 目标行被 content-visibility 跳过时它的位置只是估计：先把落点会露出的行按真实内容
-    // 渲染，落点才可信（视口高度、贴底钳制都按真实高度算）。
-    const skipped = !!el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })
-    const wanted = goalOf(box, el, request.align)
-    // 贴到估计的线尾（跨会话打开时目标后面的行还只是 96px 的估计）同样要先把落点会露出的行
-    // 渲染出来，否则越界的位置按估计的线尾被钳住，落点落在真正的目标下方。
-    const atEstimatedEnd = wanted >= Math.max(0, box.scrollHeight - box.clientHeight) - 0.5
-    let goal = skipped || atEstimatedEnd ? renderLanding(box, el, request.align, segment) : wanted
-    const far = Math.abs(goal - box.scrollTop) > box.clientHeight * 1.5
-    let initial: number | undefined
-    if (far) {
-      // 第一帧停在来的方向前一小段，之后从这一小段滑到位（向后跳从下往上、向前跳从上往下）。
-      goal = renderLanding(box, el, request.align, segment)
-      const direction = goal >= box.scrollTop ? 1 : -1
-      initial = goal - direction * segment
-    }
-    // 每帧按目标元素当前的位置算落点：远跳时视口外的行参与布局后位置会变。
-    const landingId = request.target.messageId
-    scroll.animateTo({
-      token: request.token,
-      getGoal: () => {
-        const live = targetElement(box, request.target)
-        const next = live && live.isConnected ? goalOf(box, live, request.align) : goal
-        return next
-      },
-      maxMs: JUMP_MS + 80,
-      ...(initial !== undefined ? { initial } : {}),
-      ...(landingId ? { landing: { id: landingId, offset: landingOffset(box, el, request.align) } } : {}),
-    })
-    if (request.target.highlight === true) markJumpTarget(el)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    locateAndJump({ box, scroll, windowApi, request, phase: phase.current, attempt })
   }, [request, box, scroll, windowApi, version])
   return null
 }
