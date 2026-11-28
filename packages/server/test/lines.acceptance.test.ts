@@ -329,9 +329,7 @@ async function postJson(env: Env, url: string, body?: unknown): Promise<{ status
 function seed(env: Env, messages: Message[]): void {
   const rec = env.host.getSession(env.sessionId);
   assert.ok(rec, '会话不存在');
-  rec!.messages = messages;
-  env.host.store.markDirty(env.sessionId, true);
-  env.host.store.saveNow(env.sessionId);
+  env.host.replaceLine(rec!, messages);
 }
 
 /** 五轮对话：第一轮很长（把上下文推过自动压缩阈值），其后四轮很短。 */
