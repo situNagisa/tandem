@@ -18,6 +18,8 @@ export interface FollowHost {
   schedule(): void
   /** 这个视图是否到线尾：贴底跟随只在线尾生效。 */
   atTail(): boolean
+  /** 位置可能贴到底了：「回到底部」按钮是否显示据此重判一次（判断只在滚动控制器里）。 */
+  updateButton(): void
 }
 
 export class ScrollFollow {
@@ -40,6 +42,7 @@ export class ScrollFollow {
     this.host.setState('settling')
     this.host.writeBottom()
     this.host.schedule()
+    this.host.updateButton()
   }
 
   /** 回到底部：smooth 时自己缓动（原生 smooth 的中间帧无法记账）。 */
@@ -59,6 +62,7 @@ export class ScrollFollow {
     this.settleFrames = 0
     this.host.writeBottom()
     this.host.schedule()
+    this.host.updateButton()
   }
 
   /** 退出跟随 / 换窗口：停掉缓动。 */
@@ -73,6 +77,7 @@ export class ScrollFollow {
     else this.host.writeBottom()
     this.settleFrames = 0
     this.host.schedule()
+    this.host.updateButton()
   }
 
   /** 视口尺寸变化：跟随中直接贴到新的底部。 */
@@ -80,6 +85,7 @@ export class ScrollFollow {
     this.host.writeBottom()
     this.settleFrames = 0
     this.host.schedule()
+    this.host.updateButton()
   }
 
   /** 每帧推进缓动。 */
@@ -91,6 +97,7 @@ export class ScrollFollow {
     if (step.done) {
       this.spring = null
       this.settleFrames = 0
+      this.host.updateButton()
     }
   }
 
@@ -100,6 +107,7 @@ export class ScrollFollow {
     else this.settleFrames += 1
     if (this.settleFrames >= 2 && this.host.atTail() && atBottom(this.host.sample())) {
       this.host.setState('following')
+      this.host.updateButton()
     }
   }
 }

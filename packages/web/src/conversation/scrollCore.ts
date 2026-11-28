@@ -98,8 +98,18 @@ export class ScrollCore {
     return { ...view, atBottom: atBottom(view), writes: this.writes, lastWriteAt: this.lastWriteAt }
   }
 
+  /** 「回到底部」该不该显示：读上一次判断并通知过的值，订阅者与它读到的始终一致。 */
   showFollowButton(): boolean {
-    return this.box ? showFollowButton(this.sample()) : false
+    return this.buttonShown === true
+  }
+
+  /** 按此刻的位置重新判断；值变了才通知。 */
+  protected refreshFollowButton(): void {
+    if (!this.box) return
+    const shown = showFollowButton(this.sample())
+    if (shown === this.buttonShown) return
+    this.buttonShown = shown
+    this.notify()
   }
 
   subscribe(listener: () => void): () => void {

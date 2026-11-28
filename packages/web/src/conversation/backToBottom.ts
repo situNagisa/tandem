@@ -1,5 +1,6 @@
 // 回到底部：窗口不在线尾时先换成线尾一页，再停到最后一条并进入贴底跟随（CONV-33）；
 // 已经在线尾就是平滑回到底部。
+import { useTurnNav } from './progress'
 import type { ConversationScroll } from './scrollApi'
 
 export interface BackToBottomOptions {
@@ -8,11 +9,14 @@ export interface BackToBottomOptions {
   hasLater: boolean
   /** 把窗口换成线尾一页；不在线尾时用。 */
   tail: () => Promise<boolean>
+  /** 这个视图的轮次导航键：点了回到底部是用户自己移动视图，放开跳转记下的当前轮。 */
+  key: string
 }
 
 export function backToBottom(options: BackToBottomOptions): void {
   const { scroll } = options
   if (!scroll) return
+  useTurnNav.getState().markUserScroll(options.key)
   if (!options.hasLater) {
     scroll.follow({ smooth: true })
     return

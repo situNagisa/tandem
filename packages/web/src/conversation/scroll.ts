@@ -33,6 +33,7 @@ class ScrollImpl extends ScrollCore implements ConversationScroll, ScrollInputHo
       setState: (kind) => this.setState({ kind }),
       schedule: () => this.schedule(),
       atTail: () => this.tail,
+      updateButton: () => this.updateButton(),
     }
     this.followRun = new ScrollFollow(followHost)
     const jumpHost: JumpHost = {
@@ -145,9 +146,9 @@ class ScrollImpl extends ScrollCore implements ConversationScroll, ScrollInputHo
     const cause = classifyScroll(this.prev, sample, this.mark)
     this.prev = sample
     if (cause === 'user') {
-      // 跳转途中的位置变化来自布局与钳制（刚换窗口、落点那几行排版），用户输入
-      // 由 userTakeover 结束跳转；这里继续按落点写，不把它当成用户接管。
-      if (this.jump.active) return
+      // 跳转或回到底部的缓动途中，位置变化来自布局与钳制（刚换窗口、行排版、内容变高）；
+      // 用户输入由 userTakeover 结束，这里不把它当成用户接管。
+      if (this.jump.active || this.followRun.running) return
       this.anchor.release()
       this.anchor.capture()
       if (this.tail && atBottom(sample) && this.intent === 'down') {
@@ -215,11 +216,7 @@ class ScrollImpl extends ScrollCore implements ConversationScroll, ScrollInputHo
   }
 
   private updateButton(): void {
-    if (!this.box) return
-    const shown = this.showFollowButton()
-    if (shown === this.buttonShown) return
-    this.buttonShown = shown
-    this.notify()
+    this.refreshFollowButton()
   }
 
   protected override tick = (now: number): void => {
