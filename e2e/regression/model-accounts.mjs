@@ -2195,10 +2195,11 @@ desktop('[MODEL-24] 分组编辑里每个模型有上下文长度输入：没填
 
     const opened = await openContextEditor(page)
     await opened.input.waitFor({ state: 'visible', timeout: 5_000 })
-    const placeholder = await opened.input.getAttribute('placeholder')
-    assert.ok(
-      showsTokens(placeholder, official),
-      `没填时占位不是官方值（官方 ${official}）：${placeholder}`,
+    // 官方值由能力接口异步取回，占位符会先显示「未知」再换成官方值。
+    await waitUntil(
+      '占位符显示官方上下文长度',
+      async () => showsTokens(await opened.input.getAttribute('placeholder'), official),
+      10_000,
     )
     await opened.input.fill('300000')
     await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
@@ -2252,6 +2253,8 @@ desktop('[MODEL-24] 分组编辑里每个模型有上下文长度输入：没填
   try {
     const groupId = unknownProfile.groups?.[0]?.id
     assert.ok(groupId, '运行期账号没有建出分组')
+    // 账号由 API 直接建在工作站上，客户端的账号列表里还没有它；刷新一次再打开设置。
+    await page.reload({ waitUntil: 'domcontentloaded' })
     const dialog = await openSettings(page, '账号与模型', 'desktop')
     const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '上下文未知编辑账号' }).first()
     await accountRow.waitFor({ timeout: 10_000 })
@@ -2294,6 +2297,8 @@ desktop('[MODEL-23] 用上下文长度未知的模型发消息：错误行包含
     }),
   })
   try {
+    // 账号由 API 直接建在工作站上，客户端启动时的账号列表里没有它；刷新一次让模型菜单看到这个账号。
+    await page.reload({ waitUntil: 'domcontentloaded' })
     const created = await api(base, token, '/api/sessions', {
       method: 'POST',
       body: JSON.stringify({
@@ -2386,7 +2391,8 @@ desktop('[MODEL-26] 超过 200K 的模型可以选择只用 200K，选了之后�
   await page.locator('button[aria-label^="选择模型"]').first().click()
   const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
   await menu.waitFor()
-  const trigger = menu.getByRole('menuitem', { name: /上下文/ }).first()
+  // 分组名以「上下文」开头，切换账号那一行也会带出分组名；只认底部的上下文子菜单触发器。
+  const trigger = menu.getByRole('menuitem', { name: /^上下文 (完整|200K)/ }).first()
   assert.equal(await trigger.count(), 1, `超过 200K 的模型缺少上下文选择：${await menu.innerText()}`)
   await trigger.hover()
   const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
@@ -2422,7 +2428,7 @@ desktop('[MODEL-26] 超过 200K 的模型可以选择只用 200K，选了之后�
   const shortMenu = page.locator('[role="menu"][aria-label="选择模型"]').first()
   await shortMenu.waitFor()
   assert.equal(
-    await shortMenu.getByRole('menuitem', { name: /上下文/ }).count(),
+    await shortMenu.getByRole('menuitem', { name: /^上下文 (完整|200K)/ }).count(),
     0,
     '不超过 200K 的模型不应出现上下文选择',
   )
@@ -2463,7 +2469,8 @@ desktop('[MODEL-26] 有分段价的模型在「只用 200K」旁显示阈值', a
     await page.locator('button[aria-label^="选择模型"]').first().click()
     const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
     await menu.waitFor()
-    const trigger = menu.getByRole('menuitem', { name: /上下文/ }).first()
+    // 分组名「上下文分段价」也含「上下文」，只认底部的上下文子菜单触发器。
+    const trigger = menu.getByRole('menuitem', { name: /^上下文 (完整|200K)/ }).first()
     await trigger.waitFor({ timeout: 10_000 })
     await trigger.hover()
     const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
