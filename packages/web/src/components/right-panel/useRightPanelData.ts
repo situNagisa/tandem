@@ -31,6 +31,7 @@ export function useRightPanelData() {
   const agentCount = subagents ? Object.keys(subagents).length : 0
   const hostSessions = useAppStore((s) => (hostId ? s.runtimes[hostId]?.sessions : undefined))
   const turnCount = useAppStore((s) => s.active?.turns?.length ?? 0)
+  const lineCount = useAppStore((s) => s.active?.lines?.length ?? 0)
   const forkCount = useMemo(
     () =>
       sessionId && hostSessions
@@ -226,7 +227,7 @@ export function useRightPanelData() {
       plan: !!plan,
       todos: todos.length > 0,
       agents: agentCount > 0,
-      graph: turnCount > 0,
+      graph: turnCount > 0 || lineCount > 0,
       usage: usageHasData,
       context: !contextData.noData,
       changes: fileChanges.length > 0,
@@ -239,6 +240,7 @@ export function useRightPanelData() {
       todos.length,
       agentCount,
       turnCount,
+      lineCount,
       usageHasData,
       contextData.noData,
       fileChanges.length,

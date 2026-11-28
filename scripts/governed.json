@@ -306,6 +306,50 @@
       ],
       "enforced": true,
       "note": "消息列表、轮次图、顶栏与会话图都读 conversation 的 useViewedLine；切换会话或点「回到当前线」回到当前线，刷新页面回到当前线。"
+    },
+    {
+      "id": "current-line-replace",
+      "name": "替换当前线的消息（换消息并落盘、更新时间、重估占用、广播快照与会话摘要）",
+      "home": [
+        "packages/server/src/host/line-replace.ts"
+      ],
+      "features": [
+        {
+          "what": "整体替换当前线消息（给 rec.messages 赋值）",
+          "pattern": "rec\\.messages\\s*=\\s*"
+        },
+        {
+          "what": "整条重写当前线日志",
+          "pattern": "\\.replaceMessages\\("
+        },
+        {
+          "what": "从当前线删掉一条消息（splice 删 1 条）",
+          "pattern": "rec\\.messages\\.splice\\([^,()]+,\\s*1\\s*\\)"
+        }
+      ],
+      "exceptions": [
+        {
+          "path": "packages/server/src/store.ts",
+          "what": "存储层 replaceMessages 的落盘实现",
+          "reason": "把换好的消息写进记录并原子重写当前线日志；唯一调用方是 host/line-replace.ts。"
+        },
+        {
+          "path": "packages/server/src/external.ts",
+          "what": "导入外部会话时给新建的会话记录赋初始消息",
+          "reason": "会话刚创建、当前线还没有内容，不是替换已有当前线。"
+        },
+        {
+          "path": "packages/server/src/host/external.ts",
+          "what": "跨 Host 导入时给新建的会话记录赋初始消息",
+          "reason": "会话刚创建、当前线还没有内容，不是替换已有当前线。"
+        },
+        {
+          "path": "packages/server/src/host/turns.ts",
+          "what": "取走一条待送达的插队消息",
+          "reason": "待送达消息改为新一轮发出、或用户取消待送达消息时只取走这一条，不替换当前线的其余消息。"
+        }
+      ],
+      "enforced": true
     }
   ]
 }
