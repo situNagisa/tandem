@@ -95,14 +95,11 @@ function lineWindowApi(options: {
       setSegment((prev) => (prev ? withLater(prev, page) : prev))
       return true
     },
-    around: async (messageId) => {
+    around: async (messageId, rows) => {
       try {
         const page = await source.around(messageId)
         setSegment(
-          windowAround(page, messageId, turnStarts, {
-            above: JUMP_ROWS_ABOVE,
-            below: JUMP_ROWS_BELOW,
-          }),
+          windowAround(page, messageId, turnStarts, rows ?? { above: JUMP_ROWS_ABOVE, below: JUMP_ROWS_BELOW }),
         )
         return true
       } catch (error) {

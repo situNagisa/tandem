@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import { isJumpPending } from './jump'
 import { createConversationScroll } from './scroll'
 import type { ConversationScroll } from './scrollApi'
 
@@ -25,7 +26,10 @@ export function useConversationScroll(
   useLayoutEffect(() => {
     const box = boxRef.current
     const content = contentRef.current
-    if (box && content) scroll.attach(box, content, key ? key : '')
+    if (box && content) {
+      const id = key ? key : ''
+      scroll.attach(box, content, id, isJumpPending(id))
+    }
     else scroll.detachDom()
   })
   useLayoutEffect(() => {

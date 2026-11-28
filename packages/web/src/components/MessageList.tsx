@@ -396,9 +396,9 @@ function MessageListInner({
         activeHostId && storeSessionId
           ? useAppStore.getState().extendWindowLater({ hostId: activeHostId, sessionId: storeSessionId })
           : Promise.resolve(false),
-      around: (messageId) =>
+      around: (messageId, rows) =>
         activeHostId && storeSessionId
-          ? useAppStore.getState().jumpWindowAround(activeHostId, storeSessionId, messageId)
+          ? useAppStore.getState().jumpWindowAround(activeHostId, storeSessionId, messageId, rows)
           : Promise.resolve(false),
       tail: () =>
         activeHostId && storeSessionId
@@ -450,7 +450,25 @@ function MessageListInner({
     const next = rootRef.current?.closest<HTMLElement>('.chat-scroll') ?? null
     if (next !== box) setBox(next)
   })
-  // 跳转的执行者自己订阅请求，一次跳转不会让消息列表重新渲染。
+  // 这次跳转在线上往哪个方向走：已在窗口里按消息先后；不在窗口里按轮的先后（CONV-32 的来向）。
+  const jumpDirection = (messageId: string): number => {
+    if (box) {
+      const rows = [...box.querySelectorAll<HTMLElement>('.msg-row[data-message-id]')]
+      const at = rows.findIndex((row) => row.dataset.messageId === messageId)
+      if (at >= 0) {
+        const boxTop = box.getBoundingClientRect().top
+        const first = rows.findIndex((row) => row.getBoundingClientRect().bottom > boxTop + 1)
+        return at >= (first < 0 ? rows.length : first) ? 1 : -1
+      }
+    }
+    const turns = conversation.turns
+    const target = turns.findIndex((turn) => turn.id === messageId)
+    if (target < 0) return 1
+    const head = messages[0] ? conversation.turnOf(messages[0].id) : undefined
+    const headIndex = head ? turns.findIndex((turn) => turn.id === head.id) : -1
+    return headIndex >= 0 && target < headIndex ? -1 : 1
+  }
+  const windowVersion = `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`
   // 跳转开始时把目标所在的轮记为当前轮（CONV-27）；用 ref 取最新的会话对象，回调本身不变。
   const conversationRef = useRef(conversation)
   conversationRef.current = conversation
@@ -458,7 +476,6 @@ function MessageListInner({
     const turn = conversationRef.current.turnOf(messageId)
     if (turn) conversationRef.current.selectTurn(turn.id)
   }, [])
-  const windowVersion = `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`
   useWindowEdges({ box, conversation, version: windowVersion })
   // 贴底跟随只在线尾生效：窗口还没到线尾时，滚到窗口末端不算到底。
   const hasLater = conversation.hasLater
@@ -803,6 +820,7 @@ function MessageListInner({
         scroll={scroll}
         version={windowVersion}
         onTarget={markJumpTurn}
+        directionOf={jumpDirection}
       />
       {!messagesProp && <InjectionsNote cwd={cwd} />}
       {segmentRows}

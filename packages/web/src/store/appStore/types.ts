@@ -192,7 +192,12 @@ export interface AppState {
   extendWindowEarlier: (target?: SessionTarget) => Promise<boolean>
   extendWindowLater: (target?: SessionTarget) => Promise<boolean>
   /** 跳转：目标不在窗口里时取回目标附近的一段并换窗口。 */
-  jumpWindowAround: (hostId: string, sessionId: string, messageId: string) => Promise<boolean>
+  jumpWindowAround: (
+    hostId: string,
+    sessionId: string,
+    messageId: string,
+    rows?: { above: number; below: number },
+  ) => Promise<boolean>
   /** 回到底部：窗口换成线尾一页。 */
   jumpWindowTail: (target?: SessionTarget) => Promise<boolean>
   /** 目标已在窗口里：就地切出目标附近的一段；窗口没变时返回 false。 */

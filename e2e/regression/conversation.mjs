@@ -250,6 +250,18 @@ export function register(checks, ctx) {
   const swrSteerActions = (page) => page.locator('[data-conv-steer-actions]')
   const swrQueue = (page) => page.locator('[data-conv-queue]')
   const swrQueueItems = (page) => page.locator('[data-conv-queue-item]')
+  /** 等队列条显示这个条数：排队是逐条到达的，读一次可能读到中间状态。 */
+  const swrQueueCount = async (page, count, message) => {
+    try {
+      await page.waitForFunction(
+        (wanted) => (document.querySelector('[data-conv-queue]')?.textContent ?? '').includes(`${wanted} 条消息已排队`),
+        count,
+        { timeout: 8_000 },
+      )
+    } catch {
+      assert.fail(`${message}（队列条现在是「${(await swrQueue(page).innerText().catch(() => '')).slice(0, 60)}」）`)
+    }
+  }
   const swrRow = (page, textValue) => page.locator('.msg-row').filter({ hasText: textValue })
   const swrMessage = async (page, value, queue = false) => {
     const box = swrBox(page)
@@ -3917,7 +3929,7 @@ desktop('[CONV-8] 运行中 Enter 发插队消息、Ctrl+Enter 发排队消息�
 
   await swrMessage(page, '排队甲', true)
   await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
-  assert.match(await swrQueue(page).innerText(), /1 条消息已排队/, '队列条没有显示排队条数')
+  await swrQueueCount(page, 1, '队列条没有显示排队条数')
   assert.equal(await swrQueueItems(page).filter({ hasText: '排队甲' }).count(), 1, '排队消息没有进入队列条')
   assert.equal(await swrRow(page, '排队甲').count(), 0, '排队消息出现在对话流里')
 
@@ -4147,7 +4159,7 @@ desktop('[CONV-15] 队列条显示排队条数，每条有立即发送 / 编辑 
   await swrMessage(page, '排队一', true)
   await swrMessage(page, '排队二', true)
   await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
-  assert.match(await swrQueue(page).innerText(), /2 条消息已排队/, '队列条没有显示「2 条消息已排队」')
+  await swrQueueCount(page, 2, '队列条没有显示「2 条消息已排队」')
   assert.equal(await swrQueueItems(page).count(), 2, '队列条没有列出两条消息')
   const second = swrQueueItems(page).filter({ hasText: '排队二' })
   for (const name of ['立即发送', '编辑', '删除']) {
@@ -4163,7 +4175,7 @@ desktop('[CONV-15] 队列条显示排队条数，每条有立即发送 / 编辑 
   await page.waitForFunction(() => document.querySelectorAll('[data-conv-queue-item]').length === 1, null, {
     timeout: 8_000,
   })
-  assert.match(await swrQueue(page).innerText(), /1 条消息已排队/, '编辑后排队条数没有减少')
+  await swrQueueCount(page, 1, '编辑后排队条数没有减少')
   assert.equal(await swrBox(page).getAttribute('data-value'), '排队二', '编辑没有把文字放回输入框')
 
   // 删除：从队列里消失。
@@ -4233,7 +4245,7 @@ desktop('[CONV-17] 以 / 开头的命令与 # 开头的记忆指令作为排队�
   await swrMessage(page, '/help ')
   await swrMessage(page, '#记住 记住这条回归事实')
   await swrQueue(page).waitFor({ state: 'visible', timeout: 8_000 })
-  assert.match(await swrQueue(page).innerText(), /2 条消息已排队/, '命令与记忆指令没有被排队')
+  await swrQueueCount(page, 2, '命令与记忆指令没有被排队')
   assert.equal(await swrQueueItems(page).filter({ hasText: '/help' }).count(), 1, '/help 不在队列条里')
   assert.equal(
     await swrQueueItems(page).filter({ hasText: '#记住 记住这条回归事实' }).count(),
@@ -4298,7 +4310,7 @@ desktop('[CONV-19] 刷新页面后待送达消息仍在，仍可取消 / 编辑 
   const steerRow = swrRow(page, '刷新插队').last()
   await steerRow.locator('[data-conv-steer-actions]').waitFor({ state: 'visible', timeout: 15_000 })
   await swrQueue(page).waitFor({ state: 'visible', timeout: 15_000 })
-  assert.match(await swrQueue(page).innerText(), /1 条消息已排队/, '刷新后队列条丢失')
+  await swrQueueCount(page, 1, '刷新后队列条丢失')
   assert.equal(
     await swrQueueItems(page).filter({ hasText: '刷新排队' }).count(),
     1,

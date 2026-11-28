@@ -26,8 +26,8 @@ const EXTEND_ROWS = 40
 export interface WindowApi {
   extendEarlier(): Promise<boolean>
   extendLater(): Promise<boolean>
-  /** 目标不在窗口里：取回目标附近的一段并换窗口。 */
-  around(messageId: string): Promise<boolean>
+  /** 目标不在窗口里：取回目标附近的一段并换窗口（first 是首次挂载的行数）。 */
+  around(messageId: string, rows?: { above: number; below: number }): Promise<boolean>
   /** 线尾一页（回到底部）。 */
   tail(): Promise<boolean>
   /** 超过上限时从远端收回 count 行（只在远端离视口很远时调用）。 */
@@ -203,10 +203,12 @@ export function useLocalWindow(options: {
     }
   }, [all, range, turnStarts])
   const api = useMemo<WindowApi>(() => {
-    const around = (messageId: string): boolean => {
+    const around = (messageId: string, rows?: { above: number; below: number }): boolean => {
       const at = all.findIndex((message) => message.id === messageId)
       if (at < 0) return false
-      setRange([Math.max(0, at - JUMP_ROWS_ABOVE), Math.min(all.length, at + JUMP_ROWS_BELOW + 1)])
+      const above = rows ? rows.above : JUMP_ROWS_ABOVE
+      const below = rows ? rows.below : JUMP_ROWS_BELOW
+      setRange([Math.max(0, at - above), Math.min(all.length, at + below + 1)])
       return true
     }
     return {
@@ -223,7 +225,7 @@ export function useLocalWindow(options: {
         setRange([Math.max(0, until - WINDOW_MAX_ROWS), until])
         return true
       },
-      around: async (messageId) => around(messageId),
+      around: async (messageId, rows) => around(messageId, rows),
       tail: async () => {
         setRange([Math.max(0, all.length - WINDOW_INITIAL_ROWS), all.length])
         return true

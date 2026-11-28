@@ -82,7 +82,12 @@ export function createPagingSlice(
     }
   }
 
-  const jumpWindowAround = async (hostId: string, sessionId: string, messageId: string): Promise<boolean> => {
+  const jumpWindowAround = async (
+    hostId: string,
+    sessionId: string,
+    messageId: string,
+    rows?: { above: number; below: number },
+  ): Promise<boolean> => {
     const key = viewKeyOf(hostId, sessionId)
     const view = get().sessionViews[key]
     if (!view) return false
@@ -105,7 +110,7 @@ export function createPagingSlice(
       const current = get().sessionViews[key]
       if (!current) return false
       const turnStarts = turnStartSet(current.turns)
-      const next = windowAround(page, messageId, turnStarts, { above: JUMP_ROWS_ABOVE, below: JUMP_ROWS_BELOW })
+      const next = windowAround(page, messageId, turnStarts, rows ?? { above: JUMP_ROWS_ABOVE, below: JUMP_ROWS_BELOW })
       patchView(hostId, sessionId, (active) => ({
         ...active,
         ...windowFields(next),
