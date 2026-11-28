@@ -2146,6 +2146,28 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       },
     ),
   )
+  // 最后一轮比视口还高：点会话图上它的节点，开始那一轮的开头要停在顶部。
+  const tallTurnBody = (prefix) =>
+    Array.from(
+      { length: 40 },
+      (_, i) => `${prefix}第 ${i + 1} 段：这一轮比一屏还高，开头停在顶部时它的后半段在视口下方。`,
+    ).join('\n\n')
+  sessions.push(
+    mk(
+      'line-tree-tall',
+      '分叉：高过一屏的最后一轮',
+      [
+        message('ltt1u', 'user', '高轮第一轮：先看数据', { createdAt: createdAt + 550_000 }),
+        message('ltt1a', 'assistant', treeTall('高轮第一轮结果'), { model: 'mock-1', createdAt: createdAt + 551_000 }),
+        message('ltt2u', 'user', '高轮第二轮：把清单逐条补齐', { createdAt: createdAt + 552_000 }),
+        message('ltt2a', 'assistant', tallTurnBody('高轮第二轮结果'), { model: 'mock-1', createdAt: createdAt + 553_000 }),
+      ],
+      {
+        forkedFrom: { sessionId: 'line-tree', messageId: 'ltu2', title: '原线与分叉的树' },
+        updatedAt: Date.now() - 908,
+      },
+    ),
+  )
   const childBody = (n) =>
     Array.from(
       { length: 16 },

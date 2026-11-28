@@ -124,6 +124,7 @@ function thinking(n, tag) {
 
 export function jumpSessions({ message, mk }) {
   const searchPhrase = '跳转定位短语'
+  const farSearchPhrase = '远处的定位短语'
   const big = (n) => n >= 17
   const turnMessages = (n) => {
     const userText = `第 ${n} 轮：把 \`feature-${n}\` 的构建跑一遍，再看看 \`part-${n}.ts\` 里有没有漏掉的分支。`
@@ -153,7 +154,14 @@ export function jumpSessions({ message, mk }) {
         t === 2
           ? [text, '', inlineDense(n, 5), '', fence('ts', tsLines(n + 5, 18)), '', inlineDense(n, 6), '', fence('bash', shLines(n, 12)), '', fence('ts', tsLines(n + 7, 10))].join('\n')
           : text
-      out.push(message(`v${n}a${t}`, 'assistant', stepText, { model: 'mock-1' }))
+      // 每轮开头后面一条路由说明行：真实会话里是「单代理（理由：…）」，它没有 data-message-id，
+      // 由组件按估计高度先占位，渲染成实际高度（约 20px）时不能把视口里的内容顶走。
+      out.push(
+        message(`v${n}a${t}`, 'assistant', stepText, {
+          model: 'mock-1',
+          routePlan: { mode: 'native', reason: '一眼机械的构建任务，单个代理直做', domain: 'general', specialist: false },
+        }),
+      )
       out.push(
         message(`v${n}t${t}`, 'assistant', '', {
           model: 'mock-1',
@@ -186,9 +194,13 @@ export function jumpSessions({ message, mk }) {
       '',
       `收尾：把 \`v${n}u\` 这一轮的落点与大纲对齐，再继续下一轮。`,
     ].join('\n')
-    // 搜索用例（CONV-29）要一条短消息做居中目标：放在最后一轮的第一步助手文本里。
+    // 搜索用例（CONV-29）要两条短消息做居中目标：最后一轮（近）与第 19 轮（远，
+    // 上方一屏半以内有第 18 轮那种一千多像素高的回答行）。
     if (n === 25) {
       out[1] = message(`v${n}a1`, 'assistant', `${searchPhrase}：第 ${n} 轮第一步的命令与结果都在下面。`, { model: 'mock-1' })
+    }
+    if (n === 19) {
+      out[1] = message(`v${n}a1`, 'assistant', `${farSearchPhrase}：第 ${n} 轮第一步的命令与结果都在下面。`, { model: 'mock-1' })
     }
     out.push(message(`v${n}a`, 'assistant', answer, { model: 'mock-1' }))
     return out
