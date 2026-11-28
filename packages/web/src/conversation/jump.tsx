@@ -244,7 +244,11 @@ function locateAndJump(options: {
     const skipped = !!el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })
     const wanted = goalWanted(box, el, request.align)
     const max = Math.max(0, box.scrollHeight - box.clientHeight)
-    let goal = skipped || wanted > max + 0.5 ? renderLanding(box, el, request.align, segment) : Math.min(max, wanted)
+    // 刚换过窗口时这一段的行都还是估计高度：先把落点会露出的行渲染出来，下面的覆盖才按真实高度量。
+    let goal =
+      skipped || current.replaced || wanted > max + 0.5
+        ? renderLanding(box, el, request.align, segment)
+        : Math.min(max, wanted)
     // 落点下面已挂载的内容要盖满视口（按量到的真实高度，不按行数）：没盖满而后面还有
     // 内容，就再接一段再起跳；接不到（到线尾了）按当前窗口的末端走。
     const covered = goalWanted(box, el, request.align) <= Math.max(0, box.scrollHeight - box.clientHeight) + 0.5

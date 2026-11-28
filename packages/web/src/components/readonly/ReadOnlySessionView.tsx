@@ -90,6 +90,7 @@ export function ReadOnlySessionView({
                       turns={data.turns}
                       conversationKey={data.key}
                       readOnly
+                      onWindow={onWindow}
                       {...(data.toolResults ? { toolResults: data.toolResults } : {})}
                       {...(data.cwd ? { cwd: data.cwd } : {})}
                       {...(data.subagentId ? { subagentId: data.subagentId } : {})}
