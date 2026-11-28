@@ -396,9 +396,9 @@ function MessageListInner({
         activeHostId && storeSessionId
           ? useAppStore.getState().extendWindowLater({ hostId: activeHostId, sessionId: storeSessionId })
           : Promise.resolve(false),
-      around: (messageId) =>
+      around: (messageId, rows) =>
         activeHostId && storeSessionId
-          ? useAppStore.getState().jumpWindowAround(activeHostId, storeSessionId, messageId)
+          ? useAppStore.getState().jumpWindowAround(activeHostId, storeSessionId, messageId, rows)
           : Promise.resolve(false),
       tail: () =>
         activeHostId && storeSessionId

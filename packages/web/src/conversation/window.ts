@@ -23,10 +23,12 @@ export const WINDOW_MAX_ROWS = 400
 export const WINDOW_OPEN_ROWS = 16
 /** 打开后空闲时补到的初始大小。 */
 export const WINDOW_INITIAL_ROWS = 200
-/** 跳转时目标上方保留的行数。 */
+/** 跳到一轮（贴顶）时目标上方先挂载的行数：落点那帧只露出目标上方的一小条。 */
+export const JUMP_ROWS_ABOVE_START = 3
+/** 跳到一条消息（居中）时目标上方先挂载的行数：要盖住上半屏。 */
 export const JUMP_ROWS_ABOVE = 12
-/** 跳转时目标下方保留的行数。 */
-export const JUMP_ROWS_BELOW = 24
+/** 跳转时目标下方先挂载的行数：够盖满视口，其余交给边缘接续。 */
+export const JUMP_ROWS_BELOW = 14
 
 /**
  * 某条消息所在的轮（轮开头那条消息的 id）。窗口起点不在轮开头时（线首、摘要之后、
