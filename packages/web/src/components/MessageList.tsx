@@ -307,8 +307,8 @@ export function MessageList(props: {
   hasEarlier?: boolean
   hasLater?: boolean
   firstMessageTurnId?: string
-  /** 只读视图的窗口接口与两端标记变化时告知外层（「回到底部」要用它换窗口）。 */
-  onWindow?: (api: WindowApi | null, hasLater: boolean) => void
+  /** 只读视图的窗口接口与两端标记变化时告知外层（「回到底部」与轮次图读同一个值）。 */
+  onWindow?: (api: WindowApi | null, state: { hasEarlier: boolean; hasLater: boolean }) => void
 }) {
   const scopedSessionId = useSessionView((s) => s?.sessionId ?? null)
   const sessionId = props.messages ? 'preview' : (scopedSessionId ?? 'none')
@@ -354,7 +354,7 @@ function MessageListInner({
   checkpoints?: Map<string, string>
   subagentId?: string
   permissions?: PermissionRequest[]
-  onWindow?: (api: WindowApi | null, hasLater: boolean) => void
+  onWindow?: (api: WindowApi | null, state: { hasEarlier: boolean; hasLater: boolean }) => void
 }) {
   const storeSessionId = useSessionView((s) => s?.sessionId ?? null)
   const storeStreamingId = useSessionView((s) => s?.streamingMessageId)
@@ -441,9 +441,10 @@ function MessageListInner({
   // 只读视图的窗口在自己内存里：把窗口接口与「后面还有消息」告诉外层，「回到底部」用它换窗口。
   const windowApi = conversation.window
   const windowHasLater = conversation.hasLater
+  const windowHasEarlier = conversation.hasEarlier
   useEffect(() => {
-    onWindow?.(windowApi, windowHasLater)
-  }, [onWindow, windowApi, windowHasLater])
+    onWindow?.(windowApi, { hasEarlier: windowHasEarlier, hasLater: windowHasLater })
+  }, [onWindow, windowApi, windowHasEarlier, windowHasLater])
   // 滚动容器：骨架屏与空态下列表根节点还没挂上，每次渲染都对齐一次。
   const [box, setBox] = useState<HTMLElement | null>(null)
   useEffect(() => {

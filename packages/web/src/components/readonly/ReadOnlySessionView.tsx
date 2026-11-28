@@ -53,11 +53,15 @@ export function ReadOnlySessionView({
   const loading = data.loading === true
   const hasMessages = data.messages.length > 0
   // 窗口在消息列表里（外部会话、子代理在自己的内存里切）：列表报上来，「回到底部」换窗口要用。
-  const [win, setWin] = useState<{ api: WindowApi; hasLater: boolean } | null>(null)
-  const onWindow = useCallback((api: WindowApi | null, hasLater: boolean) => {
-    setWin(api ? { api, hasLater } : null)
-  }, [])
+  const [win, setWin] = useState<{ api: WindowApi; hasEarlier: boolean; hasLater: boolean } | null>(null)
+  const onWindow = useCallback(
+    (api: WindowApi | null, state: { hasEarlier: boolean; hasLater: boolean }) => {
+      setWin(api ? { api, ...state } : null)
+    },
+    [],
+  )
   const hasLater = win?.hasLater ?? data.hasLater === true
+  const hasEarlier = win?.hasEarlier ?? data.hasEarlier === true
 
   return (
     <ChatScrollScope scroll={scroll}>
@@ -116,6 +120,7 @@ export function ReadOnlySessionView({
                   backToBottom({
                     scroll,
                     hasLater,
+                    key: data.key,
                     tail: win ? () => win.api.tail() : () => Promise.resolve(false),
                   })
                 }
@@ -129,6 +134,8 @@ export function ReadOnlySessionView({
                 messages={data.messages}
                 turns={data.turns}
                 {...(data.firstMessageTurnId ? { firstMessageTurnId: data.firstMessageTurnId } : {})}
+                hasEarlier={hasEarlier}
+                hasLater={hasLater}
                 readOnly
                 alwaysActive
               />
