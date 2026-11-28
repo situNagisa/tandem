@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ConversationScroll } from './scrollApi'
 import { JUMP_MS } from './scrollState'
+import { JUMP_ROWS_ABOVE, JUMP_ROWS_ABOVE_START, JUMP_ROWS_BELOW } from './window'
 import type { WindowApi } from './useConversation'
 
 export type JumpAlign = 'start' | 'center'
@@ -119,6 +120,11 @@ export function goalOf(box: HTMLElement, el: HTMLElement, align: JumpAlign): num
   return Math.min(max, Math.max(0, rowTop - gap))
 }
 
+/** 首次取目标附近一段时挂载的行数：贴顶只要目标上方那一小条，居中要盖住上半屏；下方够盖满视口。 */
+export function landingRows(align: JumpAlign): { above: number; below: number } {
+  return { above: align === 'start' ? JUMP_ROWS_ABOVE_START : JUMP_ROWS_ABOVE, below: JUMP_ROWS_BELOW }
+}
+
 /** 落点时目标顶端到对话区顶端的距离：贴顶留 16px；比视口还高的行也贴顶；其余居中。 */
 export function landingOffset(box: HTMLElement, el: HTMLElement, align: JumpAlign): number {
   const height = el.getBoundingClientRect().height
@@ -171,17 +177,18 @@ export function renderLanding(box: HTMLElement, el: HTMLElement, align: JumpAlig
     start = from
     end = to
     if (added) continue
-    // 真实高度已知后，把落在落点视口（含 margin）之外的行去掉标记：它们不参与这一次的
-    // 画面，而多标一行就多一整行的重排。去掉后上方内容变矮、目标上移，落点要重新量。
-    const limit = goal + box.clientHeight + margin
+    // 真实高度已知后，只丢「第一帧视口」到「最终落点视口」这一段都不沾的行（两端各留 margin，
+    // 第一帧可能停在这一小段里）：多标一行就多一整行重排，而这一段里的行在两帧画面里都要。
+    const keepTop = goal - margin
+    const keepBottom = goal + box.clientHeight + margin
     let trimmed = false
-    while (end > index && rows[end]!.getBoundingClientRect().bottom + base > limit) {
+    while (end > index && rows[end]!.getBoundingClientRect().top + base >= keepBottom) {
       rows[end]!.removeAttribute(LANDING_ATTR)
       end -= 1
       trimmed = true
     }
     const top = goalOf(box, el, align)
-    while (start < index && rows[start]!.getBoundingClientRect().top + base < top - margin) {
+    while (start < index && rows[start]!.getBoundingClientRect().bottom + base <= top - margin) {
       rows[start]!.removeAttribute(LANDING_ATTR)
       start += 1
       trimmed = true
@@ -258,7 +265,7 @@ export function JumpRunner({
     if (!el || !el.isConnected) {
       if (windowApi && !current.replaced) {
         current.replaced = true
-        void (id ? windowApi.around(id) : windowApi.tail())
+        void (id ? windowApi.around(id, landingRows(request.align)) : windowApi.tail())
         return
       }
       settleJump(request.token)

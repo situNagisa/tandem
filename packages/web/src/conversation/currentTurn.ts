@@ -96,8 +96,10 @@ export function useCurrentTurnTracking(options: {
     const measure = () => {
       frame = 0
       const store = useTurnNav.getState()
-      if (store.progress[scopeKey]?.sticky) return
       const distance = root.scrollHeight - root.scrollTop - root.clientHeight
+      // 跳转目标一直算当前轮，直到用户移动视图；贴到最底是最后一轮（CONV-27），
+      // 「回到底部」这类把视图带到线尾的动作也算移动。
+      if (store.progress[scopeKey]?.sticky && distance >= 40) return
       const no = currentTurnNo({
         topTurnNo: topTurnNoAt(root, turnNoById, leadingTurnNo),
         total: turns.length,
