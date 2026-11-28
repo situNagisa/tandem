@@ -1,6 +1,6 @@
 // 只读会话视图：外部会话、子代理会话与看原线共用同一套消息列表、轮次图、窗口与跳转；
 // 三种来源只在顶部说明、数据来源与底部区域上不同。没有输入框。
-import { useRef, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import type { SessionTurnMark } from '@tandem/protocol'
 import { cn } from '../../lib/cn'
 import { useIsMobile } from '../../lib/hooks'
@@ -52,6 +52,12 @@ export function ReadOnlySessionView({
   const scroll = useConversationScroll(scrollRef, contentRef, data.key)
   const loading = data.loading === true
   const hasMessages = data.messages.length > 0
+  // 窗口在消息列表里（外部会话、子代理在自己的内存里切）：列表报上来，「回到底部」换窗口要用。
+  const [win, setWin] = useState<{ api: WindowApi; hasLater: boolean } | null>(null)
+  const onWindow = useCallback((api: WindowApi | null, hasLater: boolean) => {
+    setWin(api ? { api, hasLater } : null)
+  }, [])
+  const hasLater = win?.hasLater ?? data.hasLater === true
 
   return (
     <ChatScrollScope scroll={scroll}>
@@ -105,12 +111,12 @@ export function ReadOnlySessionView({
             {hasMessages && (
               <BackToBottom
                 scroll={scroll}
-                hasLater={data.hasLater === true}
+                hasLater={hasLater}
                 onPress={() =>
                   backToBottom({
                     scroll,
-                    hasLater: data.hasLater === true,
-                    tail: data.window ? () => data.window!.tail() : () => Promise.resolve(false),
+                    hasLater,
+                    tail: win ? () => win.api.tail() : () => Promise.resolve(false),
                   })
                 }
               />

@@ -255,12 +255,13 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     if (height === this.lastHeight) return
     this.lastHeight = height
     if (this.state.kind === 'following' || this.state.kind === 'settling') {
-      this.writeBottom()
+      // 缓动在跑时目标跟着新的底部走，不同时写底（两处写入会把它拽回去）。
+      if (this.spring) this.spring.to = maxTop(this.sample())
+      else this.writeBottom()
       this.settleFrames = 0
       this.schedule()
     } else if (this.state.kind === 'detached') {
-      // 阅读时由这里的首行对齐保持位置：上方内容变成真实高度、接续插入、远端收回
-      // 都在绘制前补回，视口里的内容不动。
+      // 阅读时由这里的首行对齐保持位置：上方内容变成真实高度、接续插入、远端收回都在绘制前补回。
       if (this.anchor.hasAnchor()) this.anchor.compensateNow()
       else this.anchor.capture()
     }
@@ -292,7 +293,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.lastWriteAt = performance.now()
   }
 
-  /** 跳转途中的写入：不读 scrollHeight / scrollTop（读会让整段内容每帧重新布局）。 */
+  /** 跳转途中的写入：不读 scrollHeight / scrollTop（读会让整段内容重新布局）。 */
   private writeJump(top: number): void {
     const box = this.box
     if (!box) return
@@ -310,9 +311,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
 
   private sample(): ScrollSample {
     const box = this.box
-    return box
-      ? { top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight }
-      : { top: 0, height: 0, client: 0 }
+    return box ? { top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight } : { top: 0, height: 0, client: 0 }
   }
 
   private setState(next: ScrollState): void {
