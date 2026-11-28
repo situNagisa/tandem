@@ -1419,7 +1419,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       model: 'e2e-ctx-threshold-model',
       updatedAt: Date.now() - 989,
     }),
-    // 1M 上下文：Sonnet 4.5 只有 200K，模型菜单不应出现上下文开关。
+    // 上下文 200K 的型号：Sonnet 4.5 的官方上下文长度不超过 200K，模型菜单不应出现上下文选择。
     mk('claude-45', 'Claude 4.5 会话', [
       message('c451', 'user', '看看这个文件'),
       message('c452', 'assistant', '好的。', { model: 'claude-sonnet-4-5' }),

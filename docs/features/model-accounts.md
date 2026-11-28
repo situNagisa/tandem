@@ -48,15 +48,13 @@
 - 预算规则（设置 → 预算）：每条规则可单独停用/删除，`blockingRule` 只看启用且达到 100% 的规则，所以停用/删除后新请求不再被阻止（单测 `budgets`）。预算阻止命中时同样先给交接卡；选「继续使用当前分组」后本会话预算阻止不再拦（`assertBudget` 读 `handoffBypass`）。
 - 验证：单测 `packages/server/test/handoff.test.ts`、`budgets.test.ts`；回归「反馈0220#02：额度将尽时可继续使用当前分组跑完本轮」「反馈0220#02：关闭额度交接后不再出现交接卡」。
 
-## 长上下文（1M）开关（2026-11-13 · R81）
+## 上下文长度（2026-11-27 · MODEL-23…26）
 
-- 能力表 `providers/capabilities.ts` 的 `claudeLongContext` 按型号给出上下文：原生 1M（Opus 4.7+、Sonnet 5+、Haiku 5.5、Fable/Mythos 5+）默认 1M、无需 beta；Opus 4.6 / Sonnet 4.6 默认 200K，切 1M 时 Anthropic 协议加 `anthropic-beta: context-1m-2025-08-07`（Claude Code 的 `[1m]` 变体等价物，账号/分组能力覆盖可改 beta）；Sonnet 4.5 及以前只有 200K（其 1M beta 已退役）。
-- 会话级「上下文：200K / 1M」在模型菜单（思考强度下方），只对支持 1M 的型号显示，选择写入会话 `longContext`。新会话按分组设置「新会话上下文」（跟随模型 / 200K / 1M）默认；未设置时按型号能力。创建后修改走 `PATCH /api/sessions/:id`。
-- 开关只改本地预算：上下文卡分母、自动压缩阈值、压缩输入都按有效窗口计算；原生 1M 型号切到 200K 不发任何请求参数。经 OpenAI 兼容协议访问 Claude 时不加 Anthropic beta 头，默认按 200K 保守处理、可手动切 1M，菜单与上下文面板注明「由中转决定」。
-- 上下文快照里的分母只在会话变化时更新，读取与下发时按当前型号能力与会话 `longContext` 重算并回写（`sessions.ts` 的 `withLiveWindow`），升级前落库的旧快照打开即按当前窗口显示。
-- Haiku 5.5 按单次请求的提示 token 数分段计价：不超过 100K 用低价档，超过 100K 整条请求用高价档（输入 0.5 / 输出 2.5 美元每百万 token），上下文面板同时显示提示。
-- provider 返回的 `contextWindow` 仍优先：比 1M 小的窗口把默认改成 200K，但仍可手动切 1M。
-- 验证：单测 `capabilities`、`context`、`anthropic-long-context`；回归「1M 上下文开关按型号能力显示，切换后上下文卡分母变化」「旧上下文快照的分母按当前型号与 1M 开关实时计算」。与上下文窗口同级的单次输出上限见 [输出上限](../../product/features/output-limit.md)。
+- 一个模型的上下文长度只来自两处：分组里为它设置的值（`modelCapabilities[模型名].contextWindow`，与输出上限同处）与官方模型表里这个模型名的 `contextWindow`；两处都有用分组的。解析只有 `packages/server/src/model/` 一个入口，占用分母、自动压缩阈值、压缩输入预算、交接与模型路由的判断、能力接口、会话快照都调用它；两处都没有时这个模型不能发送，模型菜单与会话信息显示「未知」。
+- 会话级「上下文」在模型菜单（思考强度下方）只有「跟随模型」与「只用 200K」两种，只对上下文长度超过 200K 的模型出现；选「只用 200K」写入会话 `longContext: false`，占用分母、压缩阈值都按 `min(来源值, 200000)` 计算。新会话按分组设置「新会话上下文」（跟随模型 / 只用 200K）默认。没有「强制 1M」，也不发 `context-1m` 的 beta 头。
+- 模型有分段价（`longPrompt`）时，菜单在「只用 200K」旁注明超过多少 token 的提示按更高价格计费。
+- 上下文快照里的分母只在会话变化时更新，读取与下发时按当前模型与会话 `longContext` 重算并回写（`sessions.ts` 的 `withLiveWindow`），升级前落库的旧快照打开即按当前窗口显示。
+- 验证：`packages/server/test/context-length.acceptance.test.ts`（MODEL-23…26）；回归「模型菜单、会话信息、上下文占用的分母显示同一个上下文长度」「超过 200K 的模型可以选择只用 200K」「旧上下文快照的分母按当前型号与上下文选择实时计算」。规格见 [上下文长度](../../product/features/context-length.md)。
 
 ## 模型映射表（MODEL-9…13）
 

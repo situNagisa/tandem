@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 36, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281, 282, 320, 321, 322, 323, 324, 325]
+export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281, 282, 320, 321, 322, 323, 324, 325]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -377,46 +377,10 @@ desktop('思考强度档位来自模型能力，名称用厂商叫法（#7-05）
       await page.keyboard.press('Escape')
     })
 
-desktop('1M 上下文开关按型号能力显示，切换后上下文卡分母变化', async (page) => {
-      // Sonnet 5.5 原生 1M：默认显示 1M，可切到 200K。
-      await openSession(page, 'claude-effort')
-      await waitModelReady(page)
-      await page.locator('button[aria-label^="选择模型"]').first().click()
-      const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
-      await menu.waitFor()
-      const contextTrigger = menu.getByRole('menuitem', { name: /上下文/ }).first()
-      assert.equal(await contextTrigger.count(), 1, `Sonnet 5.5 缺少上下文开关：${await menu.innerText()}`)
-      assert.match(await contextTrigger.innerText(), /1M/, '原生 1M 型号默认应显示 1M')
-      await contextTrigger.hover()
-      const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
-      await submenu.waitFor({ state: 'visible', timeout: 5_000 })
-      assert.equal(await submenu.getByRole('menuitemradio', { name: '200K' }).count(), 1, '上下文开关缺少 200K')
-      assert.equal(await submenu.getByRole('menuitemradio', { name: '1M' }).count(), 1, '上下文开关缺少 1M')
-      await submenu.getByRole('menuitemradio', { name: '200K' }).click()
-      await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      const stored = await api(base, token, '/api/sessions/claude-effort')
-      assert.equal(stored.longContext, false, '切到 200K 没有写入会话')
-      const breakdown = await api(base, token, '/api/sessions/claude-effort/context')
-      assert.equal(breakdown.contextWindow, 200_000, '上下文卡分母没有按 200K 计算')
-
-      // Sonnet 4.5 只有 200K：菜单不显示上下文开关。
-      await openSession(page, 'claude-45')
-      await waitModelReady(page)
-      await page.locator('button[aria-label^="选择模型"]').first().click()
-      const plainMenu = page.locator('[role="menu"][aria-label="选择模型"]').first()
-      await plainMenu.waitFor()
-      assert.equal(
-        await plainMenu.getByRole('menuitem', { name: /上下文/ }).count(),
-        0,
-        'Sonnet 4.5 不应出现 1M 上下文开关',
-      )
-      await page.keyboard.press('Escape')
-    })
-
-desktop('旧上下文快照的分母按当前型号与 1M 开关实时计算', async (page) => {
-      // 升级前落库的快照分母是 200K、longContext 缺省；原生 1M 型号初次打开就应是 1M。
+desktop('旧上下文快照的分母按当前型号与上下文选择实时计算', async (page) => {
+      // 升级前落库的快照分母是 200K、longContext 缺省；Sonnet 5.5 官方 1M，初次打开就应是 1M。
       const legacy = await api(base, token, '/api/sessions/claude-legacy')
-      assert.equal(legacy.context?.contextWindow, 1_000_000, '读取旧快照时分母没有按型号能力重算')
+      assert.equal(legacy.context?.contextWindow, 1_000_000, '读取旧快照时分母没有按型号的上下文长度重算')
       await openSession(page, 'claude-legacy')
       if (!(await page.locator('[data-group]').count())) {
         await page.getByRole('button', { name: '切换信息面板' }).first().click()
@@ -427,28 +391,29 @@ desktop('旧上下文快照的分母按当前型号与 1M 开关实时计算', a
       await card.waitFor({ state: 'visible', timeout: 15_000 })
       assert.match(await card.innerText(), /61k \/ 1\.00m/, '旧快照初次打开的分母不是 1M')
 
-      // 切到 200K 后分母变 200k。
+      // 选「只用 200K」后分母变 200k。
       const switchContext = async (label) => {
         await page.locator('button[aria-label^="选择模型"]').first().click()
         const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
         await menu.waitFor()
-        await menu.getByRole('menuitem', { name: /上下文/ }).first().hover()
+        // 触发器右侧显示当前选择（完整 / 200K），分组名也含「上下文」，用行首锚定。
+        await menu.getByRole('menuitem', { name: /^上下文 (完整|200K)/ }).first().hover()
         const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
         await submenu.waitFor({ state: 'visible', timeout: 5_000 })
         await submenu.getByRole('menuitemradio', { name: label }).click()
         await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
       }
-      await switchContext('200K')
-      assert.match(await card.innerText(), /61k \/ 200k/, '切到 200K 后分母没有变化')
+      await switchContext('只用 200K')
+      assert.match(await card.innerText(), /61k \/ 200k/, '选只用 200K 后分母没有变化')
       assert.equal(
         (await api(base, token, '/api/sessions/claude-legacy')).context?.contextWindow,
         200_000,
-        '切到 200K 后快照分母没有落成 200K',
+        '选只用 200K 后快照分母没有落成 200K',
       )
 
-      // 再切回 1M 分母回到 1M，刷新页面后保持。
-      await switchContext('1M')
-      assert.match(await card.innerText(), /61k \/ 1\.00m/, '切回 1M 后分母没有回到 1M')
+      // 再选「跟随模型」分母回到 1M，刷新页面后保持。
+      await switchContext('跟随模型')
+      assert.match(await card.innerText(), /61k \/ 1\.00m/, '选跟随模型后分母没有回到 1M')
       await page.reload()
       await page.locator('[data-turn-id]').first().waitFor({ timeout: 20_000 })
       if (!(await page.locator('[data-group]').count())) {
@@ -545,8 +510,8 @@ desktop('分组倍率在模型菜单注明、不展示乘出来的单价（MODEL
               models: ['gpt-4o-mini'],
               defaultModel: 'gpt-4o-mini',
               multiplier: 0.8,
-              // MODEL-17：官方模型表里没有这个模型名的最大输出，分组上显式写出。
-              modelCapabilities: { 'gpt-4o-mini': { maxOutputTokens: 64000 } },
+              // 表外模型名：官方模型表里没有它的最大输出与上下文长度，分组上显式写出。
+              modelCapabilities: { 'gpt-4o-mini': { maxOutputTokens: 64000, contextWindow: 200_000 } },
             },
           ],
         }),
