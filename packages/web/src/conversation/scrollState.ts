@@ -76,6 +76,8 @@ export interface ScrollWriteOptions {
   maxMs: number
   /** 换窗口之后的第一帧就写到这里（目标出现在落点前一小段），再滑到落点。 */
   initial?: number
+  /** 落定后钉住的那一行与它应有的位置：落点按内容变化重算后，目标行仍在落点上。 */
+  landing?: { id: string; offset: number }
 }
 
 /** 控制器交给输入处理的最小接口：方向意图与「用户接管」。 */

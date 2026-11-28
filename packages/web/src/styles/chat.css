@@ -90,9 +90,9 @@
 
 .chat-scroll {
   scrollbar-gutter: stable;
-  /* 阅读时上方内容的高度变化由浏览器滚动锚定保持视口内容不动；
-     跟随输出时控制器把它关掉（只留一个在动）。 */
-  overflow-anchor: auto;
+  /* 阅读时上方内容的高度变化由滚动控制器按视口首行补回（浏览器锚定不认识
+     content-visibility 跳过渲染的行），所以这里不用它。 */
+  overflow-anchor: none;
 }
 
 .chat-jump {
@@ -145,6 +145,10 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
+/* 远跳前把落点视口里会露出的行按真实内容渲染（跳转模块按行标记）。 */
+.msg-row[data-jump-render] {
+  content-visibility: visible;
+}
 /* 只有工具调用的消息行上下收紧：工具行更紧凑，但不和正文贴在一起（反馈11#04）。 */
 .msg-row[data-tool-only="true"] {
   margin-top: -10px;
@@ -152,9 +156,8 @@
 }
 
 /* 带表格 / 代码块的消息行始终正常绘制：块内部要能横向滚动与点击，跳过 content-visibility
-   可以避免 paint containment 裁掉滚动区（反馈16#02 起宽内容回到正文宽度，仍保留这条）。 */
-.msg-row:has(.md-table-wrap),
-.msg-row:has(.chat-code) {
+   可以避免 paint containment 裁掉滚动区。行组件提交后自己查有没有这两类块并标属性。 */
+.msg-row[data-keep-rendered] {
   content-visibility: visible;
 }
 

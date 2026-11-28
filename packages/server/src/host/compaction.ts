@@ -199,10 +199,7 @@ export async function compactLine(
   rec.lines = [...rec.lines, line];
   // 压缩期间追加的插队消息原样保留在当前线末尾（保持发送顺序与 delivery 标记）。
   const pending = rec.messages.filter((message) => message.delivery === 'pending-steer');
-  host.store.replaceMessages(rec.id, [summaryMessage, ...kept, ...tail, ...pending]);
-  host.observeBudgets(rec);
-  host.broadcastSnapshot(rec);
-  host.broadcastSummary(rec);
+  host.replaceLine(rec, [summaryMessage, ...kept, ...tail, ...pending]);
 
   return {
     summary,
@@ -234,15 +231,12 @@ export function undoCompaction(host: Host, rec: SessionRecord, summaryId: string
   }
   const summaryIndex = rec.messages.findIndex((message) => message.id === summaryId);
   if (summaryIndex < 0) throw new Error(`压缩摘要消息不存在：会话 ${rec.id}，消息 ${summaryId}`);
-  host.store.replaceMessages(rec.id, [
+  rec.lines = rec.lines.slice(0, -1);
+  host.replaceLine(rec, [
     ...file.messages.slice(0, upToIndex + 1),
     ...rec.messages.slice(summaryIndex + 1),
   ]);
   removeLineFile(host.home, rec.id, line.id);
-  rec.lines = rec.lines.slice(0, -1);
-  host.observeBudgets(rec);
-  host.broadcastSnapshot(rec);
-  host.broadcastSummary(rec);
 }
 
 /** 压缩请求的输入：先按与主请求相同的入口拼好引用回复，再按上下文预算裁剪。 */

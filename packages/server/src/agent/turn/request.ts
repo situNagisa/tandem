@@ -239,9 +239,7 @@ async function handleRequestError(
     // 请求失败前未产生任何输出：移除空 assistant 占位，交接到备用分组后重新请求
     const index = rec.messages.findIndex((m) => m.id === assistant.id);
     if (index >= 0 && assistant.content.length === 0) {
-      rec.messages.splice(index, 1);
-      host.store.markDirty(rec.id, true);
-      host.broadcastSnapshot(rec);
+      host.replaceLine(rec, rec.messages.filter((m) => m.id !== assistant.id));
     }
     assistant.content.length = 0;
     // 自动路由：先给其他候选一次机会（失败 Key 已进入冷却），再走交接

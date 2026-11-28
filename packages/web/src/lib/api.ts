@@ -120,6 +120,7 @@ import type {
   Session,
   StartEvalRunInput,
   SessionGraphTree,
+  SessionLineView,
   SessionSummary,
   SessionTurns,
   SkillInfo,
@@ -512,6 +513,8 @@ export const api = {
     h: HostConfig,
     id: string,
     options: {
+      /** 原线 id；不带 = 当前线。 */
+      line?: string
       before?: string
       after?: string
       around?: string
@@ -522,6 +525,7 @@ export const api = {
     request<MessagePage>(
       h,
       `/api/sessions/${encodeURIComponent(id)}/messages${qs({
+        line: options.line,
         before: options.before,
         after: options.after,
         around: options.around,
@@ -531,6 +535,12 @@ export const api = {
     ),
   sessionTurns: (h: HostConfig, id: string) =>
     request<SessionTurns>(h, `/api/sessions/${encodeURIComponent(id)}/turns`),
+  /** 一条原线：尾部一页消息与这条线的完整轮次大纲。 */
+  sessionLine: (h: HostConfig, id: string, lineId: string) =>
+    request<SessionLineView>(
+      h,
+      `/api/sessions/${encodeURIComponent(id)}/lines/${encodeURIComponent(lineId)}`,
+    ),
   /** 会话树拓扑：整棵树（根 + 递归分叉 + 所有子代理）的轮次节点与接入关系。 */
   sessionGraph: (h: HostConfig, id: string) =>
     request<SessionGraphTree>(h, `/api/sessions/${encodeURIComponent(id)}/graph`),

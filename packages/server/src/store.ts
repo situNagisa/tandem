@@ -518,10 +518,10 @@ export class SessionStore {
     this.onDelete?.(id);
   }
 
-  /** 整条线换掉（压缩、撤销压缩）：原子重写当前线日志并同步 meta。 */
+  /** 整条线换掉：原子重写当前线日志并同步 meta。只由 host/line-replace.ts 调用。 */
   replaceMessages(id: string, messages: SessionRecord['messages']): void {
     const rec = this.records.get(id);
-    if (!rec) return;
+    if (!rec) throw new Error(`会话不存在，无法替换当前线：${id}`);
     rec.messages = messages;
     this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
     const timer = this.timers.get(id);

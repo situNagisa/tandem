@@ -4,7 +4,6 @@ export {
   useConversation,
   useCurrentTurn,
   useLocalWindow,
-  useJumpRunner,
   useTurnList,
   type Conversation,
   type ConversationOptions,
@@ -14,10 +13,15 @@ export { currentTurnNo, topTurnNoAt, useCurrentTurnTracking } from './currentTur
 export { useWindowEdges } from './windowEdges'
 export { useTurnNav, type TurnProgress } from './progress'
 export {
+  JumpRunner,
+  LANDING_ATTR,
+  clearLanding,
   goalOf,
   isJumpCurrent,
+  isJumpPending,
   jumpTo,
   markJumpTarget,
+  renderLanding,
   sessionJumpKey,
   settleJump,
   subscribeJump,
@@ -35,7 +39,19 @@ export {
   useConversationScroll,
 } from './scrollScope'
 export { JUMP_MS, FOLLOW_MS, type ScrollSnapshot } from './scrollState'
-export { countAfter, sessionSource, type ConversationSource } from './fetch'
+export { countAfter, lineSource, sessionSource, type ConversationSource } from './fetch'
+export { backToBottom, type BackToBottomOptions } from './backToBottom'
+export {
+  clearViewedLineUnless,
+  leaveViewedLine,
+  lineConversationKey,
+  openViewedLine,
+  sessionKeyOf,
+  useViewedLine,
+  viewedLineOf,
+  type ViewedLine,
+} from './viewedLine'
+export { prefetchLineSession, useLineSession, type LineSession } from './lineSession'
 export {
   JUMP_ROWS_ABOVE,
   JUMP_ROWS_BELOW,
@@ -46,7 +62,6 @@ export {
   capWindow,
   dropFromEnd,
   dropFromStart,
-  narrowAround,
   tailWindow,
   turnOfMessage,
   turnStartSet,

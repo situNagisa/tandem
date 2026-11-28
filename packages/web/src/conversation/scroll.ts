@@ -1,13 +1,14 @@
-// 消息区滚动：唯一写 scrollTop 的地方。跟随 / 贴底由控制器写，阅读交给浏览器滚动锚定，
-// 跳转只做定长缓动、动画结束即停止写入。
-import { ScrollAnchor } from './scrollAnchor'
+// 消息区滚动：唯一写 scrollTop 的地方。跟随 / 贴底由控制器写，阅读按视口首行保持位置，
+// 跳转只做定长缓动。
+import { isJumpPending } from './jump'
+import { JumpMotion } from './jumpMotion'
+import { ScrollAnchor, pinLanding } from './scrollAnchor'
 import { bindScrollInput, revealElement } from './scrollInput'
 import { observeScroll } from './scrollObservers'
 import type { ConversationScroll } from './scrollApi'
 import {
   atBottom,
   classifyScroll,
-  easeOut,
   maxTop,
   showFollowButton,
   springTop,
@@ -19,8 +20,6 @@ import {
   type SpringRun,
   type WriteMark,
 } from './scrollState'
-
-
 
 class ScrollImpl implements ConversationScroll, ScrollInputHost {
   state: ScrollState = { kind: 'idle' }
@@ -42,16 +41,17 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   private lastWriteAt = 0
 
   private raf = 0
-  private lastFrameAt = 0
   private settleFrames = 0
   private spring: SpringRun | null = null
-  private jump: (ScrollWriteOptions & { from: number; at: number }) | null = null
+  private motion: JumpMotion | null = null
+  private landing: { id: string; offset: number } | null = null
   private anchor = new ScrollAnchor({ box: () => this.box, write: (top) => this.write(top) })
+  /** 打开会话总是线尾一页，所以先按线尾处理；视图随后按窗口两端标记校正。 */
+  private tail = true
   private intent: 'up' | 'down' | null = null
 
   private unobserve: (() => void) | null = null
   private unbindInput: (() => void) | null = null
-
 
   attach(box: HTMLElement, content: HTMLElement, key: string): void {
     if (this.box === box && this.content === content) {
@@ -82,9 +82,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   }
 
   destroy(): void {
-    this.teardown()
-    this.box = null
-    this.content = null
+    this.detachDom()
     this.listeners.clear()
     this.jumpEndListeners.clear()
     this.state = { kind: 'idle' }
@@ -96,18 +94,21 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.heightAtFrame = -1
     this.anchor.clear()
     this.spring = null
-    this.abandonJump()
+    // 这个视图自己的跳转还没结算（打开另一个会话后立刻跳到某一轮）时保留它，只放弃别的视图的。
+    if (!isJumpPending(key)) this.abandonJump()
     this.settleFrames = 0
     this.setState({ kind: 'settling' })
-    this.applyAnchoring()
     this.writeBottom()
     this.schedule()
+  }
+
+  setTail(tail: boolean): void {
+    this.tail = tail
   }
 
   follow(opts?: { smooth?: boolean }): void {
     this.anchor.release()
     this.abandonJump()
-    this.applyAnchoring()
     if (!this.box) return
     const to = maxTop(this.sample())
     if (opts?.smooth === true && Math.abs(to - this.box.scrollTop) > 1) {
@@ -124,24 +125,31 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
   }
 
   animateTo(opts: ScrollWriteOptions): void {
-    if (!this.box) return
+    const box = this.box
+    if (!box) return
     this.anchor.release()
     this.spring = null
-    const from = opts.initial !== undefined ? opts.initial : this.box.scrollTop
+    const goal = opts.getGoal()
+    const from = opts.initial !== undefined ? opts.initial : box.scrollTop
+    // 起跳距离以第一帧要写的位置算：内容还没渲染的那些行不影响随后每帧的量。
+    this.motion = new JumpMotion(
+      { token: opts.token, getGoal: opts.getGoal, distance: from - goal, maxMs: opts.maxMs },
+      performance.now(),
+    )
+    this.landing = opts.landing ?? null
     if (opts.initial !== undefined) this.writeJump(from)
     this.setState({ kind: 'jumping' })
-    this.applyAnchoring()
-    this.jump = { ...opts, from: this.box.scrollTop, at: performance.now() }
     this.schedule()
   }
 
   cancelJump(): void {
-    const jump = this.jump
-    if (!jump) return
-    this.jump = null
+    const motion = this.motion
+    if (!motion) return
+    this.motion = null
+    this.landing = null
     this.setState({ kind: 'detached' })
-    this.applyAnchoring()
-    this.emitJumpEnd(jump.token)
+    this.anchor.capture()
+    this.emitJumpEnd(motion.token)
   }
 
   reveal(el: HTMLElement): void {
@@ -167,14 +175,11 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     return this.box ? showFollowButton(this.sample()) : false
   }
 
-
-
   setIntent(intent: 'up' | 'down' | null): void {
     this.intent = intent
   }
-
   userTakeover(): void {
-    if (this.jump) {
+    if (this.motion) {
       this.cancelJump()
       return
     }
@@ -210,16 +215,15 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     const cause = classifyScroll(this.prev, sample, this.mark)
     this.prev = sample
     if (cause === 'user') {
+      // 跳转途中的位置变化来自布局与钳制（刚换窗口、落点那几行排版），用户输入
+      // 由 userTakeover 结束跳转；这里继续按落点写，不把它当成用户接管。
+      if (this.motion) return
       this.anchor.release()
       this.anchor.capture()
-      if (this.jump) {
-        this.cancelJump()
-      } else if (atBottom(sample) && this.intent === 'down') {
+      if (this.tail && atBottom(sample) && this.intent === 'down') {
         this.setState({ kind: 'following' })
-        this.applyAnchoring()
       } else {
         this.setState({ kind: 'detached' })
-        this.applyAnchoring()
         this.anchor.refreshLater(() => this.state.kind === 'detached')
       }
     }
@@ -228,30 +232,38 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
 
   /** 用户接管：退出跟随（跳转由 cancelJump 单独结算）。 */
   private leaveFollow(): void {
-    if (!this.box) return
-    if (this.state.kind !== 'following' && this.state.kind !== 'settling') return
+    const box = this.box
+    if (!box || (this.state.kind !== 'following' && this.state.kind !== 'settling')) return
     this.anchor.release()
     this.spring = null
     this.setState({ kind: 'detached' })
-    this.applyAnchoring()
     this.anchor.refreshLater(() => this.state.kind === 'detached')
     this.updateButton()
   }
-
 
   private onContentResize(): void {
     const box = this.box
     if (!box) return
     const height = box.scrollHeight
+    // 跳转途中按运动重写一次：目标到落点的距离保持 d0 × (1 − eased)，上方内容
+    // 变成真实高度也不把它推开；写在绘制前，这一帧画出来的就是稳定的画面。
+    if (this.motion) {
+      this.lastHeight = height
+      this.writeJump(this.motion.position(performance.now()).top)
+      return
+    }
     if (height === this.lastHeight) return
     this.lastHeight = height
     if (this.state.kind === 'following' || this.state.kind === 'settling') {
-      this.writeBottom()
+      // 缓动在跑时目标跟着新的底部走，不同时写底（两处写入会把它拽回去）。
+      if (this.spring) this.spring.to = maxTop(this.sample())
+      else this.writeBottom()
       this.settleFrames = 0
       this.schedule()
     } else if (this.state.kind === 'detached') {
-      if (this.anchor.active()) this.anchor.compensateNow()
-      this.anchor.refreshLater(() => this.state.kind === 'detached')
+      // 阅读时由这里的首行对齐保持位置：上方内容变成真实高度、接续插入、远端收回都在绘制前补回。
+      if (this.anchor.hasAnchor()) this.anchor.compensateNow()
+      else this.anchor.capture()
     }
   }
 
@@ -271,7 +283,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     }
   }
 
-
   private write(top: number): void {
     const box = this.box
     if (!box) return
@@ -282,7 +293,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.lastWriteAt = performance.now()
   }
 
-  /** 跳转途中的写入：不读 scrollHeight / scrollTop（读会让整段内容每帧重新布局）。 */
+  /** 跳转途中的写入：不读 scrollHeight / scrollTop（读会让整段内容重新布局）。 */
   private writeJump(top: number): void {
     const box = this.box
     if (!box) return
@@ -300,14 +311,7 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
 
   private sample(): ScrollSample {
     const box = this.box
-    if (!box) return { top: 0, height: 0, client: 0 }
-    return { top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight }
-  }
-
-  private applyAnchoring(): void {
-    const box = this.box
-    if (!box) return
-    box.style.overflowAnchor = this.state.kind === 'detached' ? 'auto' : 'none'
+    return box ? { top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight } : { top: 0, height: 0, client: 0 }
   }
 
   private setState(next: ScrollState): void {
@@ -326,10 +330,11 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
 
   /** 会话切换 / 回到底部时放弃在途跳转并通知调用方。 */
   private abandonJump(): void {
-    const jump = this.jump
-    if (!jump) return
-    this.jump = null
-    this.emitJumpEnd(jump.token)
+    const motion = this.motion
+    if (!motion) return
+    this.motion = null
+    this.landing = null
+    this.emitJumpEnd(motion.token)
   }
 
   private updateButton(): void {
@@ -342,7 +347,6 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
 
   private schedule(): void {
     if (this.raf) return
-    this.lastFrameAt = performance.now()
     this.raf = requestAnimationFrame(this.tick)
   }
 
@@ -355,9 +359,8 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
     this.raf = 0
     const box = this.box
     if (!box) return
-    this.lastFrameAt = now
     // 跳转途中不读内容高度：每一次读都会让浏览器把整段已展开的内容重新布局一遍。
-    const measure = this.jump === null
+    const measure = this.motion === null
     const height = measure ? box.scrollHeight : this.heightAtFrame
     const heightChanged = measure && height !== this.heightAtFrame
     if (measure) this.heightAtFrame = height
@@ -369,28 +372,24 @@ class ScrollImpl implements ConversationScroll, ScrollInputHost {
         this.settleFrames = 0
       }
     }
-    if (this.jump) {
-      const jump = this.jump
-      const goal = jump.getGoal()
-      const eased = easeOut((now - jump.at) / jump.maxMs)
-      if (eased >= 1) {
-        this.jump = null
-        this.writeJump(goal)
+    if (this.motion) {
+      const step = this.motion.tick(now)
+      this.writeJump(step.top)
+      if (step.done) {
+        const token = this.motion.token
+        this.motion = null
         this.setState({ kind: 'detached' })
-        this.applyAnchoring()
-        this.emitJumpEnd(jump.token)
-        this.anchor.capture()
-      } else {
-        const raw = jump.from + (goal - jump.from) * eased
-        this.writeJump(goal >= jump.from ? Math.min(raw, goal) : Math.max(raw, goal))
+        pinLanding(this.anchor, this.landing)
+        this.landing = null
+        this.emitJumpEnd(token)
       }
     } else if (this.state.kind === 'settling') {
       if (heightChanged) this.settleFrames = 0
       else this.settleFrames += 1
-      if (this.settleFrames >= 2 && atBottom(this.sample())) this.setState({ kind: 'following' })
+      if (this.settleFrames >= 2 && this.tail && atBottom(this.sample())) this.setState({ kind: 'following' })
     }
     const anchoring = this.anchor.onFrame(heightChanged)
-    if (this.jump || this.spring || this.state.kind === 'settling' || anchoring) this.schedule()
+    if (this.motion || this.spring || this.state.kind === 'settling' || anchoring) this.schedule()
   }
 }
 

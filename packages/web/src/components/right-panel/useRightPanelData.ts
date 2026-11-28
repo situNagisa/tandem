@@ -31,6 +31,7 @@ export function useRightPanelData() {
   const agentCount = subagents ? Object.keys(subagents).length : 0
   const hostSessions = useAppStore((s) => (hostId ? s.runtimes[hostId]?.sessions : undefined))
   const turnCount = useAppStore((s) => s.active?.turns?.length ?? 0)
+  const lineCount = useAppStore((s) => s.active?.lines?.length ?? 0)
   const forkCount = useMemo(
     () =>
       sessionId && hostSessions
@@ -226,7 +227,7 @@ export function useRightPanelData() {
       plan: !!plan,
       todos: todos.length > 0,
       agents: agentCount > 0,
-      graph: turnCount > 0,
+      graph: turnCount > 0 || lineCount > 0,
       usage: usageHasData,
       // 上下文长度未知的模型没有上下文数据，会话信息仍要显示「未知」（MODEL-23）；能力接口返回后再判断。
       context:
@@ -242,6 +243,7 @@ export function useRightPanelData() {
       todos.length,
       agentCount,
       turnCount,
+      lineCount,
       usageHasData,
       contextData.noData,
       contextData.limitsSettled,

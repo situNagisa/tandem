@@ -1078,18 +1078,23 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     ...extra,
   })
 
-  const longMessages = []
-  for (let n = 1; n <= 40; n++) {
-    longMessages.push(message(`u${n}`, 'user', `第 ${n} 轮：检查文件`))
-    longMessages.push(
-      message(`a${n}`, 'assistant', `第 ${n} 轮的结果：一切正常。`, {
-        model: 'mock-1',
-        usage: { inputTokens: 100 + n, outputTokens: 20 + n, costUsd: 0.001 * n },
-        durationMs: 12_300,
-        ttftMs: 800,
-      }),
-    )
+  /** 40 轮编号对话：共享的 long 与只读的 turns-long 共用同一份形状，用户/助手 id 前缀不同。 */
+  const numberedTurns = (userPrefix, assistantPrefix) => {
+    const list = []
+    for (let n = 1; n <= 40; n++) {
+      list.push(message(`${userPrefix}${n}`, 'user', `第 ${n} 轮：检查文件`))
+      list.push(
+        message(`${assistantPrefix}${n}`, 'assistant', `第 ${n} 轮的结果：一切正常。`, {
+          model: 'mock-1',
+          usage: { inputTokens: 100 + n, outputTokens: 20 + n, costUsd: 0.001 * n },
+          durationMs: 12_300,
+          ttftMs: 800,
+        }),
+      )
+    }
+    return list
   }
+  const longMessages = numberedTurns('u', 'a')
 
   // 分页回归：320 轮 / 640 条消息，首屏应只下发最近 200 条。
   const hugeMessages = []
@@ -1274,6 +1279,9 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
 
   const sessions = [
     mk('long', '回归长会话', longMessages),
+    // 轮与线的验收用例专用只读长会话：long 是整轮回归共用的，会被别的用例发消息；
+    // 这里用同样形状的 40 轮、另一套消息 id（tl1…tl40 / tla1…tla40），断言不依赖共享会话。
+    mk('turns-long', '轮与线的只读长会话', numberedTurns('tl', 'tla')),
     // 侧栏「固定项目 / 最近项目」分组：第二个项目用于验证固定后跨组移动。
     mk('otherproj', '另一个项目会话', [
       message('op1', 'user', '看看另一个项目'),
@@ -2226,6 +2234,32 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       },
     ),
   )
+  // 最后一轮比视口还高：点会话图上它的节点，开始那一轮的开头要停在顶部。
+  // 与 line-tree-fork 一样带上原线到分叉点的那三轮（同 id），否则重建这条线时缺历史。
+  const tallTurnBody = (prefix) =>
+    Array.from(
+      { length: 40 },
+      (_, i) => `${prefix}第 ${i + 1} 段：这一轮比一屏还高，开头停在顶部时它的后半段在视口下方。`,
+    ).join('\n\n')
+  sessions.push(
+    mk(
+      'line-tree-tall',
+      '分叉：高过一屏的最后一轮',
+      [
+        treeOlder[0],
+        treeOlder[1],
+        treeOlder[2],
+        message('ltt1u', 'user', '高轮第一轮：先看数据', { createdAt: createdAt + 550_000 }),
+        message('ltt1a', 'assistant', treeTall('高轮第一轮结果'), { model: 'mock-1', createdAt: createdAt + 551_000 }),
+        message('ltt2u', 'user', '高轮第二轮：把清单逐条补齐', { createdAt: createdAt + 552_000 }),
+        message('ltt2a', 'assistant', tallTurnBody('高轮第二轮结果'), { model: 'mock-1', createdAt: createdAt + 553_000 }),
+      ],
+      {
+        forkedFrom: { sessionId: 'line-tree', messageId: 'ltu2', title: '原线与分叉的树' },
+        updatedAt: Date.now() - 908,
+      },
+    ),
+  )
   const childBody = (n) =>
     Array.from(
       { length: 16 },
@@ -2514,6 +2548,46 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
   )
   // 窗口与跳转（CONV-28…33）：行高差异大的会话，全部内容确定。
   sessions.push(...jumpSessions({ message, mk }))
+  // 当前线被替换（TREE-30）专用：会话图卡片用例会压缩、撤销这条会话，不碰共享种子。
+  // context 是上一次请求按这三轮估算出的占用（对话 233），用例据此对比压缩前后的「对话」那一项。
+  const tree30Body = (n, topic) =>
+    [
+      `第 ${n} 轮：${topic}`,
+      '',
+      '这一段用来把对话撑到几百个 token，便于在上下文面板里读出压缩前后「对话」那一项的差距。',
+      '检查了目录结构、测试脚本与构建配置，没有发现阻塞问题。',
+      '接下来会按顺序处理剩余的两项，并把结论写进这一轮的回复里。',
+    ].join('\n')
+  sessions.push(
+    mk(
+      'tree30-graph',
+      '压缩后会话图的会话',
+      [
+        message('tg1u', 'user', tree30Body(1, '先读 README'), { createdAt: createdAt + 900_000 }),
+        message('tg1a', 'assistant', tree30Body(1, '的回复：README 正常'), { model: 'mock-1', createdAt: createdAt + 901_000 }),
+        message('tg2u', 'user', tree30Body(2, '再看构建脚本'), { createdAt: createdAt + 902_000 }),
+        message('tg2a', 'assistant', tree30Body(2, '的回复：构建脚本正常'), { model: 'mock-1', createdAt: createdAt + 903_000 }),
+        message('tg3u', 'user', tree30Body(3, '最后跑一遍测试'), { createdAt: createdAt + 904_000 }),
+        message('tg3a', 'assistant', tree30Body(3, '的回复：测试通过'), { model: 'mock-1', createdAt: createdAt + 905_000 }),
+      ],
+      {
+        updatedAt: Date.now() - 880,
+        context: {
+          model: 'mock-1',
+          contextWindow: 200_000,
+          usedTokens: 273,
+          parts: [
+            { kind: 'system', tokens: 30 },
+            { kind: 'tools', tokens: 10 },
+            { kind: 'messages', tokens: 233 },
+            { kind: 'tool_results', tokens: 0 },
+            { kind: 'free', tokens: 199_727 },
+          ],
+          updatedAt: Date.now() - 60_000,
+        },
+      },
+    ),
+  )
   for (const session of sessions) writeJson(path.join(configDir, 'sessions', `${session.id}.json`), session)
 
   writeJson(path.join(configDir, 'usage.json'), {

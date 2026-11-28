@@ -6,7 +6,7 @@ import { formatCost, formatRelative, formatTime, formatTokens } from '../lib/for
 import { useCopy } from '../lib/useCopy'
 import { useUiStore } from '../store/useUiStore'
 import { IconButton } from './ui/Button'
-import { jumpTo } from '../conversation'
+import { jumpTo, useTurnNav } from '../conversation'
 import { ReadOnlySessionGraph } from './sessionGraph/SessionGraphCard'
 import { PanelBar, PanelBody } from './ui/Panel'
 import { ResizeHandle } from './ui/ResizeHandle'
@@ -43,6 +43,9 @@ export function ExternalSessionPanel({
   const { copied, copy } = useCopy({ onError: () => toast('复制失败', 'error') })
   const messages = session.messages
   const turnCount = session.turns?.length ?? 0
+  // 只读视图的当前轮（轮次图与会话图高亮指同一轮，CONV-27）。
+  const conversationKey = `external:${source}:${session.id}`
+  const activeTurnId = useTurnNav((s) => s.progress[conversationKey]?.currentId ?? undefined)
 
   const model = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -213,8 +216,9 @@ export function ExternalSessionPanel({
                 <ReadOnlySessionGraph
                   turns={session.turns ?? []}
                   title={session.title}
-                  sessionId={`external:${source}:${session.id}`}
-                  onOpen={(node) => jumpTo({ messageId: node.turnId, highlight: false }, { key: `external:${source}:${session.id}`, align: 'start' })}
+                  sessionId={conversationKey}
+                  {...(activeTurnId ? { activeTurnId } : {})}
+                  onOpen={(node) => jumpTo({ messageId: node.turnId, highlight: false }, { key: conversationKey, align: 'start' })}
                 />
               ) : id === 'usage' ? (
                 <div>

@@ -29,6 +29,8 @@ export function installFocusRing(): void {
   if (installed || typeof document === 'undefined') return
   installed = true
   const root = document.documentElement
+  // 起始按指针输入：打开页面后的第一次点击不改这个属性，不牵动整棵文档重算样式。
+  root.dataset.inputModality = 'pointer'
   const mark = (modality: 'pointer' | 'keyboard') => {
     if (root.dataset.inputModality !== modality) root.dataset.inputModality = modality
   }

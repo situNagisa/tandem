@@ -1,5 +1,5 @@
 // 检查点快照与对话/文件回退。
-import type { Checkpoint, RewindInput, Session } from '@tandem/protocol';
+import type { Checkpoint, Message, RewindInput, Session } from '@tandem/protocol';
 import { isSubPath, resolvePath } from '../util/path.js';
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
@@ -52,11 +52,12 @@ export function rewind(host: Host, sessionId: string, input: RewindInput): Sessi
       for (const file of cp.files) host.checkpoints.restoreFile(cp, rec.cwd, file);
     }
   }
+  let nextMessages: Message[] | undefined;
   if (input.restoreConversation) {
     if (!anchorMessageId) throw httpError('缺少要回退的消息', 400);
     const index = rec.messages.findIndex((m) => m.id === anchorMessageId);
     // 消息可能已被删除（例如导入会话）；此时保持对话不变而不是悄悄回退到开头
-    if (index >= 0) rec.messages = rec.messages.slice(0, index);
+    if (index >= 0) nextMessages = rec.messages.slice(0, index);
   }
 
   // 被回退的检查点不再有效
@@ -67,7 +68,10 @@ export function rewind(host: Host, sessionId: string, input: RewindInput): Sessi
   host.setStatus(rec, 'idle');
   // 旧事件不再适用于回退后的状态，清空缓冲让客户端以快照为准
   host.hub.resetSession(sessionId);
-  host.broadcastSummary(rec);
-  host.broadcastSnapshot(rec);
+  if (nextMessages) host.replaceLine(rec, nextMessages);
+  else {
+    host.broadcastSummary(rec);
+    host.broadcastSnapshot(rec);
+  }
   return host.toSession(rec);
 }

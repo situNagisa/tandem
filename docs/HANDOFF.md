@@ -1,6 +1,6 @@
 # 交接页（任何新会话先读这一页，再读 AGENTS.md）
 
-更新：2026-11-27。目的：协调者的会话很长，随时可能换一个全新会话接手；这一页让接手者 5 分钟内知道"现在在哪、正在做什么、在等谁"。
+更新：2026-11-28。目的：协调者的会话很长，随时可能换一个全新会话接手；这一页让接手者 5 分钟内知道"现在在哪、正在做什么、在等谁"。
 
 ## 当前版本
 - 已发布 v0.4.6（本地标签，未 push）。产物在 Windows「下载」：`Tandem-Setup-0.4.6-x64.exe`（发布版）、`Tandem-Setup-0.4.6-debug-x64.exe`（调试版）、`tandem-release.apk/.aab`、`tandem-debug.apk`、`latest.yml`（指向 0.4.6 发布版）。
@@ -9,8 +9,11 @@
 - 安卓签名密钥：`~/.tandem-release/`（不在仓库；用户需离线备份）。
 
 ## 正在进行
+- 最近一次给用户的包：2026-11-28 00:21 的调试版（main 2b036cf，含治理第 2、3、4、8 步与会话存储、会话图滚动的修复），Windows 安装包与安卓 APK 在用户的「下载」目录。打包前全量检查：`step4` 分支上全过（回归 293/293）；合入 main 后回归 293/294，失败的一条（分工路由按角色统计）是机器负载下的超时，单独重跑与整组重跑都通过。
 - 2026-11-27 **治理**（产品所有者委托协调者全权处理，目标：一个干净、读得懂、迭代后仍可维护的版本）：做法在 `product/principles.md`，步骤与进度在 `product/ROLLOUT.md`，接手先看表里第一个未完成的行。基线标签 `pre-governance-20261127`（等于用户手上 11-27 18:25 的调试包）。治理期间新功能暂停，用户碰到的问题按 ROLLOUT 的顺序并入。
-- 治理第 7 步（线、轮与位置）规格已确认：`product/features/turn-jump.md`、`product/features/compaction-line.md`；契约见 `docs/contracts/step7-lines-turns.md`，在本地集成分支 `step7` 上做。压缩在同一个会话里开新线、会话 id 不变（协调者的工程决定）。
+- 治理第 7 步（线、轮与位置）：规格 `product/features/turn-jump.md`、`product/features/compaction-line.md`，契约 `docs/contracts/step7-lines-turns.md`，代码在本地集成分支 `step7`（未合入 main）。服务端的线与轮、前端的轮/窗口/跳转、只读视图合一与看原线、会话图的原线段都已在分支上。2026-11-28 协调者在真实数据副本上验收后还在收尾的三件事（契约第八、九节）：① 远距离跳转的途中画面（动画量改成目标到落点的距离、落点处的行先渲染）、「回到底部」到线尾、跨会话跳到比视口高的最后一轮；② 替换当前线只走一个函数（占用重估、更新时间、广播），会话图卡片在当前线 0 轮时也显示；③ 斜杠命令补全保留斜杠。三件都是「验收作者写测试 + 实现者改」，合入 `step7` 后：全量 `node scripts/check.mjs` → 真实数据副本复验 → 合入 main → 删契约、更新 ROLLOUT。
+- 真实数据验收的做法：`cp -r ~/.tandem /tmp/<目录>/h`，删掉副本里的 `local-host/schedules.json`、`boards`、`tasks`、`evals`、`demo-host`、`remote-hosts`，把每个会话 meta 里的 `runState` 去掉（否则会续跑真实会话），用 `step7` 的构建以 `TANDEM_HOME` 指向副本、独立端口启动；要发消息的会话先改成默认权限、提示词写明不调用工具；测完删除副本。验收脚本自己写（放 `e2e/zz-*.tmp.mjs`，用完删）。
+- 真实数据验收发现、尚未处理（等产品所有者看）：手动压缩失败时原因只出现在一闪而过的提示条里，对话区只有「回合执行出错 · 重试 · 详情」，点「详情」看不到原因。
 - 官方模型表里没有最大输出的厂商（OpenAI、Gemini、Qwen 的页面抓取失败；GLM、Kimi 的页面上没有这一项）：这些模型的输出上限显示「未知」，要在分组里设置后才能发送。页面可达后用 `node scripts/model-table-snapshot.mjs --vendor <id>` 重新生成快照。回归里还有三条用例钉着内置快照的具体价格（R08、R65、MODEL-3 倍率），快照变化时会失败，届时改成自备模型表。
 - 真实网关现状：`ai gateway` 账号的 aws 分组额度用尽、coding 分组无可用账号，实测只能用 deepseek-v4 分组（映射 deepseek-v4-pro → claude-opus-4-8、deepseek-flash → claude-sonnet-5），且只在 /tmp 的数据副本里用。
 - 启动方式：`npm start` 即工作站（8481，数据 ~/.tandem，本机主机在 ~/.tandem/local-host）。产品不做启动时的数据布局检测（用户明确要求）。

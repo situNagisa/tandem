@@ -64,6 +64,7 @@ export function TurnRail({
   onBeforeJump,
   messages,
   turns: turnsProp,
+  firstMessageTurnId,
   conversationKey,
   readOnly = false,
   alwaysActive = false,
@@ -73,8 +74,10 @@ export function TurnRail({
   onBeforeJump?: () => void
   /** 传入时用这份消息（外部会话、子代理会话的只读预览），不读当前活动会话。 */
   messages?: UiMessage[]
-  /** 只读预览的轮（外部会话、子代理会话由服务端给出）。 */
+  /** 只读预览的轮（外部会话、子代理会话、原线由服务端给出）。 */
   turns?: SessionTurnMark[]
+  /** 只读预览这一段的第一条消息所在的轮（这一段从轮中间开始时用）。 */
+  firstMessageTurnId?: string
   /** 轮次导航状态的键；缺省按当前会话视图。 */
   conversationKey?: string
   /** 只读：不提供固定/取消固定（外部会话原文件不能改）。 */
@@ -85,7 +88,12 @@ export function TurnRail({
   const external = messages !== undefined
   const conversation = useConversation(
     external
-      ? { messages, turns: turnsProp, ...(conversationKey ? { key: conversationKey } : {}) }
+      ? {
+          messages,
+          turns: turnsProp,
+          ...(firstMessageTurnId ? { firstMessageTurnId } : {}),
+          ...(conversationKey ? { key: conversationKey } : {}),
+        }
       : conversationKey
         ? { key: conversationKey }
         : {},

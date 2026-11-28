@@ -142,29 +142,6 @@ export function dropFromEnd(window: ConversationWindow, count: number): Conversa
   }
 }
 
-/** 目标已经在窗口里：直接从这一段里切出目标附近（不发请求）。 */
-export function narrowAround(
-  window: ConversationWindow,
-  targetId: string,
-  turnStarts: ReadonlySet<string>,
-  rows: { above: number; below: number },
-): ConversationWindow {
-  const index = window.messages.findIndex((message) => message.id === targetId)
-  if (index < 0) throw new Error(`窗口里没有消息 ${targetId}：调用方应先确认目标在窗口内`)
-  const start = Math.max(0, index - rows.above)
-  const end = Math.min(window.messages.length, index + rows.below + 1)
-  const messages = window.messages.slice(start, end)
-  // 窗口起点不一定是轮开头：首条消息所在的轮从窗口原来的起点一路数下来。
-  const leading = turnOfMessage(window.messages, turnStarts, window.firstMessageTurnId, messages[0]!.id)
-  return {
-    messages,
-    hasEarlier: window.hasEarlier || start > 0,
-    hasLater: window.hasLater || end < window.messages.length,
-    ...(leading ? { firstMessageTurnId: leading } : {}),
-    totalMessages: window.totalMessages,
-  }
-}
-
 /** 目标不在窗口里：取回按目标的一段，只留下目标附近（页的其余部分不留在内存里）。 */
 export function windowAround(
   page: MessagePage,

@@ -30,15 +30,25 @@ export function topTurnNoAt(
   leadingTurnNo?: number,
 ): number | null {
   const boxTop = root.getBoundingClientRect().top
-  let top: number | null = null
-  for (const el of root.querySelectorAll<HTMLElement>('[data-turn-id]')) {
-    if (el.getBoundingClientRect().top - boxTop > 2) continue
-    const id = el.dataset.turnId
-    const no = id ? turnNoById.get(id) : undefined
-    if (no && Number.isFinite(no)) top = no
+  const rows = root.querySelectorAll<HTMLElement>('[data-turn-id]')
+  // 轮开头行按位置排列：二分找最后一条在视口顶部之上（含）的行。
+  let lo = 0
+  let hi = rows.length - 1
+  let found = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (rows[mid]!.getBoundingClientRect().top - boxTop <= 2) {
+      found = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
   }
-  if (top === null && leadingTurnNo !== undefined) return leadingTurnNo
-  return top
+  if (found < 0) return leadingTurnNo !== undefined ? leadingTurnNo : null
+  const id = rows[found]!.dataset.turnId
+  const no = id ? turnNoById.get(id) : undefined
+  if (no && Number.isFinite(no)) return no
+  return leadingTurnNo !== undefined ? leadingTurnNo : null
 }
 
 /** 轮次导航自身的操作（点一行、按 Home/End）不是用户滚动视口。 */

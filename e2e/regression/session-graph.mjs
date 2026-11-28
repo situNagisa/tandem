@@ -2117,7 +2117,8 @@ desktop('会话图：压缩过的会话画出原线段泳道，末端汇入摘�
       assert.equal(lines[0].lineId, 'cmp-line-1', '原线段节点没有带所属的线')
       assert.equal(lines[0].sessionLabel, true, '原线段缺少名字行')
       assert.match(lines[0].text, /原线/, '原线段的名字行不是「原线」')
-      assert.equal(lines[0].pointerEvents, 'none', '原线段的节点仍可点')
+      // TREE-31：原线段的节点可点，点它就看那条线并跳到那一轮。
+      assert.equal(lines[0].pointerEvents, 'auto', '原线段的节点不可点')
       assert.equal(lines[0].trunk, false, '原线段的节点画在了主线上')
       let summaries = state.nodes.filter((node) => node.summary)
       assert.equal(summaries.length, 1, `摘要节点数量不对：${summaries.length}`)

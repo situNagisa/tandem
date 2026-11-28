@@ -3,7 +3,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { ChevronDown, GitFork, ShieldAlert, TriangleAlert } from 'lucide-react'
+import { GitFork, ShieldAlert, TriangleAlert } from 'lucide-react'
 import type { PermissionRequest, TeamPresence } from '@tandem/protocol'
 import { useAppStore } from '../store/useAppStore'
 import { useDevicesStore } from '../store/useDevicesStore'
@@ -12,9 +12,19 @@ import { api } from '../lib/api'
 import { navigate } from '../lib/router'
 import { isLocalHostUrl, isSameOrigin } from '../lib/hostUrl'
 import { useElementWidth, useIsMobile } from '../lib/hooks'
-import { ChatScrollScope, useConversationScroll } from '../conversation'
+import {
+  ChatScrollScope,
+  backToBottom,
+  clearViewedLineUnless,
+  leaveViewedLine,
+  prefetchLineSession,
+  sessionKeyOf,
+  useConversationScroll,
+  useViewedLine,
+} from '../conversation'
 import { cn } from '../lib/cn'
 import { MessageList } from './MessageList'
+import { BackToBottom } from './chat/BackToBottom'
 import { HandoffCard } from './chat/HandoffCard'
 import { SessionWelcome, HomeView } from './Welcome'
 import { PlanCard } from './PlanCard'
@@ -26,6 +36,7 @@ import { TurnRail } from './chat/TurnRail'
 import { TurnErrorNotice } from './chat/TurnErrorNotice'
 import { ConvReplyToolbar } from './chat/ConvReplyToolbar'
 import { SubagentSessionView } from './chat/SubagentSessionView'
+import { ViewedLineView } from './readonly/LineSessionView'
 import { DemoDeviceStage } from './workstation/DemoDeviceStage'
 import { isTargetFocused, useSessionTarget, useSessionView } from './session/SessionScope'
 import '../styles/chat.css'
@@ -88,11 +99,21 @@ export function ChatView() {
   const contentRef = useRef<HTMLDivElement>(null)
   // 消息区滚动：贴底、跟随、上翻、回到底部、切换会话与尺寸变化全部由控制器负责（唯一写 scrollTop 的地方）。
   const scroll = useConversationScroll(scrollRef, contentRef, sessionId)
-  const [showJump, setShowJump] = useState(false)
-  useEffect(
-    () => scroll.subscribe(() => setShowJump(scroll.showFollowButton())),
-    [scroll],
-  )
+  // 只读视图（子代理与原线）共用会话的轮次与滚动状态按会话键分开；看原线时这一支替换对话区。
+  const viewedLine = useViewedLine(hostId && sessionId ? sessionKeyOf(hostId, sessionId) : null)
+  // 摘要行出现时先取回它对应的原线尾部一页：点「查看原线」时立即有内容。
+  const sessionLines = useSessionView((s) => s?.lines)
+  const currentHost = useAppStore((s) => (hostId ? (s.hosts.find((h) => h.id === hostId) ?? null) : null))
+  useEffect(() => {
+    if (!sessionId) return
+    for (const line of sessionLines ?? []) prefetchLineSession(currentHost, sessionId, line.id)
+  }, [currentHost, sessionId, sessionLines])
+  useEffect(() => {
+    if (!hostId || !sessionId) return
+    // 切换会话回到当前线；停在这个会话里看原线时不动。
+    clearViewedLineUnless(sessionKeyOf(hostId, sessionId))
+  }, [hostId, sessionId])
+  useEffect(() => () => leaveViewedLine(), [])
   // 反馈13#02：环境条选了另一台主机但在选文件夹之前，输入框禁用并提示。
   const [pendingHostSwitch, setPendingHostSwitch] = useState<PendingHostSwitch | null>(null)
   // 消息操作条用：用户消息 id → 检查点 id。回合结束后刷新。
@@ -213,6 +234,11 @@ export function ChatView() {
     )
   }
 
+  // 看原线：对话区换成这条冻结的原线的只读视图（TREE-31）。
+  if (viewedLine && hostId && sessionId) {
+    return <ViewedLineView hostId={hostId} sessionId={sessionId} />
+  }
+
   return (
     <ChatScrollScope scroll={scroll}>
       <div ref={rootRef} data-compact={compact ? 'true' : undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -327,25 +353,21 @@ export function ChatView() {
             <TurnRail scrollRef={scrollRef} sessionId={sessionId} />
           )}
 
-          <IconButton
-            onClick={() => scroll.follow({ smooth: true })}
-            label="回到底部"
-            tooltipSide="top"
-            className={cn(
-              'chat-jump absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-surface text-text-soft shadow-md hover:text-text max-md:size-11',
-              showJump || windowHasLater
-                ? 'pointer-events-auto translate-y-0 opacity-100'
-                : 'pointer-events-none opacity-0',
-            )}
-          >
-            <ChevronDown size={16} />
-            {running && windowHasLater && (
-              <span
-                className="absolute right-1 top-1 size-1.5 rounded-full bg-text-secondary running-dot"
-                data-tip="运行中"
-              />
-            )}
-          </IconButton>
+          <BackToBottom
+            scroll={scroll}
+            hasLater={windowHasLater}
+            running={running}
+            onPress={() =>
+              backToBottom({
+                scroll,
+                hasLater: windowHasLater,
+                tail: () =>
+                  hostId && sessionId
+                    ? useAppStore.getState().jumpWindowTail({ hostId, sessionId })
+                    : Promise.resolve(false),
+              })
+            }
+          />
         </div>
 
         <div

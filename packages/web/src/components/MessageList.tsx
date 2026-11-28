@@ -1,11 +1,12 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ContentBlock, InjectionChange, PermissionRequest, SessionSummary, SessionTurnMark } from '@tandem/protocol'
 import { GitFork } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useSessionView } from './session/SessionScope'
 import { cn } from '../lib/cn'
-import { useChatScroll, useConversation, useJumpRequest, useJumpRunner, useLocalWindow, useWindowEdges, type WindowApi } from '../conversation'
+import { JumpRunner, useChatScroll, useConversation, useLocalWindow, useWindowEdges, type WindowApi } from '../conversation'
 import { activeToolUses } from '../lib/turnActivity'
+import { useKeepRendered } from '../lib/hooks'
 import { navigate } from '../lib/router'
 import { prettyModel } from '../lib/modelName'
 import type { HookNotice, PermissionTrailEntry, ToolResultBlock, UiMessage } from '../lib/types'
@@ -59,13 +60,18 @@ const NoticeRow = memo(function NoticeRow({
   hostId,
   sessionId,
   canUndo,
+  lineId,
 }: {
   message: UiMessage
   animate: boolean
   hostId: string | null
   sessionId: string | null
   canUndo: boolean
+  /** 这条摘要对应的原线还在线的登记里时的线 id（「查看原线」）。 */
+  lineId?: string
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useKeepRendered(rowRef)
   const route = message.route
   const rawText = message.content
     .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
@@ -82,6 +88,7 @@ const NoticeRow = memo(function NoticeRow({
         sessionId={sessionId}
         animate={animate}
         canUndo={canUndo}
+        {...(lineId ? { lineId } : {})}
       />
     )
   }
@@ -101,6 +108,7 @@ const NoticeRow = memo(function NoticeRow({
   }
   return (
     <div
+      ref={rowRef}
       className={cn('msg-row px-1 text-[12px] leading-4 text-muted', animate && 'chat-msg-enter')}
       data-message-id={message.id}
       {...(route ? { 'data-route-notice': '', title: routeDetailText(route) } : {})}
@@ -148,11 +156,14 @@ const UserRow = memo(function UserRow({
   fork?: ReactNode
   hook?: ReactNode
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useKeepRendered(rowRef)
   const contexts = message.content.filter(
     (b): b is Extract<ContentBlock, { type: 'context' }> => b.type === 'context',
   )
   return (
     <div
+      ref={rowRef}
       className="msg-row"
       data-message-id={message.id}
       data-turn-id={turnStart ? message.id : undefined}
@@ -204,8 +215,11 @@ const AssistantRow = memo(function AssistantRow({
   fork?: ReactNode
   hook?: ReactNode
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useKeepRendered(rowRef)
   return (
     <div
+      ref={rowRef}
       className="msg-row"
       data-message-id={message.id}
       data-streaming={streaming ? 'true' : undefined}
@@ -255,8 +269,10 @@ const ToolRunRow = memo(function ToolRunRow({
   cwd?: string
   runningToolIds?: Set<string>
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useKeepRendered(rowRef)
   return (
-    <div className="msg-row" data-message-id={messages[0]?.id} data-tool-only="true">
+    <div ref={rowRef} className="msg-row" data-message-id={messages[0]?.id} data-tool-only="true">
       {messages.slice(1).map((message) => (
         <span key={message.id} data-message-id={message.id} aria-hidden="true" />
       ))}
@@ -274,7 +290,7 @@ const ToolRunRow = memo(function ToolRunRow({
 export function MessageList(props: {
   showSkeleton?: boolean
   messages?: UiMessage[]
-  /** 只读视图的轮（外部会话、子代理会话由服务端给出）。 */
+  /** 只读视图的轮（外部会话、子代理会话、原线由服务端给出）。 */
   turns?: SessionTurnMark[]
   /** 只读视图的轮次导航键；缺省按当前会话视图。 */
   conversationKey?: string
@@ -286,10 +302,19 @@ export function MessageList(props: {
   subagentId?: string
   /** 待审批请求：按 toolUseId 作为对话流里的一条消息渲染在触发它的工具调用之后。 */
   permissions?: PermissionRequest[]
+  /** 消息已在外面切成一段时，窗口操作由调用方给（看原线按需向服务端接续）。 */
+  window?: WindowApi
+  hasEarlier?: boolean
+  hasLater?: boolean
+  firstMessageTurnId?: string
+  /** 只读视图的窗口接口与两端标记变化时告知外层（「回到底部」要用它换窗口）。 */
+  onWindow?: (api: WindowApi | null, hasLater: boolean) => void
 }) {
   const scopedSessionId = useSessionView((s) => s?.sessionId ?? null)
   const sessionId = props.messages ? 'preview' : (scopedSessionId ?? 'none')
-  const key = props.messages ? `preview:${props.messages[0]?.id ?? 'empty'}` : sessionId
+  const key = props.messages
+    ? `preview:${props.conversationKey ?? props.messages[0]?.id ?? 'empty'}`
+    : sessionId
   return <MessageListInner key={key} {...props} />
 }
 
@@ -304,12 +329,22 @@ function MessageListInner({
   checkpoints,
   subagentId,
   permissions = EMPTY_REQUESTS,
+  window: windowProp,
+  hasEarlier: hasEarlierProp,
+  hasLater: hasLaterProp,
+  firstMessageTurnId: firstMessageTurnIdProp,
+  onWindow,
 }: {
   showSkeleton?: boolean
   /** 传入时渲染这份消息（如外部会话只读预览），不读当前活动会话。 */
   messages?: UiMessage[]
-  /** 只读视图的轮（外部会话、子代理会话由服务端给出）。 */
+  /** 只读视图的轮（外部会话、子代理会话、原线由服务端给出）。 */
   turns?: SessionTurnMark[]
+  /** 消息已在外面切成一段时，窗口操作由调用方给（看原线按需向服务端接续）。 */
+  window?: WindowApi
+  hasEarlier?: boolean
+  hasLater?: boolean
+  firstMessageTurnId?: string
   /** 只读视图的轮次导航键；缺省按当前会话视图。 */
   conversationKey?: string
   readOnly?: boolean
@@ -319,6 +354,7 @@ function MessageListInner({
   checkpoints?: Map<string, string>
   subagentId?: string
   permissions?: PermissionRequest[]
+  onWindow?: (api: WindowApi | null, hasLater: boolean) => void
 }) {
   const storeSessionId = useSessionView((s) => s?.sessionId ?? null)
   const storeStreamingId = useSessionView((s) => s?.streamingMessageId)
@@ -341,6 +377,11 @@ function MessageListInner({
   const streamingId = messagesProp ? undefined : storeStreamingId
   const scopedLines = useSessionView((s) => (messagesProp ? undefined : s?.lines))
   const lastSummaryId = scopedLines?.[scopedLines.length - 1]?.summaryId
+  // 摘要消息 id → 它对应的原线 id（这条原线还在线的登记里时才有「查看原线」）。
+  const lineBySummary = useMemo(
+    () => new Map((scopedLines ?? []).map((line) => [line.summaryId, line.id])),
+    [scopedLines],
+  )
   const rootRef = useRef<HTMLDivElement>(null)
   const scroll = useChatScroll()
 
@@ -363,10 +404,6 @@ function MessageListInner({
         activeHostId && storeSessionId
           ? useAppStore.getState().jumpWindowTail({ hostId: activeHostId, sessionId: storeSessionId })
           : Promise.resolve(false),
-      narrow: (messageId) =>
-        activeHostId && storeSessionId
-          ? useAppStore.getState().narrowWindow({ hostId: activeHostId, sessionId: storeSessionId }, messageId)
-          : false,
       trim: (side, count) => {
         if (!activeHostId || !storeSessionId) return
         useAppStore.getState().trimWindow({ hostId: activeHostId, sessionId: storeSessionId }, side, count)
@@ -378,38 +415,56 @@ function MessageListInner({
     messages: messagesProp ? messagesProp : EMPTY,
     ...(turnsProp ? { turns: turnsProp } : {}),
   })
+  const outerWindow = windowProp !== undefined
   const conversation = useConversation(
     messagesProp
       ? {
-          messages: local.window.messages,
+          messages: outerWindow ? messagesProp : local.window.messages,
           ...(turnsProp ? { turns: turnsProp } : {}),
           ...(conversationKey ? { key: conversationKey } : { key: 'preview' }),
-          hasEarlier: local.window.hasEarlier,
-          hasLater: local.window.hasLater,
-          ...(local.window.firstMessageTurnId
-            ? { firstMessageTurnId: local.window.firstMessageTurnId }
-            : {}),
-          window: local.api,
+          hasEarlier: outerWindow ? hasEarlierProp === true : local.window.hasEarlier,
+          hasLater: outerWindow ? hasLaterProp === true : local.window.hasLater,
+          ...(outerWindow
+            ? firstMessageTurnIdProp
+              ? { firstMessageTurnId: firstMessageTurnIdProp }
+              : {}
+            : local.window.firstMessageTurnId
+              ? { firstMessageTurnId: local.window.firstMessageTurnId }
+              : {}),
+          window: outerWindow ? windowProp : local.api,
         }
       : conversationKey
         ? { key: conversationKey, window: liveWindow }
         : { window: liveWindow },
   )
   const messages = conversation.messages
+  // 只读视图的窗口在自己内存里：把窗口接口与「后面还有消息」告诉外层，「回到底部」用它换窗口。
+  const windowApi = conversation.window
+  const windowHasLater = conversation.hasLater
+  useEffect(() => {
+    onWindow?.(windowApi, windowHasLater)
+  }, [onWindow, windowApi, windowHasLater])
   // 滚动容器：骨架屏与空态下列表根节点还没挂上，每次渲染都对齐一次。
   const [box, setBox] = useState<HTMLElement | null>(null)
   useEffect(() => {
     const next = rootRef.current?.closest<HTMLElement>('.chat-scroll') ?? null
     if (next !== box) setBox(next)
   })
-  const jumpRequest = useJumpRequest(conversation.key)
-  useJumpRunner({ conversation, box, scroll })
-  useWindowEdges({
-    box,
-    conversation,
-    version: `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`,
-    paused: jumpRequest !== null,
-  })
+  // 跳转的执行者自己订阅请求，一次跳转不会让消息列表重新渲染。
+  // 跳转开始时把目标所在的轮记为当前轮（CONV-27）；用 ref 取最新的会话对象，回调本身不变。
+  const conversationRef = useRef(conversation)
+  conversationRef.current = conversation
+  const markJumpTurn = useCallback((messageId: string) => {
+    const turn = conversationRef.current.turnOf(messageId)
+    if (turn) conversationRef.current.selectTurn(turn.id)
+  }, [])
+  const windowVersion = `${messages.length}:${messages[0]?.id ?? ''}:${messages[messages.length - 1]?.id ?? ''}`
+  useWindowEdges({ box, conversation, version: windowVersion })
+  // 贴底跟随只在线尾生效：窗口还没到线尾时，滚到窗口末端不算到底。
+  const hasLater = conversation.hasLater
+  useEffect(() => {
+    scroll?.setTail(!hasLater)
+  }, [scroll, hasLater])
 
   // 本轮仍在执行的工具：消息已结束、等工具返回时用它们显示转圈与已运行时长（反馈16#10）。
   const tailMessage = messages[messages.length - 1]
@@ -674,6 +729,9 @@ function MessageListInner({
           hostId={activeHostId}
           sessionId={storeSessionId}
           canUndo={!!seg.message.compaction && seg.message.id === lastSummaryId}
+          {...(lineBySummary.has(seg.message.id)
+            ? { lineId: lineBySummary.get(seg.message.id)! }
+            : {})}
         />
       )
     }
@@ -738,6 +796,14 @@ function MessageListInner({
 
   return (
     <div ref={rootRef} data-conv-reply-region="" className="flex flex-col gap-6 pb-2">
+      <JumpRunner
+        conversationKey={conversation.key}
+        windowApi={conversation.window}
+        box={box}
+        scroll={scroll}
+        version={windowVersion}
+        onTarget={markJumpTurn}
+      />
       {!messagesProp && <InjectionsNote cwd={cwd} />}
       {segmentRows}
       {leftoverRows}

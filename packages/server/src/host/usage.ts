@@ -164,8 +164,19 @@ export function contextFor(host: Host, rec: SessionRecord): ContextBreakdown {
     threshold: settings.autoCompactThreshold,
   };
   const quota = host.estimateQuota(rec);
-  // 设置可能在会话期间改过：返回时用当前阈值覆盖旧快照；分母按当前型号与「只用 200K」选择重算
+  // 有缓存时用最近一次请求（按真实 usage 校准）或最近一次替换当前线写下的数，分母按当前型号与「只用 200K」的选择重算；没有就按当前线估算。
   if (rec.context) return { ...withLiveWindow(host, rec, rec.context), autoCompact, quota };
+  return estimateContext(host, rec);
+}
+
+/** 按当前线的消息估算上下文占用，不看会话上缓存的数。 */
+export function estimateContext(host: Host, rec: SessionRecord): ContextBreakdown {
+  const settings = normalizeContextSettings(host.config.context);
+  const autoCompact = {
+    enabled: settings.autoCompact,
+    threshold: settings.autoCompactThreshold,
+  };
+  const quota = host.estimateQuota(rec);
   const profile = host.profileFor(rec.route?.profileId ?? rec.profileId, rec.route?.groupId ?? rec.groupId);
   const model = rec.route?.model || rec.model || profile?.defaultModel || '';
   const system = host.buildSystemFor(rec).system;
