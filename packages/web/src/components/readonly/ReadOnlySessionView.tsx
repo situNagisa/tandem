@@ -5,7 +5,8 @@ import type { SessionTurnMark } from '@tandem/protocol'
 import { cn } from '../../lib/cn'
 import { useIsMobile } from '../../lib/hooks'
 import type { ToolResultBlock, UiMessage } from '../../lib/types'
-import { ChatScrollScope, useConversationScroll, type WindowApi } from '../../conversation'
+import { ChatScrollScope, backToBottom, useConversationScroll, type WindowApi } from '../../conversation'
+import { BackToBottom } from '../chat/BackToBottom'
 import { MessageList } from '../MessageList'
 import { TurnRail } from '../chat/TurnRail'
 
@@ -101,6 +102,19 @@ export function ReadOnlySessionView({
                 </div>
               </div>
             </div>
+            {hasMessages && (
+              <BackToBottom
+                scroll={scroll}
+                hasLater={data.hasLater === true}
+                onPress={() =>
+                  backToBottom({
+                    scroll,
+                    hasLater: data.hasLater === true,
+                    tail: data.window ? () => data.window!.tail() : () => Promise.resolve(false),
+                  })
+                }
+              />
+            )}
             {!isMobile && hasMessages && (
               <TurnRail
                 scrollRef={scrollRef}

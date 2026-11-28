@@ -162,3 +162,17 @@ export function useOverflowTitle<T extends HTMLElement>(deps: unknown[] = []) {
   }, deps)
   return [setEl, overflow] as const
 }
+
+/**
+ * 消息行里有表格或代码块时给这一行标 `data-keep-rendered`：这两类块内部要能横向滚动与
+ * 点击，带它们的行始终按真实内容排版（样式里按这个属性写 content-visibility: visible）。
+ * 每次提交后查一次，流式输出中途出现代码块时属性随之出现。
+ */
+export function useKeepRendered(ref: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (el.querySelector('.md-table-wrap, .chat-code')) el.setAttribute('data-keep-rendered', '')
+    else el.removeAttribute('data-keep-rendered')
+  })
+}

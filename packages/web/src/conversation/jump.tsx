@@ -139,34 +139,38 @@ export function targetElement(box: HTMLElement, target: JumpTarget): HTMLElement
 /**
  * 远跳之前把落点视口里会露出的行按真实内容渲染：从目标行起向后盖满视口下沿、
  * 向前盖住视口上沿（贴顶时是目标上方露出的那一条，居中时是上半屏），两端各多留
- * 第一帧那一小段（margin）。每轮按当前布局一次量完、整批标记，量出的覆盖不够再补一轮，
+ * 第一帧那一小段（margin）。一行一行补、补到这一轮没有新行要标为止：每一行只量它
+ * 自己，不量窗口里的其余行；也不多标视口之外的行（多标一行就多一行的整体重排）。
  * 返回按真实高度算的落点。
  */
 export function renderLanding(box: HTMLElement, el: HTMLElement, align: JumpAlign, margin = 0): number {
   clearLanding(box)
-  const rows = [...box.querySelectorAll<HTMLElement>('.msg-row[data-message-id]')]
-  const targetRow = el.closest<HTMLElement>('.msg-row[data-message-id]')
+  // 落点视口里露出的行都要按真实内容渲染：没有 data-message-id 的行（路由说明、通知、
+  // 审批卡等）同样占位，所以按全部 .msg-row 取。
+  const rows = [...box.querySelectorAll<HTMLElement>('.msg-row')]
+  const targetRow = el.closest<HTMLElement>('.msg-row')
   const index = targetRow ? rows.indexOf(targetRow) : -1
   if (!targetRow || index < 0) return goalOf(box, el, align)
-  let goal = goalOf(box, el, align)
-  for (let round = 0; round < 3; round += 1) {
-    goal = goalOf(box, el, align)
+  targetRow.setAttribute(LANDING_ATTR, '')
+  let start = index
+  let end = index
+  for (let round = 0; round < 256; round += 1) {
+    const goal = goalOf(box, el, align)
     const base = box.scrollTop - box.getBoundingClientRect().top
-    const rects = rows.map((row) => row.getBoundingClientRect())
-    const needsBottom = goal + box.clientHeight + margin
-    let end = index
-    while (end + 1 < rows.length && rects[end]!.bottom + base < needsBottom) end += 1
-    let start = index
-    while (start > 0 && rects[start]!.top + base > goal - margin) start -= 1
     let added = false
-    for (let i = start; i <= end; i += 1) {
-      if (rows[i]!.hasAttribute(LANDING_ATTR)) continue
-      rows[i]!.setAttribute(LANDING_ATTR, '')
+    while (end + 1 < rows.length && rows[end]!.getBoundingClientRect().bottom + base < goal + box.clientHeight + margin) {
+      end += 1
+      rows[end]!.setAttribute(LANDING_ATTR, '')
+      added = true
+    }
+    while (start > 0 && rows[start]!.getBoundingClientRect().top + base > goal - margin) {
+      start -= 1
+      rows[start]!.setAttribute(LANDING_ATTR, '')
       added = true
     }
     if (!added) return goal
   }
-  return goal
+  return goalOf(box, el, align)
 }
 
 /** 跳转结束（到达、被打断、被替换）后去掉落点渲染标记；contain-intrinsic-size 会记住真实高度。 */
