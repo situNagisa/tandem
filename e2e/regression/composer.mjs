@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'composer'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 55, 68, 70, 71, 72, 73, 76, 77, 83, 105, 107, 114, 115, 116, 117]
+export const order = [38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 55, 68, 70, 71, 72, 73, 76, 77, 83, 105, 107, 114, 115, 116, 117, 291]
 
 export function register(checks, ctx) {
   const {
@@ -1563,7 +1563,7 @@ desktop('反馈2236#01：主机/文件夹/分支下拉共用同一个 ui/Menu（
       ]
       const fix2236Dir = path.join(shots, 'fix-2236')
       mkdirSync(fix2236Dir, { recursive: true })
-      const shots = []
+      const menuShots = []
       const panels = []
       for (let i = 0; i < 3; i += 1) {
         await triggers.nth(i).click()
@@ -1639,7 +1639,7 @@ desktop('反馈2236#01：主机/文件夹/分支下拉共用同一个 ui/Menu（
         await page.evaluate(() => document.documentElement.classList.add('dark'))
         const file = path.join(fix2236Dir, `01-下拉-${i + 1}-${['主机', '文件夹', '分支'][i]}.png`)
         await panel.screenshot({ path: file })
-        shots.push(readFileSync(file).toString('base64'))
+        menuShots.push(readFileSync(file).toString('base64'))
         await page.evaluate(() => document.documentElement.classList.remove('dark'))
         await page.keyboard.press('Escape')
         await panel.waitFor({ state: 'hidden', timeout: 5_000 })
@@ -1659,12 +1659,120 @@ desktop('反馈2236#01：主机/文件夹/分支下拉共用同一个 ui/Menu（
       const compare = await page.context().newPage()
       await compare.setViewportSize({ width: 940, height: 560 })
       await compare.setContent(
-        `<body style="margin:0;padding:14px;background:#1b1b1d;display:flex;gap:14px;align-items:flex-start">${shots
+        `<body style="margin:0;padding:14px;background:#1b1b1d;display:flex;gap:14px;align-items:flex-start">${menuShots
           .map((data) => `<img src="data:image/png;base64,${data}">`)
           .join('')}</body>`,
       )
       await compare.screenshot({ path: path.join(fix2236Dir, '01-三个下拉并排-深色.png'), fullPage: true })
       await compare.close()
     })
+
+  desktop('[TREE-30] 输入框键入 /compact、回车选中补全后仍是斜杠命令，再回车执行压缩', async (page) => {
+    // 每次尝试都新建一份会话（不碰共享种子，重跑也不会读到上一次已经压缩过的状态）。
+    const created = await api(base, token, '/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        cwd: repo,
+        profileId: 'p-main',
+        groupId: 'g1',
+        model: 'mock-1',
+        permissionMode: 'bypassPermissions',
+        title: '斜杠命令补全回归',
+      }),
+    })
+    const sessionOf = () => api(base, token, `/api/sessions/${created.id}`)
+    const problems = []
+    const messageText = (message) =>
+      (message.content ?? [])
+        .filter((block) => block?.type === 'text')
+        .map((block) => block.text ?? '')
+        .join('\n')
+    const hasPlainCompact = (messages) =>
+      messages.some(
+        (message) => message.role === 'user' && message.summary !== true && messageText(message).trim() === 'compact',
+      )
+
+    try {
+      await gotoSession(page, created.id)
+      await waitModelReady(page)
+      const input = page.locator('[aria-label="消息输入框"]')
+      await input.waitFor({ timeout: 15_000 })
+
+      // 先有一轮真实对话，/compact 才有可压缩的内容。
+      await input.fill('第一轮：先整理一下当前进度')
+      await page.keyboard.press('Enter')
+      await page.waitForFunction(() => document.querySelectorAll('.chat-scroll .msg-row[data-turn-id]').length >= 1, null, {
+        timeout: 40_000,
+      })
+      for (let i = 0; i < 160; i += 1) {
+        const now = await sessionOf()
+        if (now.status === 'idle' && now.messages.at(-1)?.role !== 'user') break
+        await page.waitForTimeout(250)
+      }
+      await page.waitForTimeout(400)
+      const before = await sessionOf()
+      assert.equal(before.lines.length, 0, '夹具不对：压缩前已经有原线')
+      const beforeCount = before.messages.length
+
+      // 逐字键入斜杠命令，等补全菜单出现。
+      await input.click()
+      await page.keyboard.type('/compact', { delay: 40 })
+      const menu = page.locator('.completion-panel').first()
+      await menu.waitFor({ state: 'visible', timeout: 8_000 })
+      await menu.getByText('/compact', { exact: false }).first().waitFor({ timeout: 8_000 })
+
+      // 回车选中补全：输入框里应仍是带斜杠的命令。
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(250)
+      const value = (await input.getAttribute('data-value')) ?? ''
+      if (!value.startsWith('/compact')) {
+        problems.push(`选中补全后输入框里是「${value}」，应以 /compact 开头（斜杠被丢掉了）`)
+      }
+
+      // 再回车执行命令。
+      await page.keyboard.press('Enter')
+
+      // 等这次发送结束：压缩成功时原线多一条；发出普通文字时当前线多出消息。
+      let after = null
+      for (let i = 0; i < 120; i += 1) {
+        const now = await sessionOf()
+        if (now.status === 'idle' && (now.lines.length > 0 || now.messages.length !== beforeCount)) {
+          after = now
+          break
+        }
+        await page.waitForTimeout(500)
+      }
+      if (!after) {
+        problems.push('再回车之后没有等到这次发送结束（原线与当前线都没有变化）')
+      }
+
+      let summaryVisible = true
+      try {
+        await page.locator('[data-compaction-notice]').first().waitFor({ state: 'visible', timeout: 20_000 })
+      } catch {
+        summaryVisible = false
+      }
+      if (!summaryVisible) problems.push('对话区没有出现压缩的摘要行')
+
+      if (after) {
+        if (after.lines.length !== 1) {
+          problems.push(`压缩后原线是 ${after.lines.length} 条，期望 1 条`)
+        }
+        if (hasPlainCompact(after.messages)) {
+          problems.push('当前线里多出一条内容为 compact 的用户消息（回车发出的是普通文字）')
+        }
+        for (const line of after.lines) {
+          const view = await api(base, token, `/api/sessions/${created.id}/lines/${encodeURIComponent(line.id)}`)
+          if (hasPlainCompact(view.messages)) {
+            problems.push(`原线 ${line.id} 里有一条内容为 compact 的用户消息`)
+          }
+        }
+      }
+
+      assert.equal(problems.length, 0, `斜杠命令补全不满足 TREE-30：\n- ${problems.join('\n- ')}`)
+    } finally {
+      await api(base, token, `/api/sessions/${created.id}?deleteWorktree=false`, { method: 'DELETE' }).catch(() => {})
+    }
+  })
 
 }

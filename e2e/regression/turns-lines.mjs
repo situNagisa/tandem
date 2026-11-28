@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { api } from './lib/seeds.mjs'
 
 export const feature = 'turns-lines'
-export const order = [260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270]
+export const order = [260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271]
 
 const COUNT_RE = /第\s*(\d+)\s*\/\s*(\d+)\s*轮/
 
@@ -251,6 +251,71 @@ async function ensureGraph(page) {
   if (await openGraphIfNeeded(page)) return
   await page.getByRole('button', { name: '切换信息面板' }).first().click()
   await page.locator('[data-group="graph"] [data-graph-turn-id]').first().waitFor({ timeout: 15_000 })
+}
+
+/** 信息面板里的分组卡片可能被前面的用例收起了：收起时点标题行展开。 */
+async function expandGroup(page, id) {
+  const card = page.locator(`[data-group="${id}"]`).first()
+  await card.waitFor({ state: 'attached', timeout: 15_000 })
+  if ((await card.getAttribute('data-collapsed')) === 'true') {
+    await card.locator(`[data-card-toggle="${id}"]`).click()
+    await page.waitForTimeout(200)
+  }
+}
+
+/**
+ * 会话图卡片的状态（TREE-30）：卡片在不在、摘要节点、原线段节点、普通轮节点各几个。
+ * 摘要节点带 data-summary；原线段的节点 data-kind 为 line。
+ */
+async function readGraphState(page) {
+  return page.evaluate(() => {
+    const group = document.querySelector('[data-group="graph"]')
+    const nodes = [...(group?.querySelectorAll('[data-graph-turn-id]') ?? [])]
+    return {
+      card: !!group,
+      nodes: nodes.length,
+      summary: nodes.filter((el) => el.getAttribute('data-summary') === 'true').length,
+      line: nodes.filter((el) => el.getAttribute('data-kind') === 'line').length,
+      turns: nodes.filter(
+        (el) => el.getAttribute('data-summary') !== 'true' && el.getAttribute('data-kind') !== 'line',
+      ).length,
+    }
+  })
+}
+
+/** 等会话图卡片进入期望状态；超时返回最后一次读到的状态，由调用方报出实际值。 */
+async function waitGraphState(page, ok, timeout = 10_000) {
+  const started = Date.now()
+  let last = await readGraphState(page)
+  while (!ok(last)) {
+    if (Date.now() - started > timeout) return last
+    await page.waitForTimeout(150)
+    last = await readGraphState(page)
+  }
+  return last
+}
+
+/**
+ * 上下文卡片里「对话」那一项的占用：图例行是「对话 + 格式化后的 token 数」。
+ * 返回原文与换算后的数值（k / m 后缀）。
+ */
+async function readConversationTokens(page) {
+  return page.evaluate(() => {
+    const card =
+      document.querySelector('[data-group="context"] [data-context-card]') ??
+      document.querySelector('[data-context-card]')
+    if (!card) return null
+    const row = [...card.querySelectorAll('[data-context-legend="true"] > div')].find((el) =>
+      (el.textContent ?? '').trim().startsWith('对话'),
+    )
+    if (!row) return { text: null, tokens: null }
+    const text = (row.textContent ?? '').replace(/\s+/g, ' ').trim()
+    const match = text.match(/([\d.]+)\s*([km]?)\s*$/)
+    if (!match) return { text, tokens: null }
+    const value = Number(match[1])
+    const scale = match[2] === 'k' ? 1_000 : match[2] === 'm' ? 1_000_000 : 1
+    return { text, tokens: Math.round(value * scale) }
+  })
 }
 
 /** 轮次图展开（悬停命中区），返回可见行的中心坐标。 */
@@ -829,4 +894,138 @@ export function register(checks, ctx) {
       await api(base, token, `/api/sessions/${created.id}?deleteWorktree=false`, { method: 'DELETE' }).catch(() => {})
     }
   })
+
+  desktop('[TREE-30] 界面上手动压缩后会话图卡片仍在（摘要节点 + 原线段）、上下文对话占用变小；撤销后都恢复', async (page) => {
+    // 专属种子（tree30-graph）：它在种子里带着上一次请求校准后的上下文（对话 233），
+    // 用例会压缩、撤销这条会话，不碰共享种子；重试前先用接口把它撤销回压缩前。
+    const sessionId = 'tree30-graph'
+    const problems = []
+    const sessionOf = () => api(base, token, `/api/sessions/${sessionId}`)
+
+    let seeded = await sessionOf()
+    while (seeded.lines.length > 0) {
+      const latest = seeded.lines[seeded.lines.length - 1]
+      const undo = await api(
+        base,
+        token,
+        `/api/sessions/${sessionId}/compaction/${encodeURIComponent(latest.summaryId)}/undo`,
+        { method: 'POST' },
+      )
+      if (!undo) break
+      seeded = await sessionOf()
+    }
+    assert.equal(seeded.turns.length, 3, `夹具不对：种子会话不是 3 轮（${seeded.turns.length}）`)
+
+    await openSession(page, sessionId)
+    // 打开信息面板，展开会话图与上下文两张卡片。
+    if (!(await page.locator('[data-group="graph"]').count())) {
+      await page.getByRole('button', { name: '切换信息面板' }).first().click()
+    }
+    await expandGroup(page, 'graph')
+    await expandGroup(page, 'context')
+    await page.locator('[data-group="graph"] [data-graph-turn-id]').first().waitFor({ timeout: 15_000 })
+    await page.locator('[data-group="context"] [data-context-card]').first().waitFor({ timeout: 15_000 })
+
+    const beforeGraph = await readGraphState(page)
+    const beforeConv = await readConversationTokens(page)
+    if (beforeGraph.turns !== 3) {
+      problems.push(`压缩前会话图的轮节点是 ${beforeGraph.turns} 个，期望 3 个`)
+    }
+    if (!beforeConv || beforeConv.tokens === null || beforeConv.tokens <= 0) {
+      problems.push(`压缩前上下文面板读不到「对话」占用（${JSON.stringify(beforeConv)}）`)
+    }
+
+    // 界面上手动压缩（不保留轮）：圆环 → 压缩上下文（/compact） → 对话框确认。
+    const meter = page.locator('button[aria-label^="上下文"], button[aria-label="暂无上下文数据"]').first()
+    await meter.waitFor({ timeout: 20_000 })
+    await meter.click()
+    await page.getByRole('button', { name: '压缩上下文（/compact）' }).click()
+    const dialog = page.getByRole('dialog', { name: '压缩上下文' })
+    await dialog.waitFor()
+    await dialog.getByRole('button', { name: '压缩上下文', exact: true }).click()
+    await page.locator('[data-compaction-notice]').first().waitFor({ state: 'visible', timeout: 60_000 })
+    await page.waitForTimeout(1_000)
+
+    const compacted = await sessionOf()
+    if (compacted.turns.length !== 0) {
+      problems.push(`手动压缩不保留轮，当前线却还有 ${compacted.turns.length} 轮`)
+    }
+    if (compacted.lines.length !== 1) {
+      problems.push(`压缩后原线不是 1 条（${compacted.lines.length}）`)
+    }
+
+    // 会话图卡片仍在，里面有摘要节点与原线段（TREE-30：压缩在会话图上开出一条新线）。
+    const afterGraph = await waitGraphState(
+      page,
+      (state) => state.card && state.summary >= 1 && state.line >= 1,
+      12_000,
+    )
+    if (!afterGraph.card) {
+      problems.push('压缩后右栏的会话图卡片不见了（[data-group="graph"] 不在）')
+    } else {
+      if (afterGraph.summary < 1) {
+        problems.push(
+          `压缩后会话图里没有摘要节点（节点 ${afterGraph.nodes} 个：轮 ${afterGraph.turns}、原线 ${afterGraph.line}）`,
+        )
+      }
+      if (afterGraph.line < 1) {
+        problems.push(
+          `压缩后会话图里没有原线段（节点 ${afterGraph.nodes} 个：摘要 ${afterGraph.summary}、轮 ${afterGraph.turns}）`,
+        )
+      }
+    }
+
+    const afterConv = await readConversationTokens(page)
+    if (!afterConv || afterConv.tokens === null) {
+      problems.push(`压缩后上下文面板读不到「对话」占用（${JSON.stringify(afterConv)}）`)
+    } else if (!(afterConv.tokens < beforeConv.tokens)) {
+      problems.push(
+        `压缩后上下文面板的「对话」占用没有变小（压缩前「${beforeConv.text}」，压缩后「${afterConv.text}」）`,
+      )
+    }
+
+    // 摘要行上撤销压缩（有确认就确认），全程不刷新页面。
+    const notice = page.locator('[data-compaction-notice]').first()
+    await notice.getByTestId('compaction-undo').click()
+    const undoDialog = page.getByRole('dialog', { name: '撤销压缩' })
+    await undoDialog.waitFor()
+    await undoDialog.getByRole('button', { name: '撤销压缩', exact: true }).click()
+    await page.waitForFunction(() => document.querySelectorAll('[data-compaction-notice]').length === 0, null, {
+      timeout: 25_000,
+    })
+    await page.waitForTimeout(1_000)
+
+    const undone = await sessionOf()
+    if (undone.lines.length !== 0) problems.push(`撤销后仍有 ${undone.lines.length} 条原线`)
+    if (undone.turns.length !== 3) problems.push(`撤销后当前线是 ${undone.turns.length} 轮，期望 3 轮`)
+
+    // 会话图重新取数：没有摘要节点与原线段，轮的节点数回到压缩前。
+    const restoredGraph = await waitGraphState(
+      page,
+      (state) => state.summary === 0 && state.line === 0 && state.turns === 3,
+      12_000,
+    )
+    if (restoredGraph.summary > 0) problems.push(`撤销后会话图里仍有 ${restoredGraph.summary} 个摘要节点`)
+    if (restoredGraph.line > 0) problems.push(`撤销后会话图里仍有 ${restoredGraph.line} 个原线段节点`)
+    if (restoredGraph.turns !== 3) {
+      problems.push(`撤销后会话图的轮节点是 ${restoredGraph.turns} 个，期望 3 个`)
+    }
+
+    // 「回到压缩前相当」：压缩前是上一次请求校准后的实测，撤销后是重新估算，只要求同一量级。
+    const restoredConv = await readConversationTokens(page)
+    if (!restoredConv || restoredConv.tokens === null) {
+      problems.push(`撤销后上下文面板读不到「对话」占用（${JSON.stringify(restoredConv)}）`)
+    } else if (beforeConv && beforeConv.tokens > 0) {
+      const low = Math.round(beforeConv.tokens * 0.4)
+      const high = Math.round(beforeConv.tokens * 2.5)
+      if (restoredConv.tokens < low || restoredConv.tokens > high) {
+        problems.push(
+          `撤销后上下文面板的「对话」占用与压缩前相差过大（压缩前「${beforeConv.text}」，撤销后「${restoredConv.text}」）`,
+        )
+      }
+    }
+
+    assert.equal(problems.length, 0, `界面上的压缩与撤销不满足 TREE-30：\n- ${problems.join('\n- ')}`)
+  })
+
 }

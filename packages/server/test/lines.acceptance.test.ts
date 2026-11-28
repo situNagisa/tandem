@@ -25,6 +25,7 @@ import test from 'node:test';
 import { DEFAULT_CONTEXT_SETTINGS } from '@tandem/protocol';
 import type {
   ContentBlock,
+  ContextBreakdown,
   Message,
   ProfileInput,
   Session,
@@ -32,6 +33,7 @@ import type {
   SessionLine,
   SessionLineView,
   SessionTurnMark,
+  SessionSummary,
 } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
 import { createApp } from '../src/server.js';
@@ -262,11 +264,12 @@ const BIG_TURN = '早前对话的细节需要压缩。'.repeat(6000);
 
 async function makeEnv(
   baseUrl: string,
-  options: { contextWindow?: number; autoCompact?: boolean } = {},
+  options: { contextWindow?: number; autoCompact?: boolean; remote?: boolean } = {},
 ): Promise<Env> {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-lines-'));
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'tandem-lines-cwd-'));
-  const host = new HostClass(undefined, home, { remote: true });
+  // 回退只在本地 Host 上开放（远端主机拒绝 rewind），需要它的用例显式传 remote: false。
+  const host = new HostClass(undefined, home, { remote: options.remote ?? true });
   if (options.autoCompact === false) {
     host.config.context = { ...DEFAULT_CONTEXT_SETTINGS, autoCompact: false };
   }
@@ -1353,6 +1356,337 @@ test('[TREE-31] 读原线：尾页 / 向前翻页 / 按目标取段 / 大纲 / f
     assert.equal(pageRes.status, 200, pageRes.raw);
     assert.equal((pageRes.body.messages as Message[])[0]!.id, 'pu2');
     assert.equal((pageRes.body as { firstMessageTurnId?: string }).firstMessageTurnId, 'pu2', '当前线分页的 firstMessageTurnId 不对');
+  } finally {
+    await fake.close();
+    await dispose(env);
+  }
+});
+
+// ---------- TREE-30：当前线被替换后的占用与更新时间 ----------
+
+/** 上下文接口里用到的几个数：总占用、对话部分的占用、更新时间。 */
+interface ContextSnapshot {
+  usedTokens: number;
+  updatedAt: number;
+  messages: number;
+}
+
+/** 读 GET /api/sessions/:id/context，按分类取出占用。 */
+async function fetchContext(env: Env): Promise<ContextSnapshot> {
+  const res = await getJson(env, `/api/sessions/${env.sessionId}/context`);
+  assert.equal(res.status, 200, `读上下文失败：${res.raw}`);
+  const context = res.body as ContextBreakdown;
+  const part = context.parts.find((item) => item.kind === 'messages');
+  assert.ok(part, `上下文分类里没有对话（messages）：${JSON.stringify(context.parts)}`);
+  return {
+    usedTokens: context.usedTokens,
+    updatedAt: context.updatedAt,
+    messages: part!.tokens,
+  };
+}
+
+/** 会话摘要（GET /api/sessions 里的这一项）：更新时间比的是它。 */
+async function fetchSummaryOf(env: Env): Promise<SessionSummary> {
+  const res = await getJson(env, '/api/sessions');
+  assert.equal(res.status, 200, `读会话列表失败：${res.raw}`);
+  const item = (res.body as SessionSummary[]).find((session) => session.id === env.sessionId);
+  assert.ok(item, '会话列表里没有这个会话');
+  return item!;
+}
+
+/** 假上游回报的 input tokens 按收到的请求规模算：校准后的占用与估算同量级，比较才可信。 */
+function requestInputTokens(request: FakeRequest): number {
+  const raw = JSON.stringify({
+    system: request.system,
+    tools: request.body.tools ?? [],
+    messages: request.body.messages ?? [],
+  });
+  return Math.max(1, Math.ceil(raw.length / 3.5));
+}
+
+/** 带 input tokens 的完整文本回复（Anthropic SSE）。 */
+function replyTextWithInput(res: http.ServerResponse, value: string, inputTokens: number): void {
+  if (!sseHead(res)) return;
+  sseEvent(res, 'message_start', { message: { usage: { input_tokens: inputTokens, output_tokens: 0 } } });
+  sseEvent(res, 'content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+  sseEvent(res, 'content_block_delta', { index: 0, delta: { type: 'text_delta', text: value } });
+  sseEvent(res, 'content_block_stop', { index: 0 });
+  finishStep(res);
+}
+
+/** 常规上游：按请求规模回报输入占用；压缩请求回固定摘要。 */
+function usageHandler(inputTokensOf: (request: FakeRequest) => number = requestInputTokens): FakeHandler {
+  return (request, res) => {
+    if (request.isTitle) return replyText(res, '标题');
+    if (request.isCompact) return replyText(res, SUMMARY_TEXT);
+    return replyTextWithInput(res, `回复：${request.lastUserText}`, inputTokensOf(request));
+  };
+}
+
+/** 三轮对话，首轮很长：压缩前后对话部分的差距足够大。 */
+function threeTurnsWithBigFirst(head: string): Message[] {
+  return [
+    userMessage(`${head}u1`, `第一轮：${BIG_TURN}`),
+    assistantMessage(`${head}a1`, `第一轮的回答：${BIG_TURN}`),
+    userMessage(`${head}u2`, '第二轮：继续'),
+    assistantMessage(`${head}a2`, '第二轮的回答'),
+    userMessage(`${head}u3`, '第三轮：继续'),
+    assistantMessage(`${head}a3`, '第三轮的回答'),
+  ];
+}
+
+test('[TREE-30] 手动压缩后上下文接口按当前线重估：对话部分明显变小、总占用变小、更新时间不早于压缩', { timeout: 120_000 }, async () => {
+  const fake = await startFake(usageHandler());
+  const env = await makeEnv(fake.baseUrl);
+  try {
+    seed(env, threeTurnsWithBigFirst('cx'));
+    // 先发一条真实请求，让会话上留下上一次请求校准后的占用。
+    await env.host.send(env.sessionId, [text('压缩前的对话：先发一条')]);
+    const before = await fetchContext(env);
+    assert.ok(before.messages > 0, `夹具不对：压缩前对话部分的占用是 ${before.messages}`);
+
+    const startedAt = Date.now();
+    await env.host.send(env.sessionId, [text('/compact')]);
+    const session = await fetchSession(env);
+    assertCompactedShape(session, 1, '手动压缩后');
+    assert.equal(requireTurns(session, '手动压缩后').length, 0, '手动压缩不保留轮，当前线应是 0 轮');
+
+    const after = await fetchContext(env);
+    assert.ok(
+      after.usedTokens < before.usedTokens,
+      `压缩后总占用没有按当前线变小（压缩前 ${before.usedTokens}，压缩后 ${after.usedTokens}）`,
+    );
+    assert.ok(
+      after.messages * 2 < before.messages,
+      `压缩后对话部分的占用没有明显变小：压缩前 ${before.messages}，压缩后 ${after.messages}`,
+    );
+    assert.ok(
+      after.updatedAt >= startedAt,
+      `上下文占用的更新时间早于压缩完成（${after.updatedAt} < ${startedAt}）`,
+    );
+    assert.ok(
+      after.updatedAt > before.updatedAt,
+      `压缩后上下文占用的更新时间没有变（${after.updatedAt} 不晚于 ${before.updatedAt}）`,
+    );
+  } finally {
+    await fake.close();
+    await dispose(env);
+  }
+});
+
+test('[TREE-30] 撤销压缩后上下文接口回到压缩前的占用（压缩之后又发过一条）', { timeout: 120_000 }, async () => {
+  const fake = await startFake(usageHandler());
+  const env = await makeEnv(fake.baseUrl);
+  try {
+    seed(env, threeTurnsWithBigFirst('ux'));
+    await env.host.send(env.sessionId, [text('压缩前先发一条')]);
+    const before = await fetchContext(env);
+    assert.ok(before.messages > 0, `夹具不对：压缩前对话部分的占用是 ${before.messages}`);
+
+    await env.host.send(env.sessionId, [text('/compact')]);
+    assertCompactedShape(await fetchSession(env), 1, '压缩后');
+    // 压缩之后照常继续对话：会话上的占用按压缩后的线更新。
+    await env.host.send(env.sessionId, [text('压缩后新增的一轮')]);
+    const compacted = await fetchContext(env);
+
+    const session = await fetchSession(env);
+    const summaryId = requireLines(session, '撤销前')[0]!.summaryId;
+    const undo = await postJson(
+      env,
+      `/api/sessions/${env.sessionId}/compaction/${encodeURIComponent(summaryId)}/undo`,
+    );
+    assert.equal(undo.status, 200, `撤销压缩失败：${undo.raw}`);
+
+    const after = await fetchContext(env);
+    assert.ok(
+      after.messages > compacted.messages,
+      `撤销后对话部分的占用仍是压缩后的数（压缩后 ${compacted.messages}，撤销后 ${after.messages}）`,
+    );
+    // 撤销后的线 = 压缩前的全部消息 + 压缩之后新增的一轮；与压缩前相比只差这一小段。
+    const tolerance = Math.max(200, Math.round(before.messages * 0.3));
+    assert.ok(
+      Math.abs(after.messages - before.messages) <= tolerance,
+      `撤销后对话部分的占用与压缩前相差超出估算误差：压缩前 ${before.messages}，撤销后 ${after.messages}（容差 ${tolerance}）`,
+    );
+  } finally {
+    await fake.close();
+    await dispose(env);
+  }
+});
+
+test('[TREE-30] 清空后上下文接口的对话部分为 0', { timeout: 120_000 }, async () => {
+  const fake = await startFake(usageHandler());
+  const env = await makeEnv(fake.baseUrl);
+  try {
+    seed(env, threeTurnsWithBigFirst('qx'));
+    await env.host.send(env.sessionId, [text('清空前先发一条')]);
+    const before = await fetchContext(env);
+    assert.ok(before.messages > 0, `夹具不对：清空前对话部分的占用是 ${before.messages}`);
+
+    await env.host.send(env.sessionId, [text('/clear')]);
+    const session = await fetchSession(env);
+    assert.equal(session.messages.length, 0, '清空后当前线仍有消息');
+
+    const after = await fetchContext(env);
+    assert.equal(
+      after.messages,
+      0,
+      `清空后对话部分的占用不是 0（${after.messages}，清空前 ${before.messages}）`,
+    );
+    assert.ok(
+      after.usedTokens < before.usedTokens,
+      `清空后总占用没有变小（清空前 ${before.usedTokens}，清空后 ${after.usedTokens}）`,
+    );
+  } finally {
+    await fake.close();
+    await dispose(env);
+  }
+});
+
+test('[TREE-30] 回退后上下文接口按回退后的历史（小于回退前）', { timeout: 120_000 }, async () => {
+  const fake = await startFake(usageHandler());
+  const env = await makeEnv(fake.baseUrl, { remote: false });
+  try {
+    seed(env, turnsWithBigFirst());
+    await env.host.send(env.sessionId, [text('回退前先发一条')]);
+    const before = await fetchContext(env);
+    assert.ok(before.messages > 0, `夹具不对：回退前对话部分的占用是 ${before.messages}`);
+
+    const rewind = await postJson(env, `/api/sessions/${env.sessionId}/rewind`, {
+      messageId: 't4u',
+      restoreConversation: true,
+      restoreFiles: false,
+    });
+    assert.equal(rewind.status, 200, `回退失败：${rewind.raw}`);
+    const session = rewind.body as Session;
+    assert.ok(
+      !session.messages.some((message) => message.id === 't4u'),
+      '回退后当前线里仍有回退目标那条消息',
+    );
+
+    const after = await fetchContext(env);
+    assert.ok(
+      after.messages < before.messages,
+      `回退后对话部分的占用没有按回退后的历史变小（回退前 ${before.messages}，回退后 ${after.messages}）`,
+    );
+    assert.ok(
+      after.usedTokens < before.usedTokens,
+      `回退后总占用没有变小（回退前 ${before.usedTokens}，回退后 ${after.usedTokens}）`,
+    );
+  } finally {
+    await fake.close();
+    await dispose(env);
+  }
+});
+
+test('[TREE-30] 压缩、撤销、清空、回退之后会话摘要的更新时间都变大', { timeout: 150_000 }, async () => {
+  const fake = await startFake(usageHandler());
+  const env = await makeEnv(fake.baseUrl, { remote: false });
+  try {
+    seed(env, threeTurns('wt'));
+
+    const stampOf = async (label: string): Promise<number> => {
+      const summary = await fetchSummaryOf(env);
+      assert.equal(typeof summary.updatedAt, 'number', `${label}：会话摘要没有更新时间`);
+      return summary.updatedAt;
+    };
+    const assertGrew = async (op: string, before: number): Promise<void> => {
+      const after = await stampOf(`${op}后`);
+      assert.ok(after > before, `${op}后会话摘要的更新时间没有变大（${before} → ${after}）`);
+    };
+
+    const beforeCompact = await stampOf('压缩前');
+    await sleep(15);
+    await env.host.send(env.sessionId, [text('/compact')]);
+    await assertGrew('压缩', beforeCompact);
+    const summaryId = requireLines(await fetchSession(env), '压缩后')[0]!.summaryId;
+
+    await env.host.send(env.sessionId, [text('压缩之后新增的一轮')]);
+    const beforeUndo = await stampOf('撤销前');
+    await sleep(15);
+    const undo = await postJson(
+      env,
+      `/api/sessions/${env.sessionId}/compaction/${encodeURIComponent(summaryId)}/undo`,
+    );
+    assert.equal(undo.status, 200, `撤销压缩失败：${undo.raw}`);
+    await assertGrew('撤销', beforeUndo);
+
+    const beforeClear = await stampOf('清空前');
+    await sleep(15);
+    await env.host.send(env.sessionId, [text('/clear')]);
+    await assertGrew('清空', beforeClear);
+
+    await env.host.send(env.sessionId, [text('清空之后新增的一轮')]);
+    const cleared = await fetchSession(env);
+    const newUser = cleared.messages.find(
+      (message) => message.role === 'user' && textsOf(message).includes('清空之后新增的一轮'),
+    );
+    assert.ok(newUser, '清空后新增的用户消息不在当前线里');
+    const beforeRewind = await stampOf('回退前');
+    await sleep(15);
+    const rewind = await postJson(env, `/api/sessions/${env.sessionId}/rewind`, {
+      messageId: newUser!.id,
+      restoreConversation: true,
+      restoreFiles: false,
+    });
+    assert.equal(rewind.status, 200, `回退失败：${rewind.raw}`);
+    await assertGrew('回退', beforeRewind);
+  } finally {
+    await fake.close();
+    await dispose(env);
+  }
+});
+
+test('[TREE-30] 上一次请求的旧占用不触发第二次压缩：手动压缩后再发一条，上游只收到一次对话请求、lines 仍是一条', { timeout: 150_000 }, async () => {
+  // 压缩之后当前线又有了两轮（夹具直接接在摘要之后）：这样一旦旧占用参与判断，自动压缩就有可压的历史，
+  // 真的会再向模型要一次摘要。手动压缩本身不产生请求，所以阈值以上的占用只能来自压缩前那一次请求。
+  const ACTUAL_INPUT_TOKENS = 190_000;
+  const fake = await startFake(usageHandler(() => ACTUAL_INPUT_TOKENS));
+  const env = await makeEnv(fake.baseUrl, { contextWindow: 200_000 });
+  env.host.config.context = { ...DEFAULT_CONTEXT_SETTINGS, autoCompactKeepTurns: 1 };
+  try {
+    seed(env, threeTurns('oc'));
+
+    // 第一次请求把真实占用记到阈值以上（200k 的 85% = 170k）。
+    await env.host.send(env.sessionId, [text('第一次发送：先把实际占用推过阈值')]);
+    const occupied = await fetchContext(env);
+    assert.ok(
+      occupied.usedTokens >= 170_000,
+      `夹具不对：上一次请求记录的占用没有超过自动压缩阈值（${occupied.usedTokens}）`,
+    );
+    assert.equal(requireLines(await fetchSession(env), '压缩前').length, 0, '夹具不对：压缩前已有原线');
+
+    await env.host.send(env.sessionId, [text('/compact')]);
+    const compacted = await fetchSession(env);
+    assertCompactedShape(compacted, 1, '手动压缩后');
+
+    seed(env, [
+      ...compacted.messages,
+      userMessage('ocN1u', '压缩后的第一轮：检查目录'),
+      assistantMessage('ocN1a', '压缩后的第一轮回答'),
+      userMessage('ocN2u', '压缩后的第二轮：跑测试'),
+      assistantMessage('ocN2a', '压缩后的第二轮回答'),
+    ]);
+
+    const marker = fake.requests.length;
+    await env.host.send(env.sessionId, [text('压缩后再发一条：不该再自动压缩')]);
+    const during = fake.requests.slice(marker).filter((request) => !request.isTitle);
+    assert.equal(
+      during.filter((request) => request.isCompact).length,
+      0,
+      '压缩后的下一条又触发了自动压缩：上一次请求的旧占用仍参与判断',
+    );
+    assert.equal(
+      during.filter((request) => !request.isCompact).length,
+      1,
+      `压缩后的下一条向上游发了 ${during.filter((request) => !request.isCompact).length} 次对话请求（期望 1 次）`,
+    );
+    const afterSend = await fetchSession(env);
+    assert.equal(
+      requireLines(afterSend, '压缩后再发一条').length,
+      1,
+      '压缩后再发一条后 lines 不是一条',
+    );
   } finally {
     await fake.close();
     await dispose(env);
