@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { ProfileInput, ServerWsMessage } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { runTurn } from '../src/agent/loop.js';
 import { Host as HostClass } from '../src/host.js';
 import { createApp } from '../src/server.js';
@@ -55,7 +56,7 @@ function writeTable(home: string): void {
   writeFileSync(
     path.join(home, 'model-prices.json'),
     JSON.stringify({
-      version: 2,
+      version: MODEL_PRICE_TABLE_VERSION,
       vendors: [
         {
           id: 'test-vendor',

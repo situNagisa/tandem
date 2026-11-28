@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import type { ProviderKind } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { loadModelPrices } from '../src/model/index.js';
 import { builtinCapabilities, claudeThinkingMode } from '../src/providers/capabilities.js';
 import { resolvePriceForModel } from '../src/usage.js';
@@ -16,7 +17,7 @@ before(() => {
   writeFileSync(
     path.join(home, 'model-prices.json'),
     JSON.stringify({
-      version: 2,
+      version: MODEL_PRICE_TABLE_VERSION,
       vendors: [
         {
           id: 'test-vendor',

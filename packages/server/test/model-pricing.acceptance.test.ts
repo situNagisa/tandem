@@ -7,12 +7,13 @@
 //   把它合并进返回的 profile.price（分组优先于账号）。
 // - 本文件用 effectiveProfile + resolvePriceForModel 这条最自然的路径断言「分组自定义单价」；
 //   计价时官方价只乘分组倍率，不乘账号倍率（倍率只属于分组）。
-// 官方价由测试自己写入临时 TANDEM_HOME 的 model-prices.json（version 2），不依赖内置快照的内容。
+// 官方价由测试自己写入临时 TANDEM_HOME 的 model-prices.json（version 为 MODEL_PRICE_TABLE_VERSION），不依赖内置快照的内容。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type { Host } from '../src/host.js';
 import { effectiveProfile } from '../src/config.js';
 import { sessionUsageBreakdown } from '../src/host/usage.js';
@@ -21,7 +22,7 @@ import { loadModelPrices } from '../src/model/index.js';
 import { UsageStore, costOfUsage, priceForModel, resolvePriceForModel } from '../src/usage.js';
 
 /**
- * 测试自备的官方模型表（version 2）：本文件用到的型号与价格全部写在这里。
+ * 测试自备的官方模型表（version 为 MODEL_PRICE_TABLE_VERSION）：本文件用到的型号与价格全部写在这里。
  * Haiku 5.5 带分段价：单次请求提示 token 超过 100K 后整条按高价档。
  */
 const tableHome = mkdtempSync(path.join(os.tmpdir(), 'tandem-price-table-'));
@@ -29,7 +30,7 @@ writeFileSync(
   path.join(tableHome, 'model-prices.json'),
   JSON.stringify(
     {
-      version: 2,
+      version: MODEL_PRICE_TABLE_VERSION,
       vendors: [
         {
           id: 'test-vendor',

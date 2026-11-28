@@ -8,7 +8,7 @@
 //   把它合并进返回的 profile.modelMap。键按现有 normalizeModels 约定 trim、去空，大小写保持。
 // - anthropic / openai 两个 provider 构造请求体时把 model 换成 modelMap 里的上游 id；未命中原样发出。
 // [MODEL-12] 守住「映射只影响请求体，不影响计价与模型能力」：两者都按模型名查。
-// 官方价由测试自己写入临时 TANDEM_HOME 的 model-prices.json（version 2），不依赖内置快照的内容。
+// 官方价由测试自己写入临时 TANDEM_HOME 的 model-prices.json（version 为 MODEL_PRICE_TABLE_VERSION），不依赖内置快照的内容。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { ProfileInput } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type { Host } from '../src/host.js';
 import { ProfileStore, effectiveProfile } from '../src/config.js';
 import { streamChat } from '../src/providers/index.js';
@@ -30,7 +31,7 @@ const DISPLAY = 'deepseek-chat';
 const UPSTREAM = 'claude-sonnet-5-5';
 
 /**
- * 写一份测试自备的官方模型表（version 2）并载入：不依赖内置快照里有哪些型号与价格。
+ * 写一份测试自备的官方模型表（version 为 MODEL_PRICE_TABLE_VERSION）并载入：不依赖内置快照里有哪些型号与价格。
  * deepseek-chat：$0.27 / $1.1；上游 id 自己有 $2 / $10 的官方价。
  */
 function loadPriceTable(): string {
@@ -39,7 +40,7 @@ function loadPriceTable(): string {
     path.join(home, 'model-prices.json'),
     JSON.stringify(
       {
-        version: 2,
+        version: MODEL_PRICE_TABLE_VERSION,
         vendors: [
           {
             id: 'test-vendor',

@@ -2,6 +2,7 @@
 // 文件缺失、读不出来或格式版本不符时，原文件改名保留并按内置快照重建（MODEL-21）。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type { ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
 import { mergeVendorModels } from './merge.js';
 import { normalizeEntry, normalizeVendor } from './normalize.js';
@@ -11,10 +12,8 @@ import { parseRules } from './rules.js';
 import { DEFAULT_VENDORS } from './seed.generated.js';
 
 const PRICE_FILE = 'model-prices.json';
-/** 数据文件的格式版本。 */
-const VERSION = 2;
 
-let current: ModelPriceTable = { version: VERSION, vendors: structuredClone(DEFAULT_VENDORS) };
+let current: ModelPriceTable = { version: MODEL_PRICE_TABLE_VERSION, vendors: structuredClone(DEFAULT_VENDORS) };
 let currentHome: string | undefined;
 
 /** 价格数据文件：工作站数据目录下的 model-prices.json。 */
@@ -40,9 +39,9 @@ export function loadModelPrices(home: string): void {
     } catch (err) {
       reason = `不是合法 JSON（${(err as Error).message}）`;
     }
-    if (!reason && data?.version !== VERSION) {
+    if (!reason && data?.version !== MODEL_PRICE_TABLE_VERSION) {
       const version = data && 'version' in data ? String(data.version) : '没有';
-      reason = `格式版本为 ${version}，需要 ${VERSION}`;
+      reason = `格式版本为 ${version}，需要 ${MODEL_PRICE_TABLE_VERSION}`;
     }
     let vendors: ModelPriceVendor[] = [];
     if (!reason) {
@@ -55,7 +54,7 @@ export function loadModelPrices(home: string): void {
     }
     if (!reason) {
       const savedNotice = typeof data?.notice === 'string' && data.notice.trim() ? data.notice : undefined;
-      current = { version: VERSION, vendors, ...(savedNotice ? { notice: savedNotice } : {}) };
+      current = { version: MODEL_PRICE_TABLE_VERSION, vendors, ...(savedNotice ? { notice: savedNotice } : {}) };
       return;
     }
     const version = Number(data?.version);
@@ -67,7 +66,7 @@ export function loadModelPrices(home: string): void {
   } catch (err) {
     notice = `${notice ? `${notice} ` : ''}写盘失败（${(err as Error).message}），下次保存时重试。`;
   }
-  current = { version: VERSION, vendors, ...(notice ? { notice } : {}) };
+  current = { version: MODEL_PRICE_TABLE_VERSION, vendors, ...(notice ? { notice } : {}) };
 }
 
 /** 把原数据文件改名保留，返回写进 notice 的说明。 */
@@ -109,14 +108,14 @@ function saveVendors(vendors: ModelPriceVendor[], notice?: string): void {
   const file = priceFileFor(currentHome);
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ version: VERSION, ...(notice ? { notice } : {}), vendors }, null, 2), 'utf8');
+  writeFileSync(tmp, JSON.stringify({ version: MODEL_PRICE_TABLE_VERSION, ...(notice ? { notice } : {}), vendors }, null, 2), 'utf8');
   renameSync(tmp, file);
 }
 
 /** 用户保存/写入成功：清掉重建说明（MODEL-21）。 */
 function commit(vendors: ModelPriceVendor[]): void {
   saveVendors(vendors);
-  current = { version: VERSION, vendors };
+  current = { version: MODEL_PRICE_TABLE_VERSION, vendors };
 }
 
 function today(): string {

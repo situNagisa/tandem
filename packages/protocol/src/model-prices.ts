@@ -108,9 +108,12 @@ export interface ModelPriceVendor {
   models: ModelPriceEntry[];
 }
 
+/** 官方模型表数据文件的格式版本：文件读写与版本校验都引用这一个值。 */
+export const MODEL_PRICE_TABLE_VERSION = 3;
+
 export interface ModelPriceTable {
-  /** 数据文件的格式版本，现为 2。 */
-  version: number;
+  /** 数据文件的格式版本，等于 MODEL_PRICE_TABLE_VERSION。 */
+  version: typeof MODEL_PRICE_TABLE_VERSION;
   /** 数据文件位置（工作站数据目录）。 */
   file?: string;
   /** 数据文件被按内置快照重建时的说明（原文件的新名字与原因）；下一次成功保存后清空。 */

@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import {
   applyVendorPrices,
   loadModelPrices,
@@ -272,7 +273,7 @@ test('数据文件里单条条目不合法：原文件改名保留、按快照�
     writeFileSync(
       path.join(home, 'model-prices.json'),
       JSON.stringify({
-        version: 2,
+        version: MODEL_PRICE_TABLE_VERSION,
         vendors: [
           {
             id: 'broken-vendor',
@@ -289,7 +290,7 @@ test('数据文件里单条条目不合法：原文件改名保留、按快照�
     assert.ok(backup, `不合法条目没有把原文件改名保留：${JSON.stringify(readdirSync(home))}`);
     assert.equal(existsSync(path.join(home, 'model-prices.json')), true, '没有按快照重建数据文件');
     const table = modelPriceTable();
-    assert.equal(table.version, 2);
+    assert.equal(table.version, MODEL_PRICE_TABLE_VERSION);
     assert.match(String(table.notice), new RegExp(`坏厂商|bad model`), `notice 没有写明原因：${table.notice}`);
   } finally {
     rmSync(home, { recursive: true, force: true });

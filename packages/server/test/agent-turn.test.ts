@@ -9,6 +9,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { Message, ProfileInput, ServerMsg } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
 import { runTurn } from '../src/agent/loop.js';
 import type { SessionRecord } from '../src/types.js';
@@ -59,7 +60,7 @@ function writeModelTable(home: string): void {
     path.join(home, 'model-prices.json'),
     JSON.stringify(
       {
-        version: 2,
+        version: MODEL_PRICE_TABLE_VERSION,
         vendors: [
           {
             id: 'test-vendor',

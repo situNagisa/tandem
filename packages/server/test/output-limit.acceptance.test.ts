@@ -3,7 +3,7 @@
 // 当前行为（product/features/output-limit.md：MODEL-17…20；MODEL-12）：
 // - 一个模型的单次输出上限只有两个来源，都按模型名查（MODEL-12）：分组里为它设置的值
 //   （ProfileGroupInput.modelCapabilities[模型名].maxOutputTokens，只认完全相同的模型名），
-//   或官方模型表里的 maxOutputTokens（<TANDEM_HOME>/model-prices.json，version 2）。
+//   或官方模型表里的 maxOutputTokens（<TANDEM_HOME>/model-prices.json，version 为 MODEL_PRICE_TABLE_VERSION）。
 //   两处都有用分组的；两处都没有 = 未知。解析入口在 packages/server/src/model/（经 index.ts 导出），
 //   显示（GET /api/models/capabilities）与发送（agent 循环 → providers）都用它。
 // - ModelInfo.maxOutputTokensSource 取 'group' | 'official'；未知的模型不返回这两个字段。
@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { ModelInfo, ProfileInput, ProfileKeyInput } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
 import { runTurn } from '../src/agent/loop.js';
 import { ProfileStore, effectiveProfile } from '../src/config.js';
@@ -41,13 +42,13 @@ type FixtureModel = {
   contextWindow?: number;
 };
 
-/** 写一份 version 2 的官方模型表（单厂商），Host 构造时载入。 */
+/** 写一份当前格式版本（MODEL_PRICE_TABLE_VERSION）的官方模型表（单厂商），Host 构造时载入。 */
 function writeModelTable(home: string, models: FixtureModel[]): void {
   writeFileSync(
     path.join(home, 'model-prices.json'),
     JSON.stringify(
       {
-        version: 2,
+        version: MODEL_PRICE_TABLE_VERSION,
         vendors: [
           {
             id: 'test-vendor',

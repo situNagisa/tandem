@@ -42,6 +42,11 @@ import {
 import { runWorkstationCheck } from '../workstation-check.mjs'
 import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
+/** 官方模型表数据文件的格式版本，唯一出处是协议包。 */
+const { MODEL_PRICE_TABLE_VERSION } = await import(
+  pathToFileURL(path.join(ROOT, 'packages/protocol/dist/model-prices.js')).href
+)
+
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
 export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281, 282, 320, 321, 322, 323, 324, 325]
@@ -792,7 +797,7 @@ desktop('[MODEL-21] 数据文件被重建时，「模型价格」页顶部显示
       const text = await notice.innerText()
       assert.match(text, /重建|model-prices\.(unreadable|v1)-/, `说明没有写明数据文件被重建：${text}`)
       const table = await api(base, token, '/api/model-prices')
-      assert.equal(table.version, 2, '重建后的数据文件 version 不是 2')
+      assert.equal(table.version, MODEL_PRICE_TABLE_VERSION, '重建后的数据文件版本号不是 MODEL_PRICE_TABLE_VERSION')
       assert.ok(table.notice, '接口没有下发 notice')
       await closeSettings(page)
     })

@@ -1,7 +1,7 @@
 // 官方模型表验收测试（product/features/pricing.md：MODEL-5、MODEL-6、MODEL-21、MODEL-22）。
 //
 // 当前行为（product/features/pricing.md：MODEL-5、MODEL-6、MODEL-21、MODEL-22）：
-// - 数据文件 <TANDEM_HOME>/model-prices.json 为 { version: 2, notice?, vendors }；每个厂商带
+// - 数据文件 <TANDEM_HOME>/model-prices.json 为 { version: MODEL_PRICE_TABLE_VERSION, notice?, vendors }；每个厂商带
 //   source、updatedAt 与 rules（ModelPriceRule[]，可以是空数组）；每条规则的 url 必填，列映射
 //   与转置表的 rows 都含 maxOutputTokens；模型条目带 maxOutputTokens?。
 // - 刷新逐条规则抓取、按模型名合并（后一条补充前一条没有的字段）；任何一条失败 → 整次失败，
@@ -9,7 +9,7 @@
 //   认得出模型名但取不出数值的行进 preview.skipped（{ rule, text, reason }）。
 // - token 数：K=1000、M=1000000；单元格只有一个数就取它，多个数只在其中一个带
 //   max / maximum / 最大 标注时取那个。
-// - 数据文件不存在 → 用内置快照建立；读不出来或 version 不是 2 → 原文件改名保留、按快照重建，
+// - 数据文件不存在 → 用内置快照建立；读不出来或 version 不是 MODEL_PRICE_TABLE_VERSION → 原文件改名保留、按快照重建，
 //   notice 写明原文件的新名字；下一次保存成功后 notice 清空。模型名整张表唯一。
 //
 // 只通过公开入口断言：Host + Fastify 路由（GET/PUT/POST /api/model-prices…）、
@@ -29,6 +29,7 @@ import type {
   ModelPriceTable,
   ModelPriceVendor,
 } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
 import { loadModelPrices, modelPriceTable, updateVendorConfig } from '../src/model/index.js';
 import { createApp } from '../src/server.js';
@@ -39,7 +40,7 @@ function tempDir(label: string): string {
   return mkdtempSync(path.join(os.tmpdir(), `tandem-model-table-${label}-`));
 }
 
-function writeTableFile(home: string, vendors: FixtureVendor[], version = 2): string {
+function writeTableFile(home: string, vendors: FixtureVendor[], version = MODEL_PRICE_TABLE_VERSION): string {
   const file = path.join(home, 'model-prices.json');
   writeFileSync(file, JSON.stringify({ version, vendors }, null, 2));
   return file;
@@ -495,14 +496,14 @@ test('[MODEL-6] 保存厂商配置时规则缺必填字段：400，错误指出�
 
 // ---------- MODEL-21 ----------
 
-test('[MODEL-21] 数据文件不存在：按内置快照建立，version 2，每个厂商有 source、updatedAt、至少一条规则', async () => {
+test('[MODEL-21] 数据文件不存在：按内置快照建立，版本号为 MODEL_PRICE_TABLE_VERSION，每个厂商有 source、updatedAt、至少一条规则', async () => {
   const home = tempDir('snapshot');
   try {
     loadModelPrices(home);
     const file = path.join(home, 'model-prices.json');
     assert.equal(existsSync(file), true, '没有按快照建立数据文件');
     const saved = JSON.parse(readFileSync(file, 'utf8')) as { version?: number; vendors?: any[] };
-    assert.equal(saved.version, 2, '新建的数据文件 version 不是 2');
+    assert.equal(saved.version, MODEL_PRICE_TABLE_VERSION, '新建的数据文件版本号不是 MODEL_PRICE_TABLE_VERSION');
     assert.ok((saved.vendors ?? []).length > 0, '快照里没有厂商');
     for (const item of saved.vendors ?? []) {
       assert.equal(typeof item.source, 'string', `${item.id} 没有 source`);
@@ -513,14 +514,14 @@ test('[MODEL-21] 数据文件不存在：按内置快照建立，version 2，每
       assert.ok(item.rules.length >= 1, `${item.id} 没有解析规则`);
     }
     const table = modelPriceTable();
-    assert.equal(table.version, 2);
+    assert.equal(table.version, MODEL_PRICE_TABLE_VERSION);
     assert.equal(table.notice, undefined);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test('[MODEL-21] 数据文件不是合法 JSON 或 version 不是 2：原文件改名保留、按快照重建，notice 提到新名字；保存后清空', async () => {
+test('[MODEL-21] 数据文件不是合法 JSON 或格式版本不符：原文件改名保留、按快照重建，notice 提到新名字；保存后清空', async () => {
   for (const kind of ['unreadable', 'v1'] as const) {
     const home = tempDir(`rebuild-${kind}`);
     try {
@@ -553,7 +554,7 @@ test('[MODEL-21] 数据文件不是合法 JSON 或 version 不是 2：原文件�
       assert.equal(readFileSync(path.join(home, backup!), 'utf8'), original, `${kind}: 改名后的原文件内容变了`);
 
       const table = modelPriceTable();
-      assert.equal(table.version, 2, `${kind}: 重建后的表 version 不是 2`);
+      assert.equal(table.version, MODEL_PRICE_TABLE_VERSION, `${kind}: 重建后的表版本号不是 MODEL_PRICE_TABLE_VERSION`);
       assert.ok(String(table.notice ?? '').includes(backup!), `${kind}: notice 没有提到原文件的新名字：${table.notice}`);
 
       // 保存一次厂商配置后 notice 清空。

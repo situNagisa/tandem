@@ -4,7 +4,7 @@
 // 当前行为（MODEL-23…26、MODEL-12）：
 // - 一个模型的上下文长度只有两个来源，都按模型名查：分组里为它设置的值
 //   （ProfileGroupInput.modelCapabilities[模型名].contextWindow，只认完全相同的模型名），
-//   或官方模型表里这个模型名的 contextWindow（<TANDEM_HOME>/model-prices.json，version 2）。
+//   或官方模型表里这个模型名的 contextWindow（<TANDEM_HOME>/model-prices.json，version 为 MODEL_PRICE_TABLE_VERSION）。
 //   两处都有用分组的；两处都没有 = 未知。
 // - ModelInfo.contextWindow / contextWindowSource（'group' | 'official'）/ officialContextWindow；
 //   未知的模型不返回这三个字段。
@@ -27,7 +27,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { DEFAULT_CONTEXT_SETTINGS } from '@tandem/protocol';
+import { DEFAULT_CONTEXT_SETTINGS, MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type {
   ContextBreakdown,
   Message,
@@ -52,13 +52,13 @@ type FixtureModel = {
   longPrompt?: { threshold: number; rates: { input: number; output: number } };
 };
 
-/** 写一份 version 2 的官方模型表（单厂商），Host 构造时载入。 */
+/** 写一份当前格式版本（MODEL_PRICE_TABLE_VERSION）的官方模型表（单厂商），Host 构造时载入。 */
 function writeModelTable(home: string, models: FixtureModel[]): void {
   writeFileSync(
     path.join(home, 'model-prices.json'),
     JSON.stringify(
       {
-        version: 2,
+        version: MODEL_PRICE_TABLE_VERSION,
         vendors: [
           {
             id: 'test-vendor',

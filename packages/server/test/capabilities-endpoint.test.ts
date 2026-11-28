@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { ModelInfo, ProfileInput } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { builtinCapabilities } from '../src/providers/capabilities.js';
 import { Host as HostClass } from '../src/host.js';
 import { createApp } from '../src/server.js';
@@ -27,13 +28,13 @@ type FixtureModel = {
   contextWindow?: number;
 };
 
-/** 写一份 version 2 的官方模型表（单厂商），Host 构造时载入。 */
+/** 写一份当前格式版本（MODEL_PRICE_TABLE_VERSION）的官方模型表（单厂商），Host 构造时载入。 */
 function writeModelTable(home: string, models: FixtureModel[]): void {
   writeFileSync(
     path.join(home, 'model-prices.json'),
     JSON.stringify(
       {
-        version: 2,
+        version: MODEL_PRICE_TABLE_VERSION,
         vendors: [
           {
             id: 'test-vendor',
