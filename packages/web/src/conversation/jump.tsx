@@ -139,8 +139,9 @@ export function targetElement(box: HTMLElement, target: JumpTarget): HTMLElement
 /**
  * 远跳之前把落点视口里会露出的行按真实内容渲染：从目标行起向后盖满视口下沿、
  * 向前盖住视口上沿（贴顶时是目标上方露出的那一条，居中时是上半屏），两端各多留
- * 第一帧那一小段（margin）。一行一行补、补到这一轮没有新行要标为止：每一行只量它
- * 自己，不量窗口里的其余行；也不多标视口之外的行（多标一行就多一行的整体重排）。
+ * 第一帧那一小段（margin）。每轮按当前排版算出要盖住的范围（只走到范围边界），
+ * 把范围内还没标的一次全标上，然后量一次（这一轮唯一的强制排版）；标上后行变成
+ * 真实高度、范围里又露出没标的行就再来一轮，没有新行可标就结束。
  * 返回按真实高度算的落点。
  */
 export function renderLanding(box: HTMLElement, el: HTMLElement, align: JumpAlign, margin = 0): number {
@@ -151,26 +152,42 @@ export function renderLanding(box: HTMLElement, el: HTMLElement, align: JumpAlig
   const targetRow = el.closest<HTMLElement>('.msg-row')
   const index = targetRow ? rows.indexOf(targetRow) : -1
   if (!targetRow || index < 0) return goalOf(box, el, align)
-  targetRow.setAttribute(LANDING_ATTR, '')
   let start = index
   let end = index
-  for (let round = 0; round < 256; round += 1) {
+  for (;;) {
     const goal = goalOf(box, el, align)
     const base = box.scrollTop - box.getBoundingClientRect().top
+    const bottom = goal + box.clientHeight + margin
+    let from = start
+    let to = end
+    while (to + 1 < rows.length && rows[to]!.getBoundingClientRect().bottom + base < bottom) to += 1
+    while (from > 0 && rows[from]!.getBoundingClientRect().top + base > goal - margin) from -= 1
     let added = false
-    while (end + 1 < rows.length && rows[end]!.getBoundingClientRect().bottom + base < goal + box.clientHeight + margin) {
-      end += 1
-      rows[end]!.setAttribute(LANDING_ATTR, '')
+    for (let i = from; i <= to; i += 1) {
+      if (rows[i]!.hasAttribute(LANDING_ATTR)) continue
+      rows[i]!.setAttribute(LANDING_ATTR, '')
       added = true
     }
-    while (start > 0 && rows[start]!.getBoundingClientRect().top + base > goal - margin) {
-      start -= 1
-      rows[start]!.setAttribute(LANDING_ATTR, '')
-      added = true
+    start = from
+    end = to
+    if (added) continue
+    // 真实高度已知后，把落在落点视口（含 margin）之外的行去掉标记：它们不参与这一次的
+    // 画面，而多标一行就多一整行的重排。去掉后上方内容变矮、目标上移，落点要重新量。
+    const limit = goal + box.clientHeight + margin
+    let trimmed = false
+    while (end > index && rows[end]!.getBoundingClientRect().bottom + base > limit) {
+      rows[end]!.removeAttribute(LANDING_ATTR)
+      end -= 1
+      trimmed = true
     }
-    if (!added) return goal
+    const top = goalOf(box, el, align)
+    while (start < index && rows[start]!.getBoundingClientRect().top + base < top - margin) {
+      rows[start]!.removeAttribute(LANDING_ATTR)
+      start += 1
+      trimmed = true
+    }
+    return trimmed ? goalOf(box, el, align) : goal
   }
-  return goalOf(box, el, align)
 }
 
 /** 跳转结束（到达、被打断、被替换）后去掉落点渲染标记；contain-intrinsic-size 会记住真实高度。 */
