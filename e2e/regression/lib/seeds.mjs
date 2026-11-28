@@ -2234,31 +2234,113 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       },
     ),
   )
+  // 现象 A 的形状：分叉树，根会话 14 轮、44 条消息、总高约 1.4 万像素，最后一轮从开头到线尾约
+  // 1500px（比视口高）。在分叉会话里点会话图上根的最后一轮：目标会话打开时会先贴到线尾，
+  // 之后才滑到目标——贴底不能把记下的跳转目标放开（CONV-27）。
+  const rootA = []
+  for (let n = 1; n <= 14; n++) {
+    const at = createdAt + 660_000 + n * 3_000
+    rootA.push(message(`lra${n}u`, 'user', `根会话第 ${n} 轮：把第 ${n} 组清单逐条核对，先看命令再改代码。`, { createdAt: at }))
+    const paragraphs = n === 14 ? 34 : n % 3 === 0 ? 12 : 8
+    rootA.push(
+      message(
+        `lra${n}a1`,
+        'assistant',
+        Array.from({ length: paragraphs }, (_, i) => `根会话第 ${n} 轮第 ${i + 1} 段：核对记录与结论，段落长度不一，行高差别也大。`).join('\n\n'),
+        { model: 'mock-1', createdAt: at + 400 },
+      ),
+    )
+    rootA.push(
+      message(`lra${n}a2`, 'assistant', `第 ${n} 轮的小结：三条都通过，下一步看第 ${n + 1} 组。`, { model: 'mock-1', createdAt: at + 800 }),
+    )
+  }
+  sessions.push(mk('line-tree-a', '根会话：14 轮的长线', rootA, { updatedAt: Date.now() - 906 }))
+  sessions.push(
+    mk(
+      'line-tree-a-fork',
+      '分叉：从根会话第 4 轮分出',
+      [
+        message('lra4u', 'user', '根会话第 4 轮：把第 4 组清单逐条核对，先看命令再改代码。', { createdAt: createdAt + 672_000 }),
+        message('lra4a1', 'assistant', treeTall('分叉前的第 4 轮结果'), { model: 'mock-1', createdAt: createdAt + 672_400 }),
+        message('lraf1u', 'user', '分叉第一轮：先改参数校验', { createdAt: createdAt + 673_000 }),
+        message('lraf1a', 'assistant', treeTall('分叉第一轮结果'), { model: 'mock-1', createdAt: createdAt + 673_400 }),
+        message('lraf2u', 'user', '分叉第二轮：补测试', { createdAt: createdAt + 674_000 }),
+        message('lraf2a', 'assistant', treeTall('分叉第二轮结果'), { model: 'mock-1', createdAt: createdAt + 674_400 }),
+      ],
+      {
+        forkedFrom: { sessionId: 'line-tree-a', messageId: 'lra4u', title: '根会话：14 轮的长线' },
+        updatedAt: Date.now() - 905,
+      },
+    ),
+  )
+  // 长原线（32 轮）：只读视图从线尾跳到第 1 轮时，落定那一刻的当前轮、「回到底部」与视口覆盖。
+  const longOlder = []
+  for (let n = 1; n <= 32; n++) {
+    const at = createdAt + 560_000 + n * 2_000
+    longOlder.push(message(`lgl${n}u`, 'user', `长原线第 ${n} 轮：检查第 ${n} 项`, { createdAt: at }))
+    const paragraphs = n % 5 === 0 ? 18 : n % 3 === 0 ? 6 : 2
+    longOlder.push(
+      message(
+        `lgl${n}a`,
+        'assistant',
+        Array.from({ length: paragraphs }, (_, i) => `长原线第 ${n} 轮第 ${i + 1} 段：这一轮的检查记录，长短不一。`).join('\n\n'),
+        { model: 'mock-1', createdAt: at + 500 },
+      ),
+    )
+  }
+  writeLineFile(
+    configDir,
+    'line-tree-long',
+    {
+      id: 'lgl-line-1',
+      frozenAt: createdAt + 640_000,
+      summaryId: 'lgl-summary',
+      upToMessageId: 'lgl32a',
+    },
+    longOlder,
+  )
+  sessions.push(
+    mk(
+      'line-tree-long',
+      '长原线（32 轮）',
+      [
+        summaryMessage('lgl-summary', '长原线：32 轮已整理。', createdAt + 640_000, 32, 1800),
+        message('lglcu', 'user', '长原线之后的当前轮：看第 33 项', { createdAt: createdAt + 641_000 }),
+        message('lgla', 'assistant', '当前轮的结果：第 33 项通过。', { model: 'mock-1', createdAt: createdAt + 642_000 }),
+      ],
+      { updatedAt: Date.now() - 907 },
+    ),
+  )
   // 最后一轮比视口还高：点会话图上它的节点，开始那一轮的开头要停在顶部。
   // 与 line-tree-fork 一样带上原线到分叉点的那三轮（同 id），否则重建这条线时缺历史。
+  // 规模按真实会话：50 轮、101 行，行高差别大（一段到二十多段，最后一轮四十段）。
   const tallTurnBody = (prefix) =>
     Array.from(
       { length: 40 },
       (_, i) => `${prefix}第 ${i + 1} 段：这一轮比一屏还高，开头停在顶部时它的后半段在视口下方。`,
     ).join('\n\n')
+  const tallSession = () => {
+    const out = [treeOlder[0], treeOlder[1], treeOlder[2]]
+    for (let n = 1; n <= 49; n++) {
+      const at = createdAt + 550_000 + n * 1_000
+      out.push(message(`ltt${n}u`, 'user', `高轮第 ${n} 轮：把第 ${n} 组清单逐条补齐`, { createdAt: at }))
+      const paragraphs = n === 49 ? 0 : n % 6 === 0 ? 22 : n % 5 === 0 ? 12 : n % 3 === 0 ? 6 : n % 2 === 0 ? 2 : 1
+      const body =
+        n === 49
+          ? tallTurnBody('高轮最后一轮结果')
+          : Array.from(
+              { length: paragraphs },
+              (_, i) => `高轮第 ${n} 轮第 ${i + 1} 段：这一轮的检查记录，长短不一，行高差别也就大。`,
+            ).join('\n\n')
+      out.push(message(`ltt${n}a`, 'assistant', body, { model: 'mock-1', createdAt: at + 400 }))
+    }
+    return out
+  }
   sessions.push(
-    mk(
-      'line-tree-tall',
-      '分叉：高过一屏的最后一轮',
-      [
-        treeOlder[0],
-        treeOlder[1],
-        treeOlder[2],
-        message('ltt1u', 'user', '高轮第一轮：先看数据', { createdAt: createdAt + 550_000 }),
-        message('ltt1a', 'assistant', treeTall('高轮第一轮结果'), { model: 'mock-1', createdAt: createdAt + 551_000 }),
-        message('ltt2u', 'user', '高轮第二轮：把清单逐条补齐', { createdAt: createdAt + 552_000 }),
-        message('ltt2a', 'assistant', tallTurnBody('高轮第二轮结果'), { model: 'mock-1', createdAt: createdAt + 553_000 }),
-      ],
-      {
-        forkedFrom: { sessionId: 'line-tree', messageId: 'ltu2', title: '原线与分叉的树' },
-        updatedAt: Date.now() - 908,
-      },
-    ),
+    mk('line-tree-tall', '分叉：高过一屏的最后一轮', tallSession(), {
+      forkedFrom: { sessionId: 'line-tree', messageId: 'ltu2', title: '原线与分叉的树' },
+      updatedAt: Date.now() - 908,
+    }),
   )
   const childBody = (n) =>
     Array.from(

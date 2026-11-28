@@ -219,8 +219,56 @@ export function jumpSessions({ message, mk }) {
     return out
   }
 
+  // 真实外部会话的形状：每轮「用户消息 → 只含工具调用的助手消息与工具结果（界面上并成一行）
+  // → 长回答」。32 轮、每轮 8 条消息，首屏快照只带最后 200 条，第 1 轮不在里面。
+  // 回答长度差别大（一段到几十段），行高差别跟着大。
+  const toolsBase = 900_000
+  const toolTurn = (n, out) => {
+    const at = toolsBase + n * 9_000
+    out.push(message(`jt${n}u`, 'user', `第 ${n} 轮：检查第 ${n} 项构建产物与日志`, { createdAt: at }))
+    for (let step = 1; step <= 3; step++) {
+      out.push(
+        message(`jt${n}t${step}`, 'assistant', '', {
+          model: 'mock-1',
+          createdAt: at + step * 100 - 50,
+          content: [
+            {
+              type: 'tool_use',
+              id: `tu-jt-${n}-${step}`,
+              name: step === 2 ? 'Read' : 'Bash',
+              input: step === 2 ? { file_path: `build/第${n}项.log` } : { command: `npm run build -- --item ${n}-${step}`, description: `构建第 ${n} 项` },
+            },
+          ],
+        }),
+      )
+      out.push({
+        id: `jt${n}r${step}`,
+        role: 'user',
+        createdAt: at + step * 100,
+        content: [
+          {
+            type: 'tool_result',
+            toolUseId: `tu-jt-${n}-${step}`,
+            content: step === 2 ? `第 ${n} 项日志（${step}）：全部通过` : `第 ${n} 项第 ${step} 步：构建成功`,
+          },
+        ],
+      })
+    }
+    const paragraphs = n % 5 === 0 ? 24 : n % 3 === 0 ? 10 : n % 7 === 0 ? 3 : 1
+    const body = Array.from(
+      { length: paragraphs },
+      (_, i) => `第 ${n} 轮第 ${i + 1} 段：这一轮的检查结果写在这里，段落长度不一，行高差别也大。`,
+    ).join('\n\n')
+    out.push(message(`jt${n}a`, 'assistant', body, { model: 'mock-1', createdAt: at + 500 }))
+  }
+  const toolMessages = () => {
+    const out = []
+    for (let n = 1; n <= 32; n++) toolTurn(n, out)
+    return out
+  }
   return [
     mk('varied', '行高差异会话', messagesFor(25), { updatedAt: Date.now() - 1715 }),
     mk('varied-huge', '行高差异大会话 · 300 轮', messagesFor(300), { updatedAt: Date.now() - 1716 }),
+    mk('jump-tools', '工具段并成一行的 32 轮会话', toolMessages(), { updatedAt: Date.now() - 1717 }),
   ]
 }

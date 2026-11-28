@@ -18,6 +18,7 @@
  */
 import assert from 'node:assert/strict'
 import { sleep } from './lib/common.mjs'
+import { checkSettle, checkTailButtonHidden, installSettleProbe, resetSettle, tailButtonFrames, waitQuiet } from './lib/settle.mjs'
 
 export const feature = 'turn-jump'
 // 排在全部用例之后：这组用例慢，且各自建独立页面，不影响共享上下文。
@@ -1299,6 +1300,85 @@ export function register(checks, ctx) {
     const slow = await runUnloaded(4)
     checkRun(slow, 4)
     console.log(`[CAL32] 未加载的轮（CPU 4 倍节流）：${numbersOf(slow)}`)
+
+    // 打开一个线尾一页很长的会话（25 轮、150 行、总高上万像素、多行长代码）：打开后 1.5 秒内逐帧，
+    // 凡是距底 ≤4px 的帧「回到底部」都不能可见（显示量不能按挂载那一刻的位置现算）。
+    await installSettleProbe(page)
+    const openSince = await page.evaluate(() => performance.now())
+    await openSession(page, 'varied')
+    await page.locator('[data-turn-id]').first().waitFor({ timeout: 25_000 })
+    await page.waitForTimeout(1700)
+    const tailFrames = await tailButtonFrames(page, { since: openSince, holdMs: 1500 })
+    if (tailFrames.tight < 5) {
+      problems.push(`打开会话后 1.5 秒里贴底的帧太少（${tailFrames.tight}/${tailFrames.frames}），测不到「回到底部」的显示量`)
+    }
+    for (const frame of tailFrames.shownAtEnd) {
+      problems.push(
+        `打开会话后 ${frame.t}ms 时已贴底（距底 ${frame.dist}px），但「回到底部」可见（opacity ${frame.jump?.op}，pointer-events ${frame.jump?.pe}，挂载 ${frame.rows} 行，scrollHeight ${frame.height} / clientHeight ${frame.client}）`,
+      )
+    }
+    console.log(`[CAL-OPEN] 打开会话：${tailFrames.frames} 帧，贴底 ${tailFrames.tight} 帧（最近 ${tailFrames.minDist}px，首次贴底 ${tailFrames.firstTightAt}ms），按钮可见 ${tailFrames.shownAtEnd.length} 帧`)
+    // 300 轮的会话：打开后贴底要跨很多帧才稳定（窗口就在最末端，距底因为远端的估计高度仍然很大）。
+    // 这段时间里按钮同样不能出现在界面上。
+    await resetSettle(page)
+    const hugeSince = await page.evaluate(() => performance.now())
+    await openSession(page, 'varied-huge')
+    await page.locator('[data-turn-id]').first().waitFor({ timeout: 25_000 })
+    await page.waitForTimeout(1700)
+    const hugeFrames = await tailButtonFrames(page, { since: hugeSince, holdMs: 1500 })
+    if (hugeFrames.frames < 5) problems.push(`打开 300 轮的会话后只采到 ${hugeFrames.frames} 帧，测不到「回到底部」的显示量`)
+    for (const frame of hugeFrames.shownAtEnd) {
+      problems.push(
+        `打开 300 轮的会话后 ${frame.t}ms 时「回到底部」可见（距底 ${frame.dist}px，挂载 ${frame.rows} 行，scrollHeight ${frame.height} / clientHeight ${frame.client}）`,
+      )
+    }
+    const hugeShown = await page.evaluate(() => {
+      const jump = document.querySelector('.chat-jump')
+      if (!jump) return null
+      const style = getComputedStyle(jump)
+      return { op: Number(style.opacity), pe: style.pointerEvents, dist: Math.round(document.querySelector('.chat-scroll').scrollHeight - document.querySelector('.chat-scroll').scrollTop - document.querySelector('.chat-scroll').clientHeight) }
+    })
+    if (hugeShown && hugeShown.op > 0.5 && hugeShown.pe !== 'none') {
+      problems.push(`打开 300 轮的会话 1.7 秒后「回到底部」仍可见（距底 ${hugeShown.dist}px）——窗口就在最末端，不该显示`)
+    }
+    console.log(`[CAL-OPEN] 打开 300 轮的会话：${hugeFrames.frames} 帧，最近距底 ${hugeFrames.minDist}px，按钮可见 ${hugeFrames.shownAtEnd.length} 帧，1.7 秒后 ${JSON.stringify(hugeShown)}`)
+
+    // 从线尾跳到未加载的第 1 轮（工具段并成一行的 32 轮会话，形态按真实会话）：落定那一刻不额外
+    // 等待，三处当前轮就是第 1 轮、窗口不在线尾时「回到底部」可见、视口底部被已渲染的行盖满；
+    // 之后 1.5 秒内逐帧一直成立。打开就停在线尾时按钮不显示；点「回到底部」回到线尾后也不显示。
+    await installSettleProbe(page)
+    await openJumpSession(page, openSession, 'jump-tools', 32)
+    await checkTailButtonHidden(page, '工具段会话打开时（停在线尾）', problems)
+    assert.equal(
+      await page.locator('[data-message-id="jt1u"]').count(),
+      0,
+      '工具段会话的第 1 轮已经加载，测不到从线尾跳到未加载的轮（首屏快照不该包含它）',
+    )
+    await resetSettle(page, { targetId: 'jt1u' })
+    const toolSince = await page.evaluate(() => performance.now())
+    await page.mouse.move(8, 8)
+    await page.waitForTimeout(200)
+    await page.locator('.turn-hit').focus()
+    await page.keyboard.press('Home')
+    await page.locator('[data-turn-id="jt1u"]').waitFor({ state: 'attached', timeout: 25_000 })
+    await checkSettle(page, {
+      since: toolSince,
+      turn: 1,
+      total: 32,
+      targetId: 'jt1u',
+      label: '工具段会话从线尾跳到第 1 轮',
+      problems,
+    })
+    // 点界面的「回到底部」：回到线尾后按钮不显示。
+    const backButton = page.getByRole('button', { name: '回到底部' }).first()
+    if (!(await backButton.count())) problems.push('工具段会话：界面上没有「回到底部」按钮')
+    else {
+      await resetSettle(page)
+      await backButton.click()
+      await waitQuiet(page)
+      await page.waitForTimeout(400)
+      await checkTailButtonHidden(page, '工具段会话点「回到底部」后', problems)
+    }
     assert.equal(problems.length, 0, `未加载的跳转不满足 CONV-32：\n- ${problems.join('\n- ')}`)
   })
 
