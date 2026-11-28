@@ -228,7 +228,10 @@ export function useRightPanelData() {
       agents: agentCount > 0,
       graph: turnCount > 0,
       usage: usageHasData,
-      context: !contextData.noData,
+      // 上下文长度未知的模型没有上下文数据，会话信息仍要显示「未知」（MODEL-23）；能力接口返回后再判断。
+      context:
+        !contextData.noData ||
+        (!!summary && contextData.limitsSettled && contextData.contextLimit === undefined),
       changes: fileChanges.length > 0,
       memory: memoryHasData,
       wiki: wikiHasData,
@@ -241,6 +244,9 @@ export function useRightPanelData() {
       turnCount,
       usageHasData,
       contextData.noData,
+      contextData.limitsSettled,
+      contextData.contextLimit,
+      summary,
       fileChanges.length,
       memoryHasData,
       wikiHasData,

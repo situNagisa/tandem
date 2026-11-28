@@ -79,6 +79,8 @@ export function useContextBreakdown() {
   const [contextLimit, setContextLimit] = useState<
     { contextWindow: number; source: 'group' | 'official' } | undefined
   >(undefined)
+  // 能力接口返回（成功或失败）之前不把「没有上下文长度」当成未知：右栏上下文卡据此决定是否显示。
+  const [limitsSettled, setLimitsSettled] = useState(false)
   const messageCount = messages?.length ?? 0
   const turns = turnMarks?.length ?? 0
   const cacheKey = hostId && sessionId ? `${hostId}:${sessionId}` : ''
@@ -89,6 +91,7 @@ export function useContextBreakdown() {
   useEffect(() => {
     setOutputLimit(undefined)
     setContextLimit(undefined)
+    setLimitsSettled(false)
     if (!hostId || !profileId || !model || model === 'auto') {
       return
     }
@@ -109,9 +112,11 @@ export function useContextBreakdown() {
             ? { contextWindow: info.contextWindow, source: info.contextWindowSource }
             : undefined,
         )
+        setLimitsSettled(true)
       })
       .catch(() => {
         // 能力接口不可用时不记录上限，卡片显示「未知」
+        if (!cancelled) setLimitsSettled(true)
       })
     return () => {
       cancelled = true
@@ -166,6 +171,7 @@ export function useContextBreakdown() {
     turns,
     outputLimit,
     contextLimit,
+    limitsSettled,
   }
 }
 
