@@ -1028,18 +1028,23 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     ...extra,
   })
 
-  const longMessages = []
-  for (let n = 1; n <= 40; n++) {
-    longMessages.push(message(`u${n}`, 'user', `第 ${n} 轮：检查文件`))
-    longMessages.push(
-      message(`a${n}`, 'assistant', `第 ${n} 轮的结果：一切正常。`, {
-        model: 'mock-1',
-        usage: { inputTokens: 100 + n, outputTokens: 20 + n, costUsd: 0.001 * n },
-        durationMs: 12_300,
-        ttftMs: 800,
-      }),
-    )
+  /** 40 轮编号对话：共享的 long 与只读的 turns-long 共用同一份形状，用户/助手 id 前缀不同。 */
+  const numberedTurns = (userPrefix, assistantPrefix) => {
+    const list = []
+    for (let n = 1; n <= 40; n++) {
+      list.push(message(`${userPrefix}${n}`, 'user', `第 ${n} 轮：检查文件`))
+      list.push(
+        message(`${assistantPrefix}${n}`, 'assistant', `第 ${n} 轮的结果：一切正常。`, {
+          model: 'mock-1',
+          usage: { inputTokens: 100 + n, outputTokens: 20 + n, costUsd: 0.001 * n },
+          durationMs: 12_300,
+          ttftMs: 800,
+        }),
+      )
+    }
+    return list
   }
+  const longMessages = numberedTurns('u', 'a')
 
   // 分页回归：320 轮 / 640 条消息，首屏应只下发最近 200 条。
   const hugeMessages = []
@@ -1224,6 +1229,9 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
 
   const sessions = [
     mk('long', '回归长会话', longMessages),
+    // 轮与线的验收用例专用只读长会话：long 是整轮回归共用的，会被别的用例发消息；
+    // 这里用同样形状的 40 轮、另一套消息 id（tl1…tl40 / tla1…tla40），断言不依赖共享会话。
+    mk('turns-long', '轮与线的只读长会话', numberedTurns('tl', 'tla')),
     // 侧栏「固定项目 / 最近项目」分组：第二个项目用于验证固定后跨组移动。
     mk('otherproj', '另一个项目会话', [
       message('op1', 'user', '看看另一个项目'),
