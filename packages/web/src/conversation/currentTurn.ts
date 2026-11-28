@@ -100,10 +100,10 @@ export function useCurrentTurnTracking(options: {
       frame = 0
       const store = useTurnNav.getState()
       const distance = root.scrollHeight - root.scrollTop - root.clientHeight
-      // 贴到线尾的最底才是最后一轮；窗口后面还有内容时窗口末端不算到底（CONV-27）。
+      // 刚跳转完当前轮是跳转目标，直到用户自己滚动（滚轮 / 触摸 / 拖滚动条 / 滚动键由下面的
+      // 监听放开，「回到底部」由它的入口放开，新的一次跳转直接把目标换成新的）。
+      if (store.progress[scopeKey]?.sticky) return
       const atBottom = atTail && distance < 40
-      // 跳转目标一直算当前轮，直到用户移动视图；「回到底部」把视图带到线尾也算移动。
-      if (store.progress[scopeKey]?.sticky && !atBottom) return
       const no = currentTurnNo({
         topTurnNo: topTurnNoAt(root, turnNoById, leadingTurnNo),
         total: turns.length,

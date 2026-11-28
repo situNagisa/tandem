@@ -361,6 +361,7 @@ export function ChatView() {
               backToBottom({
                 scroll,
                 hasLater: windowHasLater,
+                key: hostId && sessionId ? `${hostId}:${sessionId}` : '',
                 tail: () =>
                   hostId && sessionId
                     ? useAppStore.getState().jumpWindowTail({ hostId, sessionId })

@@ -66,6 +66,8 @@ export function TurnRail({
   turns: turnsProp,
   firstMessageTurnId,
   conversationKey,
+  hasEarlier,
+  hasLater,
   readOnly = false,
   alwaysActive = false,
 }: {
@@ -80,6 +82,9 @@ export function TurnRail({
   firstMessageTurnId?: string
   /** 轮次导航状态的键；缺省按当前会话视图。 */
   conversationKey?: string
+  /** 只读视图挂载的窗口两端（与消息列表同一个本地窗口）。 */
+  hasEarlier?: boolean
+  hasLater?: boolean
   /** 只读：不提供固定/取消固定（外部会话原文件不能改）。 */
   readOnly?: boolean
   /** 当前页面不是活动会话（如外部会话页）时也让 Alt+↑/↓ 生效。 */
@@ -93,6 +98,8 @@ export function TurnRail({
           turns: turnsProp,
           ...(firstMessageTurnId ? { firstMessageTurnId } : {}),
           ...(conversationKey ? { key: conversationKey } : {}),
+          ...(hasEarlier !== undefined ? { hasEarlier } : {}),
+          ...(hasLater !== undefined ? { hasLater } : {}),
         }
       : conversationKey
         ? { key: conversationKey }
