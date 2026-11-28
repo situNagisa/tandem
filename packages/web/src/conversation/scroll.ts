@@ -216,11 +216,7 @@ class ScrollImpl extends ScrollCore implements ConversationScroll, ScrollInputHo
   }
 
   private updateButton(): void {
-    if (!this.box) return
-    const shown = this.showFollowButton()
-    if (shown === this.buttonShown) return
-    this.buttonShown = shown
-    this.notify()
+    this.refreshFollowButton()
   }
 
   protected override tick = (now: number): void => {
