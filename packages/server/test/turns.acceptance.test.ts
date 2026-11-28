@@ -312,9 +312,7 @@ function requireTurns(session: Session, label = ''): SessionTurnMark[] {
 function seed(env: Env, messages: Message[]): void {
   const rec = env.host.getSession(env.sessionId);
   assert.ok(rec, '会话不存在');
-  rec!.messages = messages;
-  env.host.store.markDirty(env.sessionId, true);
-  env.host.store.saveNow(env.sessionId);
+  env.host.replaceLine(rec!, messages);
 }
 
 function threeTurns(head: string): Message[] {

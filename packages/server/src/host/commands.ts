@@ -34,14 +34,11 @@ export function setSkillState(host: Host, disabled: string[], cwd: string): Skil
 export async function handleCommand(host: Host, rec: SessionRecord, cmd: ParsedCommand): Promise<boolean> {
   switch (cmd.name) {
     case 'clear': {
-      rec.messages = [];
       delete rec.plan;
       const clearedRt = host.runtimes.get(rec.id);
       if (clearedRt) clearedRt.sessionStartDone = false;
-      host.store.markDirty(rec.id, true);
       host.setStatus(rec, 'idle');
-      host.broadcastSummary(rec);
-      host.broadcastSnapshot(rec);
+      host.replaceLine(rec, []);
       return true;
     }
     case 'compact': {

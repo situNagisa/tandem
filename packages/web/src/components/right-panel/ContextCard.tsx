@@ -75,6 +75,7 @@ export function ContextCard({ data }: { data: ContextBreakdownData }) {
           return (
             <div
               key={part.kind}
+              data-context-part={part.kind}
               className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4"
             >
               <span
