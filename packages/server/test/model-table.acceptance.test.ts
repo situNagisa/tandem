@@ -31,7 +31,7 @@ import type {
 } from '@tandem/protocol';
 import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
-import { loadModelPrices, modelPriceTable, updateVendorConfig } from '../src/model/index.js';
+import { defaultVendors, loadModelPrices, modelPriceTable, updateVendorConfig } from '../src/model/index.js';
 import { createApp } from '../src/server.js';
 
 type FixtureVendor = ModelPriceVendor & { updatedAt: string };
@@ -567,6 +567,71 @@ test('[MODEL-21] 数据文件不是合法 JSON 或格式版本不符：原文件
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  }
+});
+
+test('[MODEL-21] 上一格式版本的数据文件（模型条目没有上下文长度）：改名保留、按内置快照重建，快照里有上下文长度的模型带 contextWindow', async () => {
+  const home = tempDir('previous-version');
+  const previousVersion = MODEL_PRICE_TABLE_VERSION - 1;
+  try {
+    const file = path.join(home, 'model-prices.json');
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: previousVersion,
+        vendors: [
+          {
+            id: 'old-vendor',
+            label: '旧厂商',
+            source: 'https://example.test/old',
+            updatedAt: '2026-11-20',
+            rules: [{ type: 'json', url: 'https://example.test/old', path: 'models' }],
+            models: [{ model: 'old-model', input: 1, output: 2 }],
+          },
+        ],
+      }),
+    );
+    loadModelPrices(home);
+
+    const renamed = readdirSync(home).filter((name) => name !== 'model-prices.json');
+    const backup = renamed.find(
+      (name) => name.startsWith(`model-prices.v${previousVersion}-`) && name.endsWith('.json'),
+    );
+    assert.ok(backup, `上一格式版本的原文件没有被改名保留：${JSON.stringify(renamed)}`);
+
+    const table = modelPriceTable();
+    assert.equal(
+      table.version,
+      MODEL_PRICE_TABLE_VERSION,
+      '重建后的表版本号不是 MODEL_PRICE_TABLE_VERSION',
+    );
+    assert.ok(
+      String(table.notice ?? '').includes(backup!) && String(table.notice ?? '').includes('格式版本'),
+      `notice 没有写明格式版本不符与原文件的新名字：${table.notice}`,
+    );
+    assert.equal(
+      table.vendors.some((item) => item.id === 'old-vendor'),
+      false,
+      '重建后的表里还有旧文件的厂商',
+    );
+
+    const snapshotVendor = defaultVendors().find((item) => item.id === 'anthropic');
+    assert.ok(snapshotVendor, '内置快照里没有 Anthropic');
+    const sample = snapshotVendor.models.find(
+      (entry) => typeof entry.contextWindow === 'number' && entry.contextWindow > 0,
+    );
+    assert.ok(sample, '内置快照的 Anthropic 里没有带上下文长度的模型');
+    const rebuilt = table.vendors
+      .find((item) => item.id === 'anthropic')
+      ?.models.find((entry) => entry.model === sample.model);
+    assert.ok(rebuilt, `重建后的表里没有快照里的模型 ${sample.model}`);
+    assert.ok(
+      Number.isInteger(rebuilt.contextWindow) && (rebuilt.contextWindow as number) > 0,
+      `重建后的 ${sample.model} 没有带上下文长度：${rebuilt.contextWindow}`,
+    );
+    assert.equal(rebuilt.contextWindow, sample.contextWindow, `${sample.model} 的上下文长度与快照不一致`);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 
