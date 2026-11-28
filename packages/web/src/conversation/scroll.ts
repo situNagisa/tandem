@@ -33,6 +33,7 @@ class ScrollImpl extends ScrollCore implements ConversationScroll, ScrollInputHo
       setState: (kind) => this.setState({ kind }),
       schedule: () => this.schedule(),
       atTail: () => this.tail,
+      updateButton: () => this.updateButton(),
     }
     this.followRun = new ScrollFollow(followHost)
     const jumpHost: JumpHost = {
