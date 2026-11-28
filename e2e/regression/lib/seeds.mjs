@@ -2147,6 +2147,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     ),
   )
   // 最后一轮比视口还高：点会话图上它的节点，开始那一轮的开头要停在顶部。
+  // 与 line-tree-fork 一样带上原线到分叉点的那三轮（同 id），否则重建这条线时缺历史。
   const tallTurnBody = (prefix) =>
     Array.from(
       { length: 40 },
@@ -2157,6 +2158,9 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       'line-tree-tall',
       '分叉：高过一屏的最后一轮',
       [
+        treeOlder[0],
+        treeOlder[1],
+        treeOlder[2],
         message('ltt1u', 'user', '高轮第一轮：先看数据', { createdAt: createdAt + 550_000 }),
         message('ltt1a', 'assistant', treeTall('高轮第一轮结果'), { model: 'mock-1', createdAt: createdAt + 551_000 }),
         message('ltt2u', 'user', '高轮第二轮：把清单逐条补齐', { createdAt: createdAt + 552_000 }),

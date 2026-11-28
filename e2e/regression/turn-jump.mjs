@@ -46,7 +46,7 @@ async function openJumpSession(page, openSession, id, total, { settle = 700 } = 
 /** 插桩：程序写 scrollTop、滚轮、pointerdown、每帧位置与视口内的轮。只装一次。 */
 async function installProbe(page, name, options = {}) {
   await page.evaluate(
-    ({ name, watchIds, collectTurns }) => {
+    ({ name, watchIds, collectTurns, trackRows }) => {
       const probes = (window.__jumpProbes = window.__jumpProbes ?? [])
       let probe = probes.find((item) => item.name === name)
       if (!probe) {
@@ -66,6 +66,8 @@ async function installProbe(page, name, options = {}) {
       const isChat = (el) => !!el && el.classList && el.classList.contains('chat-scroll')
       const pushWrite = (kind, el, value) => {
         const t = performance.now()
+        // 第一次写入之后才开始量途中画面（4a/4b 很重，不能压在点击到首次写入这一段上）。
+        for (const item of window.__jumpProbes) item.trackUntil = t + 1500
         for (const item of window.__jumpProbes) item.writes.push({ t, kind, value: value ?? null, top: el ? el.scrollTop : null })
       }
       const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
@@ -115,6 +117,13 @@ async function installProbe(page, name, options = {}) {
         },
         { capture: true, passive: true },
       )
+      const rowKey = (el) => {
+        if (!el.__rowKey) {
+          window.__jumpRowKey = (window.__jumpRowKey ?? 0) + 1
+          el.__rowKey = window.__jumpRowKey
+        }
+        return el.__rowKey
+      }
       const tick = () => {
         requestAnimationFrame(tick)
         // 采样放到本帧画完之后的任务里（rAF 里排一个 setTimeout(0)，它在渲染步骤之后执行）：
@@ -136,30 +145,62 @@ async function installProbe(page, name, options = {}) {
             let first = null
             let unrendered = 0
             let intersecting = 0
+            let placeholder = 0
             const skipped = []
+            const seq = []
             for (const row of rows) {
               const r = row.getBoundingClientRect()
               if (!(r.height > 0 && r.bottom > b.top + 1 && r.top < b.bottom - 1)) continue
               frame.visibleRows += 1
+              if (!first) first = row
+              if (probe.trackRows && probe.trackUntil && t <= probe.trackUntil) seq.push({ k: rowKey(row), top: r.top - b.top })
               // 贴边进来的行这一帧可能还没排版（content-visibility: auto 要按相交判相关），
               // 只要求完全落在视口里的行已渲染。
               if (!(r.top >= b.top + 8 && r.bottom <= b.bottom - 8)) continue
               intersecting += 1
+              if (!probe.trackRows || !(probe.trackUntil && t <= probe.trackUntil)) continue
               const inner = row.firstElementChild
               if (inner && typeof inner.checkVisibility === 'function' && !inner.checkVisibility({ contentVisibilityAuto: true })) {
                 unrendered += 1
+                // 占位：被跳过、高度等于估计值（contain-intrinsic-size，缺省 96px）的行。
+                // 96px 是虚拟列表给没排版的行用的估计高度（样式里读不到时按它比，±1）。
+                const raw = getComputedStyle(inner).containIntrinsicSize || getComputedStyle(row).containIntrinsicSize || ''
+                const estimate = Number((raw.match(/(\d+(?:\.\d+)?)px/) ?? [])[1] ?? 96)
+                const isPlaceholder = Math.abs(r.height - estimate) <= 1
+                if (isPlaceholder) placeholder += 1
                 if (skipped.length < 3) {
                   skipped.push({
                     top: Math.round(r.top - b.top),
                     height: Math.round(r.height),
+                    estimate: Math.round(estimate),
+                    placeholder: isPlaceholder,
                     id: row.dataset.messageId ?? null,
-                    route: row.hasAttribute('data-route-plan') || row.hasAttribute('data-route-notice'),
                   })
                 }
               }
             }
             frame.intersecting = intersecting
             frame.unrendered = unrendered
+            frame.placeholder = placeholder
+            // 4b：相邻两帧里都在视口内、且两帧里都相邻的两行，间距变化（行高变化）的极值。
+            if (probe.prevSeq) {
+              const prevIndex = new Map(probe.prevSeq.map((item, i) => [item.k, i]))
+              for (let i = 1; i < seq.length; i++) {
+                const a = seq[i - 1]
+                const c = seq[i]
+                const ia = prevIndex.get(a.k)
+                const ic = prevIndex.get(c.k)
+                if (ia === undefined || ic === undefined || ic !== ia + 1) continue
+                const before = probe.prevSeq[ic].top - probe.prevSeq[ia].top
+                const after = c.top - a.top
+                const jump = Math.abs(after - before)
+                if (jump > (probe.gapWorst ?? 0)) {
+                  probe.gapWorst = jump
+                  probe.gapAt = { t, jump: Math.round(jump), from: Math.round(before), to: Math.round(after), top: Math.round(a.top) }
+                }
+              }
+            }
+            probe.prevSeq = seq
             if (unrendered > 0) frame.skipped = skipped
             if (first) {
               frame.firstId = first.dataset.messageId
@@ -210,13 +251,13 @@ async function installProbe(page, name, options = {}) {
         }
       }
     },
-    { name, watchIds: options.watchIds ?? [], collectTurns: options.collectTurns ?? false },
+    { name, watchIds: options.watchIds ?? [], collectTurns: options.collectTurns ?? false, trackRows: options.trackRows ?? false },
   )
 }
 
 async function resetProbe(page, name, options = {}) {
   await page.evaluate(
-    ({ name, watchIds, collectTurns }) => {
+    ({ name, watchIds, collectTurns, trackRows }) => {
       const probe = (window.__jumpProbes ?? []).find((item) => item.name === name)
       if (!probe) throw new Error(`probe ${name} 未安装`)
       probe.writes = []
@@ -227,8 +268,13 @@ async function resetProbe(page, name, options = {}) {
       probe.longtasks = []
       probe.watchIds = watchIds ?? []
       probe.collectTurns = !!collectTurns
+      probe.trackRows = !!trackRows
+      probe.prevSeq = null
+      probe.gapWorst = 0
+      probe.gapAt = null
+      probe.trackUntil = 0
     },
-    { name, watchIds: options.watchIds ?? [], collectTurns: options.collectTurns ?? false },
+    { name, watchIds: options.watchIds ?? [], collectTurns: options.collectTurns ?? false, trackRows: options.trackRows ?? false },
   )
 }
 
@@ -511,6 +557,7 @@ async function flightStats(page, name, finalOffset) {
         top: frame.top,
         offset: frame.offsets && frame.offsets[id] !== undefined ? frame.offsets[id] : null,
         unrendered: frame.unrendered ?? 0,
+        placeholder: frame.placeholder ?? 0,
         intersecting: frame.intersecting ?? 0,
       }))
       const known = series.filter((item) => item.offset !== null)
@@ -541,6 +588,13 @@ async function flightStats(page, name, finalOffset) {
         violation,
         worstDistance: distances.length ? Math.round(Math.max(...distances)) : null,
         unrenderedWorst: series.reduce((max, item) => Math.max(max, item.unrendered), 0),
+        placeholderWorst: series.reduce((max, item) => Math.max(max, item.placeholder ?? 0), 0),
+        placeholderAt: (() => {
+          const frame = series.find((item) => (item.placeholder ?? 0) > 0)
+          return frame ? { t: frame.t, rows: frame.placeholder } : null
+        })(),
+        gapWorst: probe.gapWorst ?? 0,
+        gapAt: probe.gapAt ?? null,
         skippedFirst: (flight.find((frame) => (frame.unrendered ?? 0) > 0) ?? {}).skipped ?? [],
         tailGapJump: (() => {
           const gaps = flight.map((frame) => frame.tailGap).filter((value) => typeof value === 'number')
@@ -598,7 +652,8 @@ async function anchorStats(page, name, fromT) {
         const wheelBetween = wheels.some((wheel) => wheel.t > a.t && wheel.t <= b.t + 0.5)
         // 滚轮自己的位移可能晚一帧才提交：最近 3 帧内有过滚轮的帧也不算“没有滚轮输入”。
         const back = frames[Math.max(0, i - 3)]
-        const wheelRecent = wheels.some((wheel) => wheel.t > back.t && wheel.t <= b.t + 0.5)
+        const from = Math.max(back.t, b.t - 50)
+        const wheelRecent = wheels.some((wheel) => wheel.t > from && wheel.t <= b.t + 0.5)
         if (wheelBetween || wheelRecent) {
           wheelPaused += 1
           continue
@@ -759,12 +814,19 @@ function checkFlight(label, flight, far, problems, approach = null) {
       `${label}：最后一段从反方向进入（${approach < 0 ? '去更早的轮，应从落点上方落下' : '去更晚的轮，应从落点下方升起'}，目标第一次出现在落点${flight.approach < 0 ? '上方' : '下方'}），前 8 帧的距离 ${list}`,
     )
   }
-  if (flight.unrenderedWorst > 0) {
+  // 4a：视口里不能有按估计高度占着位、还没渲染的行。
+  if (flight.placeholderWorst > 0) {
     problems.push(
-      `${label}：${flight.unrenderedFrames} 帧里有与视口相交但还没渲染的消息行（最多 ${flight.unrenderedWorst} 行，第一次在 ${JSON.stringify(flight.unrenderedAt)}；被跳过的行 ${JSON.stringify(flight.skippedFirst)}）`,
+      `${label}：途中视口里有 ${flight.placeholderWorst} 行按估计高度占位、还没渲染（第一次在 ${JSON.stringify(flight.placeholderAt)}；被跳过的行 ${JSON.stringify(flight.skippedFirst)}）`,
     )
   }
-  console.log(`[CAL-FLIGHT] ${label}：目标与后第二行的距离途中最大突变 ${flight.tailGapJump}px（仅记录）`)
+  // 4b：途中的相邻两帧里，都在视口内且都相邻的两行，间距不能突变。
+  if (flight.gapWorst > 2) {
+    problems.push(`${label}：途中视口里相邻两行的间距突变 ${flight.gapWorst}px：${JSON.stringify(flight.gapAt)}`)
+  }
+  console.log(
+    `[CAL-FLIGHT] ${label}：占位行最多 ${flight.placeholderWorst}，相邻行间距最大突变 ${flight.gapWorst}px，未渲染行最多 ${flight.unrenderedWorst}，被跳过的行 ${JSON.stringify(flight.skippedFirst)}（仅记录）`,
+  )
 }
 
 export function register(checks, ctx) {
@@ -946,7 +1008,7 @@ export function register(checks, ctx) {
 
     // 远处的居中目标：同一条搜索入口，跳到第 19 轮第一步那条消息（目标从没渲染过，上方一屏半以内
     // 有第 18 轮一千多像素高的回答行）。途中画面按目标在画面上的位置断言。
-    await resetProbe(page, '__j29', { watchIds: ['v19a1'] })
+    await resetProbe(page, '__j29', { watchIds: ['v19a1'], trackRows: true })
     await page.keyboard.press('Control+k')
     const farInput = page.getByRole('textbox', { name: '搜索会话、命令与设置' })
     await farInput.waitFor({ state: 'visible', timeout: 8_000 })
@@ -1019,7 +1081,7 @@ export function register(checks, ctx) {
             await clickRailTurn(page, turnNo(scenario.via))
             await landedTurn(page, '__j30', scenario.via)
           }
-          await resetProbe(page, '__j30', { watchIds: [scenario.id] })
+          await resetProbe(page, '__j30', { watchIds: [scenario.id], trackRows: true })
           await clickRailTurn(page, turnNo(scenario.id))
           const landed = await landedTurn(page, '__j30', scenario.id)
           const stats = await jumpStats(page, '__j30')
@@ -1043,24 +1105,27 @@ export function register(checks, ctx) {
         if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {})
       }
       if (results.length === 0) continue
-      // 计时类取三次里最好的一次。
-      const best = (key) => Math.min(...results.map((item) => item[key]))
+      // 计时类取三次的中位数：冷页第一跳每次重建页面，单次波动大。
+      const med = (key) => {
+        const values = results.map((item) => item[key]).sort((a, b) => a - b)
+        return values[Math.floor(values.length / 2)]
+      }
       const numbers = results
         .map((item, index) => `第${index + 1}次 首次写入 ${item.clickToWrite.toFixed(1)}ms（起于${item.clickKind}）/ 最长任务 ${item.longestTask.toFixed(0)}ms / 总时长 ${item.duration.toFixed(0)}ms`)
         .join('，')
       // 输入处理不超过 50ms 才能在 100ms 内给出可见反馈（4 倍节流按 4 倍）。
       const writeLimit = scenario.throttle === 1 ? 50 : 200
-      if (best('clickToWrite') > writeLimit) {
+      if (med('clickToWrite') > writeLimit) {
         problems.push(`${scenario.label}${suffix}：第一次程序写 scrollTop 距它之前最近的输入事件超过 ${writeLimit}ms：${numbers}`)
       }
       if (scenario.throttle === 1) {
-        if (best('longestTask') >= 50) {
+        if (med('longestTask') >= 50) {
           problems.push(`${scenario.label}${suffix}：跳转期间主线程有 ≥50ms 的任务：${numbers}`)
         }
-        if (best('duration') > 400) {
+        if (med('duration') > 400) {
           problems.push(`${scenario.label}${suffix}：从点击到最后一次写 scrollTop 超过 400ms：${numbers}`)
         }
-      } else if (best('longestTask') > 200) {
+      } else if (med('longestTask') > 200) {
         problems.push(`${scenario.label}${suffix}：跳转期间主线程最长任务超过 200ms：${numbers}`)
       }
     }
@@ -1159,7 +1224,7 @@ export function register(checks, ctx) {
             0,
             `${target} 已经加载，无法再测未加载的跳转${index === 0 ? '（首屏快照不应包含早期轮）' : ''}`,
           )
-          await resetProbe(page, '__j32', { watchIds: [target] })
+          await resetProbe(page, '__j32', { watchIds: [target], trackRows: true })
           await clickRailTurn(page, turnNo(target))
           const landed = await landedTurn(page, '__j32', target)
           const stats = await jumpStats(page, '__j32')
@@ -1208,7 +1273,8 @@ export function register(checks, ctx) {
     const fastNumbers = numbersOf(fast)
     // 帧间隔不作断言（无头浏览器的软件光栅会算进去），只记录；时长按契约 ≤600ms。
     console.log(`[CAL32] 未加载的轮（不节流）：${fastNumbers}`)
-    if (Math.min(...fast.map((item) => item.stats.duration)) > 600) {
+    const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
+    if (median(fast.map((item) => item.stats.duration)) > 600) {
       problems.push(`未加载的轮：从 pointerdown 到停住三次都超过 600ms：${fastNumbers}`)
     }
 

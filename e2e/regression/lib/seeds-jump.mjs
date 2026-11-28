@@ -123,6 +123,8 @@ function thinking(n, tag) {
 }
 
 export function jumpSessions({ message, mk }) {
+  // 带路由说明行的轮：远跳（第 8、20 轮）、居中（第 19 轮）、近跳（第 25 轮）与未加载（第 120、200 轮）的目标轮。
+  const ROUTE_NOTICE_TURNS = new Set([8, 19, 20, 25, 120, 200])
   const searchPhrase = '跳转定位短语'
   const farSearchPhrase = '远处的定位短语'
   const big = (n) => n >= 17
@@ -137,6 +139,18 @@ export function jumpSessions({ message, mk }) {
       userExtra.content = [{ type: 'text', text: `${userText}\n${lines}` }]
     }
     const out = [message(`v${n}u`, 'user', userText, userExtra)]
+    // 轮开头后的路由说明行：单独一条通知消息（`notice`），在界面上画成没有 `data-message-id`
+    // 的 `.msg-row`（RoutePlanLine），按估计高度先占位、真正排版约 20px。
+    if (ROUTE_NOTICE_TURNS.has(n)) {
+      out.push({
+        id: `v${n}notice`,
+        role: 'assistant',
+        notice: true,
+        createdAt: out[0].createdAt + 0.5,
+        routePlan: { mode: 'native', reason: '不需要派子代理', domain: 'general', specialist: false },
+        content: [{ type: 'text', text: '单代理（理由：不需要派子代理）' }],
+      })
+    }
 
     const tools = [
       { name: 'Bash', input: { command: `npm test -- --run feature-${n}` } },
@@ -154,14 +168,7 @@ export function jumpSessions({ message, mk }) {
         t === 2
           ? [text, '', inlineDense(n, 5), '', fence('ts', tsLines(n + 5, 18)), '', inlineDense(n, 6), '', fence('bash', shLines(n, 12)), '', fence('ts', tsLines(n + 7, 10))].join('\n')
           : text
-      // 每轮开头后面一条路由说明行：真实会话里是「单代理（理由：…）」，它没有 data-message-id，
-      // 由组件按估计高度先占位，渲染成实际高度（约 20px）时不能把视口里的内容顶走。
-      out.push(
-        message(`v${n}a${t}`, 'assistant', stepText, {
-          model: 'mock-1',
-          routePlan: { mode: 'native', reason: '一眼机械的构建任务，单个代理直做', domain: 'general', specialist: false },
-        }),
-      )
+      out.push(message(`v${n}a${t}`, 'assistant', stepText, { model: 'mock-1' }))
       out.push(
         message(`v${n}t${t}`, 'assistant', '', {
           model: 'mock-1',
@@ -196,12 +203,12 @@ export function jumpSessions({ message, mk }) {
     ].join('\n')
     // 搜索用例（CONV-29）要两条短消息做居中目标：最后一轮（近）与第 19 轮（远，
     // 上方一屏半以内有第 18 轮那种一千多像素高的回答行）。
-    if (n === 25) {
-      out[1] = message(`v${n}a1`, 'assistant', `${searchPhrase}：第 ${n} 轮第一步的命令与结果都在下面。`, { model: 'mock-1' })
+    const replaceA1 = (text) => {
+      const index = out.findIndex((item) => item.id === `v${n}a1`)
+      if (index >= 0) out[index] = message(`v${n}a1`, 'assistant', text, { model: 'mock-1' })
     }
-    if (n === 19) {
-      out[1] = message(`v${n}a1`, 'assistant', `${farSearchPhrase}：第 ${n} 轮第一步的命令与结果都在下面。`, { model: 'mock-1' })
-    }
+    if (n === 25) replaceA1(`${searchPhrase}：第 ${n} 轮第一步的命令与结果都在下面。`)
+    if (n === 19) replaceA1(`${farSearchPhrase}：第 ${n} 轮第一步的命令与结果都在下面。`)
     out.push(message(`v${n}a`, 'assistant', answer, { model: 'mock-1' }))
     return out
   }

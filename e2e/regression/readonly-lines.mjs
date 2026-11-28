@@ -120,6 +120,15 @@ async function ensureGraph(page) {
       .click({ timeout: 1000 })
       .catch(() => {})
     const toggle = page.getByRole('button', { name: '切换信息面板' }).first()
+    if (!(await toggle.count())) {
+      // 页面没起来时没有任何按钮：把当前状态打出来，省得以后只看到定位超时。
+      const diag = await page.evaluate(() => ({
+        hash: window.location.hash,
+        turnRows: document.querySelectorAll('[data-turn-id]').length,
+        buttons: [...document.querySelectorAll('button')].length,
+      }))
+      throw new Error(`顶栏没有「切换信息面板」按钮：${JSON.stringify(diag)}`)
+    }
     await toggle.click({ timeout: 5000 }).catch(() => toggle.click({ force: true }))
   }
   await page.locator('[data-group="graph"] [data-graph-turn-id]').first().waitFor({ timeout: 15_000 })
@@ -507,8 +516,8 @@ export function register(checks, ctx) {
     await page.locator('[aria-label="消息输入框"]').waitFor({ timeout: 25_000 })
     await ensureGraph(page)
     const tallTurns = await turnsOf(base, token, 'line-tree-tall')
-    assert.equal(tallTurns.length, 2, `高轮会话的轮数不是 2（${tallTurns.length}）`)
-    const tallTarget = tallTurns[1].messageId
+    assert.ok(tallTurns.length >= 3, `高轮会话的轮数太少（${tallTurns.length}）`)
+    const tallTarget = tallTurns[tallTurns.length - 1].messageId
     if (!(await clickGraph(page, tallTarget, '点高轮会话的节点', problems))) {
       assert.equal(problems.length, 0, `点会话图节点失败：\n- ${problems.join('\n- ')}`)
     }
@@ -516,12 +525,20 @@ export function register(checks, ctx) {
     await page.locator(`[data-turn-id="${tallTarget}"]`).waitFor({ state: 'attached', timeout: 20_000 })
     await page.waitForTimeout(600)
     const tallState = await landing(page, tallTarget, '高轮会话的最后一轮（比视口高）', problems)
-    if (tallState && tallState.height <= tallState.client) {
+    // 这一轮比视口高：它开头到线尾的高度（最后一轮，线尾就是这轮的结尾）大于视口。
+    const tallHeight = await page.evaluate((id) => {
+      const root = document.querySelector('.chat-scroll')
+      const row = root?.querySelector(`[data-turn-id="${CSS.escape(id)}"]`)
+      if (!root || !row) return null
+      const offset = row.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop
+      return { turnHeight: root.scrollHeight - offset, client: root.clientHeight }
+    }, tallTarget)
+    if (tallState && tallHeight && tallHeight.turnHeight <= tallHeight.client) {
       problems.push(
-        `高轮会话的最后一轮只有 ${tallState.height.toFixed(0)}px，视口 ${tallState.client}px：种子没有比视口高，用例测不到这个情形`,
+        `高轮会话的最后一轮从开头到线尾只有 ${tallHeight.turnHeight.toFixed(0)}px，视口 ${tallHeight.client}px：种子没有比视口高，用例测不到这个情形`,
       )
     }
-    assertCurrent(await readIndicators(page), tallTurns, 2, '点高轮会话的节点后', problems)
+    assertCurrent(await readIndicators(page), tallTurns, tallTurns.length, '点高轮会话的节点后', problems)
 
 
     // 子代理：从主会话的会话图点它的一个节点（不是最后一轮），以只读视图打开并落在那一轮。
