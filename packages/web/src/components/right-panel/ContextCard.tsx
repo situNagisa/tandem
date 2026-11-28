@@ -51,6 +51,7 @@ export function ContextCard({ data }: { data: ContextBreakdownData }) {
       <div data-context-card>
         <EmptyState variant="plain" title={<>暂无上下文数据</>} />
         <LimitRow label="上下文长度" value={data.contextLimit} attr="data-context-limit" />
+        <LimitRow label="单次输出上限" value={data.outputLimit} attr="data-output-limit" />
       </div>
     )
   }
