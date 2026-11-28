@@ -264,12 +264,16 @@ test('[MODEL-12] 计价与模型能力按模型名（deepseek-chat）判，不�
     '上游 id 应按自己的官方价计，不受模型名的自定义单价影响',
   );
 
-  // 模型能力按模型名：deepseek-chat 没有思考档位、上下文 128K；上游 Sonnet 5.5 有档位、原生 1M。
+  // 模型能力按模型名：deepseek-chat 没有思考档位、上下文 128K（夹具的官方模型表给出）；
+  // 上游 Sonnet 5.5 有档位、上下文 1M。（MODEL-23：上下文长度只来自官方模型表或分组，按模型名查。）
   assert.deepEqual(builtinCapabilities('anthropic', DISPLAY).efforts, [], 'deepseek-chat 不应有 thinking 档位');
-  assert.equal(builtinCapabilities('anthropic', DISPLAY).contextWindow, 128_000);
-  const upstreamCaps = builtinCapabilities('anthropic', UPSTREAM);
-  assert.ok((upstreamCaps.efforts ?? []).length > 0, 'Sonnet 5.5 应有 thinking 档位');
-  assert.equal(upstreamCaps.contextWindow, 1_000_000);
+  const displayInfo = applyModelCapabilities({ id: DISPLAY } as never, 'anthropic');
+  assert.equal(displayInfo.contextWindow, 128_000, 'deepseek-chat 的上下文长度没有按模型名取官方值');
+  assert.equal(displayInfo.contextWindowSource, 'official', 'deepseek-chat 的上下文长度来源不是官方模型表');
+  const upstreamInfo = applyModelCapabilities({ id: UPSTREAM } as never, 'anthropic');
+  assert.ok((upstreamInfo.efforts ?? []).length > 0, 'Sonnet 5.5 应有 thinking 档位');
+  assert.equal(upstreamInfo.contextWindow, 1_000_000, 'Sonnet 5.5 的上下文长度没有按模型名取官方值');
+  assert.equal(upstreamInfo.contextWindowSource, 'official', 'Sonnet 5.5 的上下文长度来源不是官方模型表');
 
   // 账号/分组的能力覆盖按模型名命中；按上游 id 写的覆盖不应作用于模型名。
   const overridden = effectiveProfile(
