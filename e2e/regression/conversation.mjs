@@ -305,7 +305,7 @@ desktop('大会话首屏只下发尾部消息', async (page) => {
       assert.equal(full.msg.session.messages.length, 640, '旧客户端未拿到全量快照')
 
       await openSession(page, 'huge')
-      // 首屏只挂载窗口（末尾一屏多，空闲时补到初始大小），不是整条线。
+      // 首屏只挂载窗口（末尾一屏多，空闲时按段向上补），不是整条线：行数不超过窗口上限。
       await page.waitForFunction(
         () => document.querySelectorAll('.msg-row[data-message-id]').length >= 16,
         null,
@@ -314,7 +314,7 @@ desktop('大会话首屏只下发尾部消息', async (page) => {
       const loaded = await page.evaluate(
         () => document.querySelectorAll('.msg-row[data-message-id]').length,
       )
-      assert.ok(loaded <= 200, `首屏挂载了 ${loaded} 行，超过初始大小`)
+      assert.ok(loaded <= 400, `首屏挂载了 ${loaded} 行，超过窗口上限 400`)
     })
 
 

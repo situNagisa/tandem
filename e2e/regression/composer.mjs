@@ -1563,7 +1563,7 @@ desktop('反馈2236#01：主机/文件夹/分支下拉共用同一个 ui/Menu（
       ]
       const fix2236Dir = path.join(shots, 'fix-2236')
       mkdirSync(fix2236Dir, { recursive: true })
-      const shots = []
+      const menuShots = []
       const panels = []
       for (let i = 0; i < 3; i += 1) {
         await triggers.nth(i).click()
@@ -1639,7 +1639,7 @@ desktop('反馈2236#01：主机/文件夹/分支下拉共用同一个 ui/Menu（
         await page.evaluate(() => document.documentElement.classList.add('dark'))
         const file = path.join(fix2236Dir, `01-下拉-${i + 1}-${['主机', '文件夹', '分支'][i]}.png`)
         await panel.screenshot({ path: file })
-        shots.push(readFileSync(file).toString('base64'))
+        menuShots.push(readFileSync(file).toString('base64'))
         await page.evaluate(() => document.documentElement.classList.remove('dark'))
         await page.keyboard.press('Escape')
         await panel.waitFor({ state: 'hidden', timeout: 5_000 })
@@ -1659,7 +1659,7 @@ desktop('反馈2236#01：主机/文件夹/分支下拉共用同一个 ui/Menu（
       const compare = await page.context().newPage()
       await compare.setViewportSize({ width: 940, height: 560 })
       await compare.setContent(
-        `<body style="margin:0;padding:14px;background:#1b1b1d;display:flex;gap:14px;align-items:flex-start">${shots
+        `<body style="margin:0;padding:14px;background:#1b1b1d;display:flex;gap:14px;align-items:flex-start">${menuShots
           .map((data) => `<img src="data:image/png;base64,${data}">`)
           .join('')}</body>`,
       )
