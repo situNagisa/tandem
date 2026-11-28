@@ -233,3 +233,35 @@ test('[TREE-30] 上下文长度已知的会话：GET /context 仍按当前线给
     await dispose(env);
   }
 });
+
+// ---------- 分母随模型资料变化 ----------
+
+test('[MODEL-25] 模型的上下文长度变了：会话摘要里的分母跟着变，会话的更新时间不变', { timeout: 120_000 }, async () => {
+  const env = await makeEnv();
+  try {
+    seed(env, threeTurns());
+    const first = await getJson(env, '/api/sessions');
+    assert.equal(first.status, 200, `读取会话列表失败：${first.raw}`);
+    const before = (first.body as Array<{ id: string; updatedAt: number; context?: { contextWindow: number } }>).find(
+      (item) => item.id === env.sessionId,
+    );
+    assert.ok(before, '会话列表里没有这个会话');
+    assert.equal(before!.context?.contextWindow, 200_000, '夹具不对：改之前的分母不是 200000');
+
+    // 分组里把这个模型的上下文长度改大（相当于官方模型表的值变了）。
+    env.host.profiles.update(env.profileId, {
+      modelCapabilities: { [MODEL]: { maxOutputTokens: 64_000, contextWindow: 500_000 } },
+    } as Partial<ProfileInput>);
+
+    const second = await getJson(env, '/api/sessions');
+    const after = (second.body as Array<{ id: string; updatedAt: number; context?: { contextWindow: number } }>).find(
+      (item) => item.id === env.sessionId,
+    );
+    assert.ok(after, '会话列表里没有这个会话');
+    assert.equal(after!.context?.contextWindow, 500_000, '分母没有跟着模型的上下文长度变');
+    assert.equal(after!.updatedAt, before!.updatedAt, '只是刷新分母，会话的更新时间却变了（会话会跳到列表最上面）');
+  } finally {
+    await dispose(env);
+  }
+});
+

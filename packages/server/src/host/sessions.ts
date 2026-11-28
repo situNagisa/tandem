@@ -206,10 +206,10 @@ export function toSummary(host: Host, rec: SessionRecord): SessionSummary {
   const quota = host.estimateQuota(rec);
   if (rec.context) {
     const live = withLiveWindow(host, rec, rec.context);
-    // 快照的分母在内存里收敛并落盘，之后读取走快路径
+    // 快照的分母在内存里收敛并落盘，之后读取走快路径；这是刷新缓存，会话的更新时间不变。
     if (live !== rec.context) {
       rec.context = live;
-      host.store.markDirty(rec.id, true);
+      host.store.markDirty(rec.id, false);
     }
   }
   const context = rec.context ? { ...rec.context, quota } : undefined;
