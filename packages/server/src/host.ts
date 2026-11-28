@@ -486,7 +486,7 @@ export class Host {
     return markScheduled(this, id, info);
   }
 
-  setContext(rec: SessionRecord, context: ContextBreakdown, broadcast = true): void {
+  setContext(rec: SessionRecord, context: ContextBreakdown | undefined, broadcast = true): void {
     return setContext(this, rec, context, broadcast);
   }
 
@@ -510,12 +510,12 @@ export class Host {
     return injectionsFor(this, rec);
   }
 
-  contextFor(rec: SessionRecord): ContextBreakdown {
+  contextFor(rec: SessionRecord): ContextBreakdown | undefined {
     return contextFor(this, rec);
   }
 
-  /** 按当前线的消息估算上下文占用，不看会话上缓存的数（替换当前线时用）。 */
-  estimateContext(rec: SessionRecord): ContextBreakdown {
+  /** 按当前线的消息估算上下文占用，不看会话上缓存的数（替换当前线时用）；上下文长度未知时没有占用数据。 */
+  estimateContext(rec: SessionRecord): ContextBreakdown | undefined {
     return estimateContext(this, rec);
   }
 

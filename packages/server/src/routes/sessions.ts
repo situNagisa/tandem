@@ -250,7 +250,10 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const { id } = req.params as { id: string };
     const rec = host.getSession(id);
     if (!rec) return bad(reply, '会话不存在', 404);
-    return host.contextFor(rec);
+    const context = host.contextFor(rec);
+    // 上下文长度未知的会话没有占用数据（MODEL-23）：不是出错，也没有可返回的数。
+    if (!context) return reply.code(204).send();
+    return context;
   });
 
   // 用量卡悬停明细：按模型汇总消息上的 usage，差额单列（历史金额不重算）。

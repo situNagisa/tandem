@@ -24,10 +24,17 @@ import { costOfUsage, priceForModel, priceInfoFor, resolvePriceForModel } from '
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
 import { formatUsd } from './helpers.js';
-import { withLiveWindow } from './sessions.js';
+import { contextWindowOf, withLiveWindow } from './sessions.js';
 
-export function setContext(host: Host, rec: SessionRecord, context: ContextBreakdown, broadcast = true): void {
-  rec.context = context;
+/** 写入会话上的上下文占用；undefined 表示这个会话没有占用数据，清掉之前的数（MODEL-23）。 */
+export function setContext(
+  host: Host,
+  rec: SessionRecord,
+  context: ContextBreakdown | undefined,
+  broadcast = true,
+): void {
+  if (context) rec.context = context;
+  else delete rec.context;
   if (broadcast) host.broadcastSummary(rec);
 }
 
@@ -157,7 +164,7 @@ export function injectionsFor(host: Host, rec: SessionRecord): InjectionSnapshot
   };
 }
 
-export function contextFor(host: Host, rec: SessionRecord): ContextBreakdown {
+export function contextFor(host: Host, rec: SessionRecord): ContextBreakdown | undefined {
   const settings = normalizeContextSettings(host.config.context);
   const autoCompact = {
     enabled: settings.autoCompact,
@@ -169,8 +176,12 @@ export function contextFor(host: Host, rec: SessionRecord): ContextBreakdown {
   return estimateContext(host, rec);
 }
 
-/** 按当前线的消息估算上下文占用，不看会话上缓存的数。 */
-export function estimateContext(host: Host, rec: SessionRecord): ContextBreakdown {
+/**
+ * 按当前线的消息估算上下文占用，不看会话上缓存的数。
+ * 上下文长度未知时这个会话没有占用数据，返回 undefined（MODEL-23）；判断走上下文长度的唯一入口。
+ */
+export function estimateContext(host: Host, rec: SessionRecord): ContextBreakdown | undefined {
+  if (contextWindowOf(host, rec) === undefined) return undefined;
   const settings = normalizeContextSettings(host.config.context);
   const autoCompact = {
     enabled: settings.autoCompact,
