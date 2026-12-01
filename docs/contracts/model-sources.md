@@ -78,6 +78,7 @@ OpenAI、Gemini 打不开的原因在工作站：产品所有者的 Windows 开�
 3. 句子规则：pattern 在页面里没匹配到，或 models 通配没有匹配到这次刷新里这个厂商的任何型号，这条规则失败并写明是哪一项。通配只匹配这次刷新中其它规则产出的型号。
 4. 型号名与厂商官方 API 的 id 一致（如 `glm-5.3`、`claude-opus-4-5`、`qwen-max`）；同一厂商各条规则产出的同一个型号合并成一行。型号名的规范化只在 `packages/server/src/model/model-name.ts`。
 5. 生成快照：`node scripts/model-table-snapshot.mjs` 七家都成功，快照里每家的型号与官方页面一致，字段按第四节。
+6. 数据文件的格式版本（`MODEL_PRICE_TABLE_VERSION`）提到 4：规则有了新形状，已有数据文件里存的是旧规则；按 MODEL-21 原文件改名保留、按新快照重建，「模型价格」页顶部写明这件事。
 
 ## 七、验收（`packages/server/test/model-table.acceptance.test.ts` 新增用例，名字带 [MODEL-6]，用本地 HTTP 夹具）
 
