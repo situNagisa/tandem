@@ -1,6 +1,7 @@
 // Markdown 表格解析规则：按表头文字选表；「over N tokens」档合并为该型号的分段价。
 import type { ModelPriceRule, UnitPrice } from '@tandem/protocol';
-import { cleanCellText, displayModelName, entryFromCells, type PartialEntry } from './cells.js';
+import { displayModelName } from '../model-name.js';
+import { cleanCellText, entryFromCells, type PartialEntry } from './cells.js';
 import { pickMatch, transposeRows, type RuleRows, type SkippedRow } from './table.js';
 
 type MarkdownTableRule = Extract<ModelPriceRule, { type: 'markdown-table' }>;

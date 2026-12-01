@@ -1,6 +1,6 @@
 // 数据文件的合法性：这个文件只由本进程写出（写入时已校验），读到的任何不合法内容都按
 // MODEL-21 处理——原文件改名保留、按快照重建，并写明第一处不合法的地方。
-import { isValidModelName } from './parse/cells.js';
+import { isValidModelName } from './model-name.js';
 import { parseRules } from './rules.js';
 
 const NUMBER_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h'] as const;

@@ -6,7 +6,7 @@ import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type { ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
 import { mergeVendorModels } from './merge.js';
 import { normalizeEntry, normalizeVendor } from './normalize.js';
-import { isValidModelName } from './parse/cells.js';
+import { isValidModelName } from './model-name.js';
 import { dataFileProblem } from './validate.js';
 import { parseRules } from './rules.js';
 import { DEFAULT_VENDORS } from './seed.generated.js';

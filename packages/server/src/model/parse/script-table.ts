@@ -1,7 +1,8 @@
 // 页面脚本内嵌表格的解析规则：Mintlify DocTable 把行写在 JS 的 `rows:[[…]]` 里，
 // 取每行里的型号与单价字面量。
 import type { ModelPriceRule } from '@tandem/protocol';
-import { entryFromCells, modelNameFromText, type PartialEntry } from './cells.js';
+import { modelNameFromText } from '../model-name.js';
+import { entryFromCells, type PartialEntry } from './cells.js';
 import type { RuleRows, SkippedRow } from './table.js';
 
 type ScriptTableRule = Extract<ModelPriceRule, { type: 'script-table' }>;

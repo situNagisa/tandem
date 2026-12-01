@@ -1,6 +1,7 @@
 // JSON 解析规则：按路径取数组，元素的键与官方模型表的字段同名（不认别名）。
 import type { UnitPrice } from '@tandem/protocol';
-import { modelNameFromText, type PartialEntry } from './cells.js';
+import { modelNameFromText } from '../model-name.js';
+import type { PartialEntry } from './cells.js';
 import type { RuleRows, SkippedRow } from './table.js';
 
 const NUMBER_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h'] as const;

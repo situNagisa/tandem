@@ -21,7 +21,7 @@ export function priceOf(cell: string | undefined): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
-const TOKEN_NUMBER = /(\d[\d,_]*(?:\.\d+)?)\s*(K|M)?/gi;
+const TOKEN_NUMBER = /(\d[\d,_]*(?:\.\d+)?)(?:\s*(K|M)\b)?/gi;
 const MAX_MARK = /max(?:imum)?\b|最大/i;
 
 /**
@@ -52,30 +52,6 @@ export function tokenCountOf(cell: string | undefined): { value?: number; reason
     if (before.length) return { value: before[0]!.value };
   }
   return { reason: `单元格里有多个数字但没有 max / maximum / 最大 标注（原文：${cell.trim()}）` };
-}
-
-/** 合法模型名：小写字母、数字、点、连字符、下划线、冒号、斜杠。读、写、解析共用这一个判定。 */
-const MODEL_NAME = /^[a-z0-9][a-z0-9._:\/-]*$/;
-
-export function isValidModelName(name: string): boolean {
-  return MODEL_NAME.test(name);
-}
-
-/** 模型名：去掉链接、脚注与括号说明，小写；空白换成连字符，点保留（型号 id 里的点有意义）。 */
-export function modelNameFromText(text: string): string {
-  const name = cleanCellText(text)
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^-|-$/g, '');
-  return isValidModelName(name) ? name : '';
-}
-
-/** 展示名转型号：Markdown 表里写的是「Claude Sonnet 4.5」，空格与点都当作连字符。 */
-export function displayModelName(text: string): string {
-  const name = modelNameFromText(text);
-  const dashed = name.replace(/\./g, '-');
-  return isValidModelName(dashed) ? dashed : '';
 }
 
 /** 去掉脚注、链接与成对的括号说明（括号可以嵌套，逐层由内向外去）。 */

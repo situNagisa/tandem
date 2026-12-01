@@ -1,11 +1,10 @@
 // 表格形状：一行一个模型（columns）或一列一个模型（transpose），从展开后的网格取条目。
 import type { ModelPriceColumns, ModelPriceRows } from '@tandem/protocol';
+import { displayModelName, modelNameFromText } from '../model-name.js';
 import {
   TABLE_FIELDS,
   cleanCellText,
-  displayModelName,
   entryFromCells,
-  modelNameFromText,
   priceOf,
   tokenCountOf,
   type PartialEntry,
@@ -59,9 +58,11 @@ export function columnsRows(grid: string[][], columns: ModelPriceColumns): RuleR
   const data = grid.filter((cells) => cells.length > 0 && cells.some((cell) => cell.trim()));
   for (const [index, cells] of data.entries()) {
     const head = (cells[columns.model] ?? '').trim().toLowerCase();
-    if (index === 0 && /^(model|model name|模型|型号)$/.test(head)) continue;
-    const raw = cleanCellText(cells[columns.model] ?? '');
-    const model = modelNameFromText(cells[columns.model] ?? '');
+    if (index === 0 && /^(model|model name|model id|模型|型号)$/.test(head)) continue;
+    // 型号格里的 `>` 之后是附注（如 qwen4-max > [Cache unit price](…)），型号取 `>` 之前。
+    const modelCell = (cells[columns.model] ?? '').split('>')[0]!;
+    const raw = cleanCellText(modelCell);
+    const model = modelNameFromText(modelCell);
     const text = cells.map((cell) => cell.trim()).filter(Boolean).join(' | ');
     if (!model) {
       // 看着像型号（含拉丁字母）但去不干净：整行进 skipped，不产出带括号/空格的模型名。

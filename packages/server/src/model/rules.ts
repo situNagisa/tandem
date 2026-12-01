@@ -1,9 +1,16 @@
 // 解析规则的校验与归一：一条规则写明官方页面地址、读取停止标记、类型与字段映射。
-import type { ModelPriceColumns, ModelPriceRule, ModelPriceRows } from '@tandem/protocol';
+import type {
+  ModelPriceColumns,
+  ModelPriceRule,
+  ModelPriceRows,
+  ModelPriceTextItem,
+  ModelTableField,
+} from '@tandem/protocol';
 import { TABLE_FIELDS } from './parse/cells.js';
 
-const RULE_TYPES = ['json', 'html-table', 'markdown-table', 'script-table'] as const;
+const RULE_TYPES = ['json', 'html-table', 'markdown-table', 'script-table', 'pages', 'text'] as const;
 const ROW_LABEL_FIELDS = TABLE_FIELDS;
+const FIELDS = new Set<string>(TABLE_FIELDS);
 
 function fail(index: number, message: string): never {
   throw new Error(`第 ${index + 1} 条规则：${message}`);
@@ -11,6 +18,51 @@ function fail(index: number, message: string): never {
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 正则里的捕获组个数（`(?:`、`(?=`、`(?!` 不算；`(?<name>` 算）。 */
+function captureCount(source: string): number {
+  let count = 0;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '[') {
+      i++;
+      while (i < source.length && source[i] !== ']') {
+        if (source[i] === '\\') i++;
+        i++;
+      }
+      continue;
+    }
+    if (ch !== '(') continue;
+    if (source[i + 1] !== '?' || source[i + 2] === '<') count++;
+  }
+  return count;
+}
+
+function regexOf(raw: string, index: number, what: string, needsCapture: boolean): string {
+  let compiled: RegExp;
+  try {
+    compiled = new RegExp(raw);
+  } catch (err) {
+    fail(index, `${what} 不是合法的正则（${(err as Error).message}）`);
+  }
+  if (needsCapture && captureCount(compiled.source) === 0) {
+    fail(index, `${what} 需要至少一个捕获组（第 1 个捕获组是取出的值）`);
+  }
+  return raw;
+}
+
+function fieldKeyOf(raw: unknown, index: number, where: string): ModelTableField {
+  const key = text(raw);
+  if (!key) fail(index, `${where} 缺少字段名`);
+  if (!FIELDS.has(key)) {
+    fail(index, `${where} 的字段「${key}」不是可用字段（可用：${TABLE_FIELDS.join(' / ')}）`);
+  }
+  return key as ModelTableField;
 }
 
 function columnsOf(raw: unknown, index: number): ModelPriceColumns {
@@ -72,6 +124,42 @@ function withShape(
   return { ...base, ...head, columns: columnsOf(raw.columns, index) } as ModelPriceRule;
 }
 
+/** 型号页上字段 → 标签文字；至少映射一个字段。 */
+function pageFieldsOf(raw: unknown, index: number): Partial<Record<ModelTableField, string>> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail(index, '缺少 fields');
+  const map = raw as Record<string, unknown>;
+  const fields: Partial<Record<ModelTableField, string>> = {};
+  for (const [key, value] of Object.entries(map)) {
+    const field = fieldKeyOf(key, index, 'fields');
+    const label = text(value);
+    if (!label) fail(index, `fields.${key} 需要是非空的标签文字`);
+    fields[field] = label;
+  }
+  if (!Object.keys(fields).length) fail(index, 'fields 至少映射一个字段（除型号名外）');
+  return fields;
+}
+
+/** 句子规则的每一项：字段、正则（第 1 个捕获组是数值）与型号名通配。 */
+function textItemsOf(raw: unknown, index: number): ModelPriceTextItem[] {
+  if (!Array.isArray(raw) || !raw.length) fail(index, 'text 规则缺少 items');
+  return raw.map((item, itemIndex) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      fail(index, `items 第 ${itemIndex + 1} 项需要是对象`);
+    }
+    const entry = item as Record<string, unknown>;
+    const field = fieldKeyOf(entry.field, index, `items 第 ${itemIndex + 1} 项`);
+    const pattern = text(entry.pattern);
+    if (!pattern) fail(index, `items 第 ${itemIndex + 1} 项缺少 pattern`);
+    const models = text(entry.models);
+    if (!models) fail(index, `items 第 ${itemIndex + 1} 项缺少 models（型号名通配）`);
+    return {
+      field,
+      pattern: regexOf(pattern, index, `items 第 ${itemIndex + 1} 项的 pattern`, true),
+      models,
+    };
+  });
+}
+
 /** 校验并归一一条或多条规则；失败时抛出「第 N 条规则：哪个字段」的错误。 */
 export function parseRules(raw: unknown): ModelPriceRule[] {
   if (!Array.isArray(raw)) throw new Error('rules 需要是数组');
@@ -94,6 +182,28 @@ export function parseRules(raw: unknown): ModelPriceRule[] {
     }
     if (type === 'script-table') {
       return { ...base, type: 'script-table', columns: columnsOf(rule.columns, index) };
+    }
+    if (type === 'pages') {
+      const link = text(rule.link);
+      if (!link) fail(index, 'pages 规则缺少 link（型号页地址的正则）');
+      const model = text(rule.model);
+      if (model !== 'link' && model !== 'title') fail(index, "pages 规则的 model 需要是 'link' 或 'title'");
+      const after = text(rule.after);
+      if (rule.sections !== undefined && typeof rule.sections !== 'boolean') {
+        fail(index, 'sections 需要是 true 或 false');
+      }
+      return {
+        ...base,
+        type: 'pages',
+        link: regexOf(link, index, 'link', model === 'link'),
+        model,
+        fields: pageFieldsOf(rule.fields, index),
+        ...(after ? { after } : {}),
+        ...(rule.sections === true ? { sections: true } : {}),
+      };
+    }
+    if (type === 'text') {
+      return { ...base, type: 'text', items: textItemsOf(rule.items, index) };
     }
     return withShape(base, type as 'html-table' | 'markdown-table', rule, index);
   });
