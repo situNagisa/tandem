@@ -28,6 +28,7 @@
 - 每轮结束：`npm run build`，`npm run apk -w @tandem/mobile`，`npm run dist:win -w @tandem/desktop`（产物会复制到 Windows「下载」目录）。
 
 ## 约束
+- 主仓目录就是产品所有者正在用的工作站（`npm start`，端口 8481，数据 `~/.tandem`）：网页界面由它从 `packages/web/dist` 现读，服务端代码只在启动时加载。所以在主仓构建（包括打包）会让他的界面立刻变新、服务端仍是旧的。构建之后要么经他同意立刻重启这个进程，要么在汇报第一行请他重启并写明不重启会怎样。
 - 测试 Host 一律用 `TANDEM_HOME=/tmp/xxx` 与独立端口，不碰 `~/.tandem`。真实 Key 只在复制到 /tmp 的副本里用，测试后删除；Key 与中转 URL 不进日志/文档。
 - `~/.claude`、`~/.codex` 只读。
 - 杀进程用 `ps -eo pid,args | awk '/<特征>/ && !/awk/ {print $1}' | xargs -r kill`，不要 `pkill -f`（会杀掉执行命令的 shell）。
