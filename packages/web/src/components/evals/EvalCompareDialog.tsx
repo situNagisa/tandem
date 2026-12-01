@@ -114,7 +114,7 @@ export function EvalCompareDialog({
         </span>
       }
       className="h-[min(90dvh,940px)] w-[min(98vw,1480px)] max-w-none max-sm:fixed max-sm:inset-0 max-sm:my-0 max-sm:h-auto max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0 max-sm:pt-[env(safe-area-inset-top)]"
-      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-clip p-0"
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <span className="w-10 shrink-0 text-[12px] text-muted">左侧</span>
@@ -137,7 +137,7 @@ export function EvalCompareDialog({
           aria-label="右侧配置"
         />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-clip">
         {run && (
           <>
             <Pane run={run} testCase={testCase} result={resultOf(left)} />

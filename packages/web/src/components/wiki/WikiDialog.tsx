@@ -196,7 +196,7 @@ export function WikiDialog() {
           </span>
         }
         className="h-[80dvh] w-[1120px] max-w-[94vw]"
-        bodyClassName="p-0 overflow-hidden"
+        bodyClassName="p-0 overflow-clip"
       >
         <div className="flex h-full min-h-0 flex-col md:flex-row">
           <aside className="hidden w-[250px] shrink-0 flex-col border-r border-border bg-[var(--t-sidebar)]/45 md:flex">

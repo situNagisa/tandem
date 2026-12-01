@@ -75,7 +75,7 @@ export function EvalPromptOverridesDialog({
       title="提示词覆盖（仅本评测配置）"
       description="从提示词注册表挑选并临时修改；不会写入全局提示词设置。"
       className="h-[min(84dvh,800px)] w-[min(94vw,860px)] max-w-none"
-      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-clip p-0"
       footer={
         <>
           <Button size="lg" onClick={onClose}>

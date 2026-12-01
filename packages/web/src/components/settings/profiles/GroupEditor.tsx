@@ -729,7 +729,10 @@ export function GroupEditor({
               return (
                 <label
                   key={row.upstream}
-                  className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--t-bg-hover)]"
+                  // relative：sr-only 复选框没有定位偏移，包含块取最近的定位祖先。不在这里定位时
+                  // 它落到弹层面板（动画的 transform 让它成为包含块）下方很远，点行时浏览器
+                  // 聚焦它会滚动内容区与面板（反馈1201#01）。
+                  className="relative flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--t-bg-hover)]"
                 >
                   <input
                     type="checkbox"

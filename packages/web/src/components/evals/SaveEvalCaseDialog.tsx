@@ -125,7 +125,7 @@ export function SaveEvalCaseDialog({
         </span>
       }
       className="max-h-[min(86dvh,820px)] w-[min(94vw,760px)] max-w-none"
-      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-clip p-0"
       footer={
         <>
           <Button size="lg" onClick={onClose} disabled={saving}>

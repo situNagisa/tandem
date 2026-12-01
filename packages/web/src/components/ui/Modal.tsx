@@ -166,7 +166,9 @@ export function Modal({
         aria-modal="true"
         aria-label={ariaLabel ?? (typeof title === 'string' ? title : undefined)}
         className={cn(
-          'modal-panel my-auto flex max-h-[92dvh] flex-col overflow-hidden rounded-2xl border border-border bg-surface text-text shadow-[var(--t-shadow-lg)] outline-none',
+          // overflow-clip：面板只裁圆角与溢出，不是滚动容器——聚焦与 scrollIntoView
+          // 都滚不动它（内容区自己有滚动条）。
+          'modal-panel my-auto flex max-h-[92dvh] flex-col overflow-clip rounded-2xl border border-border bg-surface text-text shadow-[var(--t-shadow-lg)] outline-none',
           closing ? 'anim-scale-out' : 'anim-dialog',
           align === 'top' && 'my-0',
           className ?? 'max-w-lg',

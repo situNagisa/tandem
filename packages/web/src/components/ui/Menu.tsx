@@ -33,7 +33,7 @@ const ROW_STATE =
 const PANEL_OUTER =
   'z-[90] flex min-w-[180px] max-w-[min(420px,calc(100vw-1rem))] flex-col outline-none'
 const PANEL_INNER =
-  'popover-panel flex min-h-0 w-full flex-col overflow-hidden p-1' // ui-audit-ignore 原语实现（ui/ 内部）
+  'popover-panel flex min-h-0 w-full flex-col p-1' // ui-audit-ignore 原语实现（ui/ 内部）
 
 const SUB_PANEL_OUTER =
   'z-[95] min-w-[160px] max-w-[min(380px,calc(100vw-1rem))] outline-none'
