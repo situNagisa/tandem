@@ -296,15 +296,46 @@ export function freeTcpPort() {
   })
 }
 
+// 访问令牌 30 分钟过期，全量回归跑得更久。接口辅助函数遇到 401 时经调试版的免密登录换新令牌，
+// 之后同一个旧令牌都换成新的：用例在注册时从 ctx 解构出的 token 值不变，用例文件不用改。
+const tokenAliases = new Map()
+
+/** 沿别名链找到当前可用的令牌；没有换过就是原值。 */
+function currentToken(token) {
+  let value = token
+  const seen = new Set()
+  while (tokenAliases.has(value) && !seen.has(value)) {
+    seen.add(value)
+    value = tokenAliases.get(value)
+  }
+  return value
+}
+
+/** 经调试版的 POST /api/debug/auto-login 重新登录，记住旧令牌指向新令牌。 */
+async function relogin(base, stale) {
+  const res = await fetch(`${new URL(base).origin}/api/debug/auto-login`, { method: 'POST' })
+  if (!res.ok) throw new Error(`重新登录失败（${res.status}）：${await res.text()}`)
+  const { accessToken } = await res.json()
+  if (!accessToken) throw new Error('重新登录没有返回 accessToken')
+  // 所有指向这个旧令牌的别名都改指新令牌，下一次不用再从过期令牌开始。
+  for (const [from, to] of tokenAliases) if (to === stale) tokenAliases.set(from, accessToken)
+  tokenAliases.set(stale, accessToken)
+  return accessToken
+}
+
 export async function api(base, token, pathname, init = {}) {
-  const res = await fetch(`${base}${pathname}`, {
-    ...init,
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-      ...(init.headers ?? {}),
-    },
-  })
+  const send = (bearer) =>
+    fetch(`${base}${pathname}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${bearer}`,
+        'content-type': 'application/json',
+        ...(init.headers ?? {}),
+      },
+    })
+  let res = await send(currentToken(token))
+  // 令牌过期：换新令牌后重试一次（请求已因未授权失败，没有副作用）。
+  if (res.status === 401) res = await send(await relogin(base, currentToken(token)))
   if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${pathname} -> ${res.status}: ${await res.text()}`)
   const text = await res.text()
   return text ? JSON.parse(text) : undefined
@@ -313,7 +344,7 @@ export async function api(base, token, pathname, init = {}) {
 /** 订阅会话并取第一份快照（用于验证首屏下发字节/条数）。 */
 export function wsInboxSnapshot(base, token) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}`)
+    const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(currentToken(token))}`)
     const timer = setTimeout(() => {
       ws.close()
       reject(new Error('inbox snapshot timeout'))
