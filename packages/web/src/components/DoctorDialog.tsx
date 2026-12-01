@@ -26,6 +26,7 @@ const ALL_CHECKS = [
   'dataDir',
   'disk',
   'listen',
+  'proxy',
   'firewall',
   'profiles',
   'git',
