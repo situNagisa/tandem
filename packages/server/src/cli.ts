@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Tandem 工作站服务入口：账号、主机登记、会话、agent 与 Web UI 都在这个进程里。
 import { Host } from './host.js';
+import { configureProxy } from './net/proxy.js';
 import { loadHostConfig, tandemHome } from './config.js';
 import { runDoctor } from './doctor.js';
 import { createWorkstation } from './workstation/server.js';
@@ -116,6 +117,8 @@ async function doctorMain(argv: string[]): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  // 在发出任何对外请求之前接上代理：环境变量 HTTP_PROXY / HTTPS_PROXY / NO_PROXY，没有就直连。
+  configureProxy();
   if (process.argv[2] === 'doctor') {
     await doctorMain(process.argv.slice(3));
     return;

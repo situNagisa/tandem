@@ -384,6 +384,33 @@
         }
       ],
       "enforced": true
+    },
+    {
+      "id": "outbound-proxy",
+      "name": "对外请求的代理（环境变量或 Windows 系统代理）",
+      "home": [
+        "packages/server/src/net/proxy.ts"
+      ],
+      "features": [
+        {
+          "what": "别处直接给全局 fetch 换代理调度器",
+          "pattern": "setGlobalDispatcher\\("
+        },
+        {
+          "what": "别处直接构造 HTTP 代理 Agent",
+          "pattern": "ProxyAgent\\("
+        },
+        {
+          "what": "别处直接按环境变量构造代理 Agent",
+          "pattern": "EnvHttpProxyAgent\\("
+        },
+        {
+          "what": "别处直接按环境变量设置全局代理",
+          "pattern": "setGlobalProxyFromEnv\\("
+        }
+      ],
+      "note": "对外请求的代理只在 packages/server/src/net/proxy.ts 配置：进程启动时 configureProxy，诊断、报错与去向判断都读那里。",
+      "enforced": true
     }
   ]
 }

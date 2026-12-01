@@ -26,6 +26,10 @@ if (!process.env.TANDEM_SNAPSHOT_TSX) {
   process.exit(result.status ?? 1)
 }
 
+// 抓厂商官方页面走工作站同一套代理设置（环境变量 HTTP_PROXY / HTTPS_PROXY / NO_PROXY）。
+const { configureProxy } = await import(path.join(ROOT, 'packages/server/src/net/proxy.ts'))
+configureProxy()
+
 const { fetchVendorModels, defaultVendors } = await import(
   path.join(ROOT, 'packages/server/src/model/index.ts')
 )
