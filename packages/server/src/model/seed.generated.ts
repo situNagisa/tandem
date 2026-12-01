@@ -35,7 +35,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-11-28",
+    "updatedAt": "2026-12-01",
     "models": [
       {
         "model": "claude-fable-5-2",
@@ -278,160 +278,494 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-11-17",
+    "updatedAt": "2026-12-01",
     "models": [
       {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-astra",
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-6.2-sol",
         "input": 2,
         "output": 10,
-        "cacheRead": 0.1
+        "cacheRead": 0.1,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
       },
       {
         "model": "gpt-6.1-terra",
         "input": 1,
         "output": 5,
-        "cacheRead": 0.05
-      },
-      {
-        "model": "gpt-6-astra-law",
-        "input": 10,
-        "output": 50,
-        "cacheRead": 1
-      },
-      {
-        "model": "gpt-6-astra",
-        "input": 10,
-        "output": 50,
-        "cacheRead": 1
-      },
-      {
-        "model": "gpt-6-cyber",
-        "input": 20,
-        "output": 100,
-        "cacheRead": 2
-      },
-      {
-        "model": "gpt-6-rosalind",
-        "input": 15,
-        "output": 75,
-        "cacheRead": 1.5
+        "cacheRead": 0.05,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
       },
       {
         "model": "gpt-6-luna",
         "input": 0.1,
         "output": 0.5,
-        "cacheRead": 0.01
+        "cacheRead": 0.01,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-6-cyber",
+        "input": 20,
+        "output": 100,
+        "cacheRead": 2,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.6-cyber",
+        "input": 12.5,
+        "output": 75,
+        "cacheRead": 1.25,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "gpt-6-astra",
+        "input": 10,
+        "output": 50,
+        "cacheRead": 1,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-6.1-sol",
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.1,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-6-sol",
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.2,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.6-sol",
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.4,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.6-terra",
+        "input": 2,
+        "output": 12,
+        "cacheRead": 0.2,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.6-luna",
+        "input": 0.2,
+        "output": 1.2,
+        "cacheRead": 0.02,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.5",
+        "input": 5,
+        "output": 30,
+        "cacheRead": 0.5,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.5-pro",
+        "input": 30,
+        "output": 180,
+        "cacheRead": 5.5,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.4",
+        "input": 2.5,
+        "output": 15,
+        "cacheRead": 0.25,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.4-pro",
+        "input": 30,
+        "output": 180,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
+        "model": "gpt-5.4-mini",
+        "input": 0.75,
+        "output": 4.5,
+        "cacheRead": 0.075,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "gpt-5.2",
+        "input": 1.75,
+        "output": 14,
+        "cacheRead": 0.175,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "gpt-5.2-pro",
+        "input": 21,
+        "output": 168,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
       },
       {
         "model": "chat-latest",
         "input": 5,
         "output": 30,
-        "cacheRead": 0.5
+        "cacheRead": 0.5,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
       },
       {
-        "model": "gpt-5.1-codex",
+        "model": "gpt-5.4-nano",
+        "input": 0.2,
+        "output": 1.25,
+        "cacheRead": 0.02,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "gpt-5.3-codex",
+        "input": 1.75,
+        "output": 14,
+        "cacheRead": 0.175,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "gpt-5.1",
         "input": 1.25,
-        "output": 10
+        "output": 10,
+        "cacheRead": 0.125,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
       },
       {
-        "model": "gpt-5-pro",
-        "input": 15,
-        "output": 120
-      },
-      {
-        "model": "gpt-5-codex",
+        "model": "gpt-5",
         "input": 1.25,
-        "output": 10
+        "output": 10,
+        "cacheRead": 0.125,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
       },
       {
         "model": "gpt-5-mini",
         "input": 0.25,
-        "output": 2
+        "output": 2,
+        "cacheRead": 0.025,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
       },
       {
         "model": "gpt-5-nano",
         "input": 0.05,
-        "output": 0.4
+        "output": 0.4,
+        "cacheRead": 0.005,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
       },
       {
-        "model": "gpt-4.1-mini",
-        "input": 0.4,
-        "output": 1.6
-      },
-      {
-        "model": "gpt-4.1-nano",
-        "input": 0.1,
-        "output": 0.4
-      },
-      {
-        "model": "gpt-4.1",
-        "input": 2,
-        "output": 8
-      },
-      {
-        "model": "gpt-4o-mini",
-        "input": 0.15,
-        "output": 0.6
-      },
-      {
-        "model": "gpt-4o",
-        "input": 2.5,
-        "output": 10
-      },
-      {
-        "model": "gpt-4-turbo",
-        "input": 10,
-        "output": 30
-      },
-      {
-        "model": "gpt-4",
-        "input": 30,
-        "output": 60
-      },
-      {
-        "model": "gpt-3.5-turbo",
-        "input": 0.5,
-        "output": 1.5
-      },
-      {
-        "model": "o1-pro",
-        "input": 150,
-        "output": 600
-      },
-      {
-        "model": "o1-mini",
-        "input": 1.1,
-        "output": 4.4
-      },
-      {
-        "model": "o1-preview",
+        "model": "gpt-5-pro",
         "input": 15,
-        "output": 60
-      },
-      {
-        "model": "o1",
-        "input": 15,
-        "output": 60
+        "output": 120,
+        "maxOutputTokens": 272000,
+        "contextWindow": 400000
       },
       {
         "model": "o3-pro",
         "input": 20,
-        "output": 80
-      },
-      {
-        "model": "o3-mini",
-        "input": 1.1,
-        "output": 4.4
+        "output": 80,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
       },
       {
         "model": "o3",
         "input": 2,
-        "output": 8
+        "output": 8,
+        "cacheRead": 0.5,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
+      },
+      {
+        "model": "gpt-4.1",
+        "input": 2,
+        "output": 8,
+        "cacheRead": 0.5,
+        "maxOutputTokens": 32768,
+        "contextWindow": 1047576
+      },
+      {
+        "model": "gpt-4.1-mini",
+        "input": 0.4,
+        "output": 1.6,
+        "cacheRead": 0.1,
+        "maxOutputTokens": 32768,
+        "contextWindow": 1047576
+      },
+      {
+        "model": "gpt-4o-mini",
+        "input": 0.15,
+        "output": 0.6,
+        "cacheRead": 0.075,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-5.3-chat-latest",
+        "input": 1.75,
+        "output": 14,
+        "cacheRead": 0.175,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-5.2-chat-latest",
+        "input": 1.75,
+        "output": 14,
+        "cacheRead": 0.175,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-5.2-codex",
+        "input": 1.75,
+        "output": 14,
+        "cacheRead": 0.175,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "o3-deep-research",
+        "input": 10,
+        "output": 40,
+        "cacheRead": 2.5,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
+      },
+      {
+        "model": "o4-mini-deep-research",
+        "input": 2,
+        "output": 8,
+        "cacheRead": 0.5,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
+      },
+      {
+        "model": "gpt-4.1-nano",
+        "input": 0.1,
+        "output": 0.4,
+        "cacheRead": 0.025,
+        "maxOutputTokens": 32768,
+        "contextWindow": 1047576
       },
       {
         "model": "o4-mini",
         "input": 1.1,
-        "output": 4.4
+        "output": 4.4,
+        "cacheRead": 0.275,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
+      },
+      {
+        "model": "o1-pro",
+        "input": 150,
+        "output": 600,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
+      },
+      {
+        "model": "computer-use-preview",
+        "input": 3,
+        "output": 12,
+        "maxOutputTokens": 1024,
+        "contextWindow": 8192
+      },
+      {
+        "model": "gpt-4o-mini-search-preview",
+        "input": 0.15,
+        "output": 0.6,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-4o-search-preview",
+        "input": 2.5,
+        "output": 10,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-4.5-preview",
+        "input": 75,
+        "output": 150,
+        "cacheRead": 37.5,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "o3-mini",
+        "input": 1.1,
+        "output": 4.4,
+        "cacheRead": 0.55,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
+      },
+      {
+        "model": "o1",
+        "input": 15,
+        "output": 60,
+        "cacheRead": 7.5,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
+      },
+      {
+        "model": "o1-mini",
+        "input": 1.1,
+        "output": 4.4,
+        "cacheRead": 0.55,
+        "maxOutputTokens": 65536,
+        "contextWindow": 128000
+      },
+      {
+        "model": "o1-preview",
+        "input": 15,
+        "output": 60,
+        "cacheRead": 7.5,
+        "maxOutputTokens": 32768,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-4o",
+        "input": 2.5,
+        "output": 10,
+        "cacheRead": 1.25,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-4-turbo",
+        "input": 10,
+        "output": 30,
+        "maxOutputTokens": 4096,
+        "contextWindow": 128000
+      },
+      {
+        "model": "babbage-002",
+        "input": 0.4,
+        "output": 0.4,
+        "maxOutputTokens": 16384
+      },
+      {
+        "model": "chatgpt-4o-latest",
+        "input": 5,
+        "output": 15,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-5.1-codex",
+        "input": 1.25,
+        "output": 10,
+        "cacheRead": 0.125,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "gpt-5.1-codex-max",
+        "input": 1.25,
+        "output": 10,
+        "cacheRead": 0.125,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "gpt-5.1-codex-mini",
+        "input": 0.25,
+        "output": 2,
+        "cacheRead": 0.025,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "gpt-5-codex",
+        "input": 1.25,
+        "output": 10,
+        "cacheRead": 0.125,
+        "maxOutputTokens": 128000,
+        "contextWindow": 400000
+      },
+      {
+        "model": "codex-mini-latest",
+        "input": 1.5,
+        "output": 6,
+        "cacheRead": 0.375,
+        "maxOutputTokens": 100000,
+        "contextWindow": 200000
+      },
+      {
+        "model": "davinci-002",
+        "input": 2,
+        "output": 2,
+        "maxOutputTokens": 16384
+      },
+      {
+        "model": "gpt-3.5-turbo",
+        "input": 0.5,
+        "output": 1.5,
+        "maxOutputTokens": 4096,
+        "contextWindow": 16385
+      },
+      {
+        "model": "gpt-4",
+        "input": 30,
+        "output": 60,
+        "maxOutputTokens": 8192,
+        "contextWindow": 8192
+      },
+      {
+        "model": "gpt-4-turbo-preview",
+        "input": 10,
+        "output": 30,
+        "maxOutputTokens": 4096,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-5.1-chat-latest",
+        "input": 1.25,
+        "output": 10,
+        "cacheRead": 0.125,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
+      },
+      {
+        "model": "gpt-5-chat-latest",
+        "input": 1.25,
+        "output": 10,
+        "cacheRead": 0.125,
+        "maxOutputTokens": 16384,
+        "contextWindow": 128000
       }
     ]
   },
@@ -473,66 +807,111 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-11-17",
+    "updatedAt": "2026-12-01",
     "models": [
       {
-        "model": "gemini-3.1-pro",
-        "input": 2,
-        "output": 12,
-        "longPrompt": {
-          "threshold": 200000,
-          "rates": {
-            "input": 4,
-            "output": 18
-          }
-        }
+        "model": "gemini-4-neon",
+        "input": 3,
+        "output": 15,
+        "cacheRead": 0.15,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
       },
       {
-        "model": "gemini-3-flash",
+        "model": "gemini-4-hydrogen",
+        "input": 1.5,
+        "output": 7.5,
+        "cacheRead": 0.075,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-4-carbon",
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-4-argon",
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-3.1-pro-preview",
+        "input": 2,
+        "output": 12,
+        "cacheRead": 0.2,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-3.8-flash",
+        "input": 0.75,
+        "output": 3.75,
+        "cacheRead": 0.075,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-3.6-flash",
+        "input": 0.75,
+        "output": 3.75,
+        "cacheRead": 0.075,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-3.5-flash-lite",
+        "input": 0.3,
+        "output": 2.5,
+        "cacheRead": 0.03,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-3-flash-preview",
         "input": 0.5,
-        "output": 3
+        "output": 3,
+        "cacheRead": 0.05,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-3.1-flash-lite",
+        "input": 0.25,
+        "output": 1.5,
+        "cacheRead": 0.025,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-2.5-flash",
+        "input": 0.3,
+        "output": 2.5,
+        "cacheRead": 0.03,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
+      },
+      {
+        "model": "gemini-2.5-flash-lite",
+        "input": 0.1,
+        "output": 0.4,
+        "cacheRead": 0.01,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
       },
       {
         "model": "gemini-2.5-pro",
         "input": 1.25,
         "output": 10,
-        "longPrompt": {
-          "threshold": 200000,
-          "rates": {
-            "input": 2.5,
-            "output": 15
-          }
-        }
-      },
-      {
-        "model": "gemini-2.5-flash-lite",
-        "input": 0.1,
-        "output": 0.4
-      },
-      {
-        "model": "gemini-2.5-flash",
-        "input": 0.3,
-        "output": 2.5
-      },
-      {
-        "model": "gemini-2.0-flash-lite",
-        "input": 0.075,
-        "output": 0.3
-      },
-      {
-        "model": "gemini-2.0-flash",
-        "input": 0.1,
-        "output": 0.4
-      },
-      {
-        "model": "gemini-1.5-pro",
-        "input": 1.25,
-        "output": 5
-      },
-      {
-        "model": "gemini-1.5-flash",
-        "input": 0.075,
-        "output": 0.3
+        "cacheRead": 0.125,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1048576
       }
     ]
   },
@@ -558,7 +937,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "nth": 1
       }
     ],
-    "updatedAt": "2026-11-28",
+    "updatedAt": "2026-12-01",
     "models": [
       {
         "model": "deepseek-flash",
@@ -678,13 +1057,14 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         ]
       }
     ],
-    "updatedAt": "2026-11-28",
+    "updatedAt": "2026-12-01",
     "models": [
       {
         "model": "glm-5.3",
         "input": 1.4,
         "output": 4.4,
         "cacheRead": 0.26,
+        "maxOutputTokens": 128000,
         "contextWindow": 1000000
       },
       {
@@ -692,6 +1072,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "input": 0.15,
         "output": 0.5,
         "cacheRead": 0.03,
+        "maxOutputTokens": 128000,
         "contextWindow": 1000000
       },
       {
@@ -713,6 +1094,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "input": 1.4,
         "output": 4.4,
         "cacheRead": 0.26,
+        "maxOutputTokens": 128000,
         "contextWindow": 1000000
       },
       {
@@ -720,6 +1102,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "input": 1.4,
         "output": 4.4,
         "cacheRead": 0.26,
+        "maxOutputTokens": 128000,
         "contextWindow": 200000
       },
       {
@@ -727,6 +1110,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "input": 1,
         "output": 3.2,
         "cacheRead": 0.2,
+        "maxOutputTokens": 128000,
         "contextWindow": 200000
       },
       {
@@ -734,6 +1118,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "input": 0.6,
         "output": 2.2,
         "cacheRead": 0.11,
+        "maxOutputTokens": 128000,
         "contextWindow": 200000
       },
       {
@@ -741,6 +1126,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "input": 0.6,
         "output": 2.2,
         "cacheRead": 0.11,
+        "maxOutputTokens": 128000,
         "contextWindow": 200000
       },
       {
@@ -838,7 +1224,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         ]
       }
     ],
-    "updatedAt": "2026-11-28",
+    "updatedAt": "2026-12-01",
     "models": [
       {
         "model": "kimi-k3.1-pro",
@@ -846,7 +1232,9 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 10,
         "cacheRead": 0.2,
         "cacheWrite5m": 2,
-        "cacheWrite1h": 4
+        "cacheWrite1h": 4,
+        "maxOutputTokens": 1048576,
+        "contextWindow": 1048576
       },
       {
         "model": "kimi-k3.1-pro-highspeed",
@@ -854,7 +1242,9 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 20,
         "cacheRead": 0.2,
         "cacheWrite5m": 4,
-        "cacheWrite1h": 8
+        "cacheWrite1h": 8,
+        "maxOutputTokens": 1048576,
+        "contextWindow": 1048576
       },
       {
         "model": "kimi-k3",
@@ -862,25 +1252,30 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 15,
         "cacheRead": 0.3,
         "cacheWrite5m": 3,
-        "cacheWrite1h": 6
+        "cacheWrite1h": 6,
+        "maxOutputTokens": 1048576,
+        "contextWindow": 1048576
       },
       {
         "model": "kimi-k2.7-code",
         "input": 0.95,
         "output": 4,
-        "cacheRead": 0.19
+        "cacheRead": 0.19,
+        "contextWindow": 262144
       },
       {
         "model": "kimi-k2.7-code-highspeed",
         "input": 1.9,
         "output": 8,
-        "cacheRead": 0.38
+        "cacheRead": 0.38,
+        "contextWindow": 262144
       },
       {
         "model": "kimi-k2.6",
         "input": 0.95,
         "output": 4,
-        "cacheRead": 0.16
+        "cacheRead": 0.16,
+        "contextWindow": 262144
       }
     ]
   },
@@ -933,37 +1328,318 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-11-17",
+    "updatedAt": "2026-12-01",
     "models": [
       {
-        "model": "qwen3-max",
-        "input": 1.2,
-        "output": 6
+        "model": "qwen3.8-max",
+        "input": 1.65,
+        "output": 4.951,
+        "cacheRead": 0.206,
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000
       },
       {
-        "model": "qwen3-coder",
-        "input": 0.3,
-        "output": 1.2
+        "model": "qwen3.7-max",
+        "input": 1.65,
+        "output": 4.951,
+        "cacheRead": 0.33,
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen-max",
-        "input": 1.6,
-        "output": 6.4
+        "input": 0.345,
+        "output": 1.377,
+        "cacheRead": 0.072,
+        "maxOutputTokens": 8192,
+        "contextWindow": 32768
+      },
+      {
+        "model": "qwen3.7-plus",
+        "input": 0.276,
+        "output": 1.101,
+        "cacheRead": 0.056,
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 256000,
+          "rates": {
+            "input": 0.826,
+            "output": 3.301,
+            "cacheRead": 0.166
+          }
+        }
+      },
+      {
+        "model": "qwen3.6-plus",
+        "input": 0.276,
+        "output": 1.651,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 256000,
+          "rates": {
+            "input": 1.101,
+            "output": 6.602
+          }
+        }
+      },
+      {
+        "model": "qwen3.5-plus",
+        "input": 0.115,
+        "output": 0.688,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 128000,
+          "rates": {
+            "input": 0.287,
+            "output": 1.72
+          }
+        }
       },
       {
         "model": "qwen-plus",
-        "input": 0.4,
-        "output": 1.2
+        "input": 0.115,
+        "output": 0.287,
+        "cacheRead": 0.023,
+        "maxOutputTokens": 32768,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 128000,
+          "rates": {
+            "input": 0.345,
+            "output": 2.868,
+            "cacheRead": 0.069
+          }
+        }
       },
       {
-        "model": "qwen-turbo",
-        "input": 0.05,
-        "output": 0.2
+        "model": "qwen3.8-flash",
+        "input": 0.113,
+        "output": 0.382,
+        "cacheRead": 0.014,
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000
       },
       {
-        "model": "qwen-long",
-        "input": 0.07,
-        "output": 0.28
+        "model": "qwen3.7-flash",
+        "input": 0.028,
+        "output": 0.11,
+        "cacheRead": 0.006,
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 32000,
+          "rates": {
+            "input": 0.083,
+            "output": 0.33,
+            "cacheRead": 0.017
+          }
+        }
+      },
+      {
+        "model": "qwen3.6-flash",
+        "input": 0.165,
+        "output": 0.99,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 256000,
+          "rates": {
+            "input": 0.66,
+            "output": 3.961
+          }
+        }
+      },
+      {
+        "model": "qwen3.5-flash",
+        "input": 0.029,
+        "output": 0.287,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 128000,
+          "rates": {
+            "input": 0.115,
+            "output": 1.147
+          }
+        }
+      },
+      {
+        "model": "qwen-flash",
+        "input": 0.022,
+        "output": 0.216,
+        "cacheRead": 0.005,
+        "maxOutputTokens": 32768,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 128000,
+          "rates": {
+            "input": 0.087,
+            "output": 0.861,
+            "cacheRead": 0.018
+          }
+        }
+      },
+      {
+        "model": "qwen-plus-character",
+        "input": 0.115,
+        "output": 0.287,
+        "cacheRead": 0.023,
+        "maxOutputTokens": 32768,
+        "contextWindow": 32768
+      },
+      {
+        "model": "qwen-flash-character",
+        "input": 0.034,
+        "output": 0.203,
+        "cacheRead": 0.007,
+        "maxOutputTokens": 4096,
+        "contextWindow": 8192
+      },
+      {
+        "model": "qwen3-coder-flash",
+        "input": 0.144,
+        "output": 0.574,
+        "cacheRead": 0.029,
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 32000,
+          "rates": {
+            "input": 0.216,
+            "output": 0.861,
+            "cacheRead": 0.044
+          }
+        }
+      },
+      {
+        "model": "qwen-mt-plus",
+        "input": 0.259,
+        "output": 0.775,
+        "maxOutputTokens": 8192,
+        "contextWindow": 16384
+      },
+      {
+        "model": "qwen-mt-flash",
+        "input": 0.101,
+        "output": 0.28,
+        "maxOutputTokens": 8192,
+        "contextWindow": 16384
+      },
+      {
+        "model": "qwen-mt-lite",
+        "input": 0.086,
+        "output": 0.229,
+        "maxOutputTokens": 8192,
+        "contextWindow": 16384
+      },
+      {
+        "model": "qwen-doc-turbo",
+        "input": 0.087,
+        "output": 0.144,
+        "maxOutputTokens": 8192,
+        "contextWindow": 262144
+      },
+      {
+        "model": "qwen-deep-research",
+        "input": 7.742,
+        "output": 23.367,
+        "maxOutputTokens": 32768,
+        "contextWindow": 1000000
+      },
+      {
+        "model": "qwen3.8-2.4t-a95b",
+        "input": 1.65,
+        "output": 4.951,
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000
+      },
+      {
+        "model": "qwen3.8-27b",
+        "input": 0.424,
+        "output": 1.696,
+        "cacheRead": 0.085,
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000
+      },
+      {
+        "model": "qwen3.6-27b",
+        "input": 0.412564,
+        "output": 2.475384,
+        "maxOutputTokens": 65536,
+        "contextWindow": 262144
+      },
+      {
+        "model": "qwen3.6-35b-a3b",
+        "input": 0.248,
+        "output": 1.485,
+        "maxOutputTokens": 65536,
+        "contextWindow": 262144
+      },
+      {
+        "model": "qwen3.5-122b-a10b",
+        "input": 0.115,
+        "output": 0.917,
+        "maxOutputTokens": 65536,
+        "contextWindow": 262144,
+        "longPrompt": {
+          "threshold": 128000,
+          "rates": {
+            "input": 0.287,
+            "output": 2.294
+          }
+        }
+      },
+      {
+        "model": "qwen3.5-27b",
+        "input": 0.086,
+        "output": 0.688,
+        "maxOutputTokens": 65536,
+        "contextWindow": 262144,
+        "longPrompt": {
+          "threshold": 128000,
+          "rates": {
+            "input": 0.258,
+            "output": 2.064
+          }
+        }
+      },
+      {
+        "model": "qwen3.5-35b-a3b",
+        "input": 0.057,
+        "output": 0.459,
+        "maxOutputTokens": 65536,
+        "contextWindow": 262144,
+        "longPrompt": {
+          "threshold": 128000,
+          "rates": {
+            "input": 0.229,
+            "output": 1.835
+          }
+        }
+      },
+      {
+        "model": "qwen3.5-397b-a17b",
+        "input": 0.172,
+        "output": 1.032,
+        "maxOutputTokens": 65536,
+        "contextWindow": 262144,
+        "longPrompt": {
+          "threshold": 128000,
+          "rates": {
+            "input": 0.43,
+            "output": 2.58
+          }
+        }
+      },
+      {
+        "model": "qwen4-max",
+        "input": 1.413,
+        "output": 4.24,
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000
       }
     ]
   }
