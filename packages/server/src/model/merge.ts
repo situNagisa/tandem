@@ -17,7 +17,7 @@ export interface RuleOutcome {
 
 export interface CombinedRows {
   models: ModelPriceEntry[];
-  skipped: Array<{ rule: number; text: string; reason: string }>;
+  skipped: Array<{ rule: number; text: string; reason: string; kind?: 'missing-label' }>;
 }
 
 /** 各条规则的结果按模型名合并；仍没有输入或输出单价的模型进 skipped。 */

@@ -5,6 +5,7 @@ import {
   TABLE_FIELDS,
   cleanCellText,
   entryFromCells,
+  isNotApplicable,
   priceOf,
   tokenCountOf,
   type PartialEntry,
@@ -13,6 +14,7 @@ import {
 export interface SkippedRow {
   text: string;
   reason: string;
+  kind?: 'missing-label';
 }
 
 export interface RuleRows {
@@ -39,7 +41,11 @@ export interface TransposeShape {
 /** 型号行里写的是型号 id（HTML）还是展示名（Markdown 表）。 */
 type NameStyle = 'id' | 'display';
 
-function fieldValue(key: (typeof TABLE_FIELDS)[number], cell: string | undefined): { value?: number; problem?: string } {
+function fieldValue(
+  key: (typeof TABLE_FIELDS)[number],
+  cell: string | undefined,
+): { value?: number; problem?: string; notApplicable?: boolean } {
+  if (isNotApplicable(cell)) return { notApplicable: true };
   if (key === 'maxOutputTokens' || key === 'contextWindow') {
     const label = key === 'maxOutputTokens' ? '单次输出上限' : '上下文长度';
     const token = tokenCountOf(cell);
@@ -121,6 +127,7 @@ export function transposeRows(grid: string[][], shape: TransposeShape, style: Na
       // 这一行没有这一列（表格本身少一列）：这个字段不提供，不算取不出。
       if (matched[column] === undefined) continue;
       const parsed = fieldValue(key, matched[column]);
+      if (parsed.notApplicable) continue;
       if (parsed.value === undefined) {
         const list = problems.get(model) ?? [];
         list.push(parsed.problem ?? `${key} 取不出数值`);

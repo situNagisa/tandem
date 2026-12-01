@@ -15,9 +15,17 @@ export const TABLE_FIELDS = [
   'contextWindow',
 ] as const;
 
+/** 官方写明“不适用”的单元格：空、-、—、–、−、\、N/A。这个字段没有，不算取不出。 */
+export function isNotApplicable(cell: string | undefined): boolean {
+  const text = (cell ?? '').trim();
+  return !text || /^(?:[-—–−\\]|n\/?a)$/i.test(text);
+}
+
 export function priceOf(cell: string | undefined): number | undefined {
   if (!cell) return undefined;
-  const match = cell.replace(/,/g, '').match(/\$?\s*([\d]+(?:\.[\d]+)?)/);
+  const text = cell.trim();
+  if (/^(?:free|免费)$/i.test(text)) return 0;
+  const match = text.replace(/,/g, '').match(/\$?\s*([\d]+(?:\.[\d]+)?)/);
   return match ? Number(match[1]) : undefined;
 }
 
@@ -82,8 +90,8 @@ export function entryFromCells(
     const index = columns[key];
     if (index === undefined) continue;
     const cell = cells[index];
-    // 这一行没有这一列（表格本身少一列）：这个字段不提供，不算取不出。
-    if (cell === undefined) continue;
+    // 这一行没有这一列（表格本身少一列）或官方写明不适用：这个字段不提供，不算取不出。
+    if (cell === undefined || isNotApplicable(cell)) continue;
     if (key === 'maxOutputTokens' || key === 'contextWindow') {
       const token = tokenCountOf(cell);
       if (token.value === undefined) {

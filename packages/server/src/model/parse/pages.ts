@@ -67,6 +67,7 @@ export function indexPages(rule: PagesRule, text: string): PageLink[] {
 export function parsePagesRule(rule: PagesRule, pages: PageText[]): RuleRows {
   const rows: PartialEntry[] = [];
   const skipped: SkippedRow[] = [];
+  const labels = new Set<ModelTableField>();
   for (const page of pages) {
     const rawModel = rule.model === 'title' ? firstHeading(page.text) : page.model;
     const model = rawModel ? modelNameFromText(rawModel) : '';
@@ -75,10 +76,20 @@ export function parsePagesRule(rule: PagesRule, pages: PageText[]): RuleRows {
       skipped.push({ text: page.url, reason: `页面 ${page.url} ${what}，取不出型号` });
       continue;
     }
-    const entry = parsePageOf(rule, page, model, skipped);
+    const entry = parsePageOf(rule, page, model, skipped, labels);
     if (entry) rows.push(entry);
   }
+  assertLabelsFound(rule, labels);
   return { rows, skipped };
+}
+
+/** 某个字段的标签在所有型号页上都没出现：规则失败，避免页面改版后静默取空。 */
+function assertLabelsFound(rule: PagesRule, labels: Set<ModelTableField>): void {
+  for (const [field, label] of fieldEntries(rule)) {
+    if (!labels.has(field)) {
+      throw new Error(`字段 ${field} 的标签「${label}」在所有型号页上都没有找到`);
+    }
+  }
 }
 
 /** 一页多型号：按 `## ` 分节，节标题的 `{% id="…" %}` 当型号名来源（如 Gemini 定价页）。 */
@@ -92,6 +103,7 @@ export function parsePagesSections(rule: PagesRule, url: string, text: string): 
     throw new Error(`link 不是合法的正则（${(err as Error).message}）`);
   }
   const seen = new Set<string>();
+  const labels = new Set<ModelTableField>();
   for (const section of splitSections(text)) {
     const id = /\{%\s*id="([^"]+)"\s*%\}/.exec(section.heading)?.[1] ?? '';
     if (!id) continue;
@@ -108,9 +120,10 @@ export function parsePagesSections(rule: PagesRule, url: string, text: string): 
     }
     if (seen.has(model)) continue;
     seen.add(model);
-    const entry = parsePageOf(rule, { url, text: section.body.join('\n') }, model, skipped);
+    const entry = parsePageOf(rule, { url, text: section.body.join('\n') }, model, skipped, labels);
     if (entry) rows.push(entry);
   }
+  assertLabelsFound(rule, labels);
   return { rows, skipped };
 }
 
@@ -142,50 +155,67 @@ function parsePageOf(
   page: PageText,
   model: string,
   skipped: SkippedRow[],
+  labels: Set<ModelTableField>,
 ): PartialEntry | undefined {
   let scope = page.text;
   if (rule.after) {
     const at = page.text.indexOf(rule.after);
-    if (at < 0) {
-      for (const [field, label] of fieldEntries(rule)) {
-        skipped.push({
-          text: model,
-          reason: `页面 ${page.url} 没有找到「${rule.after}」之后的内容，取不到${FIELD_NAMES[field]}「${label}」`,
-        });
-      }
-      return undefined;
-    }
+    if (at < 0) return undefined;
     scope = page.text.slice(at + rule.after.length);
   }
 
+  const entries = fieldEntries(rule);
   const entry: PartialEntry = { model };
   let hasField = false;
-  const prices = fieldEntries(rule).filter(([field]) => PRICE_FIELDS.has(field));
+  let hasPrice = false;
+  const prices = entries.filter(([field]) => PRICE_FIELDS.has(field));
   const tiers = prices.length ? tierBlocks(scope) : NO_TIERS;
 
-  for (const [field, label] of fieldEntries(rule)) {
+  for (const [field, label] of entries) {
     // 分档价格只从第一档取；第二档留在 longPrompt，避免把第二档当成所有请求的单价。
     const where = PRICE_FIELDS.has(field) && tiers.blocks.length ? tiers.blocks[0]! : scope;
     const found = findFieldValue(where, label, field);
-    if ('value' in found) {
+    if (found.value !== undefined) {
+      labels.add(field);
       setField(entry, field, found.value);
       hasField = true;
-    } else {
-      skipped.push({ text: model, reason: `页面 ${page.url} ${found.reason}` });
+      if (PRICE_FIELDS.has(field)) hasPrice = true;
+      continue;
     }
+    if (!found.labelFound) {
+      // 单价标签缺失由下面“没有单价”一条概括；上下文/最大输出缺标签只记一条不显示的行。
+      if (!PRICE_FIELDS.has(field)) {
+        skipped.push({
+          text: model,
+          reason: `页面 ${page.url} 没有找到「${label}」`,
+          kind: 'missing-label',
+        });
+      }
+      continue;
+    }
+    labels.add(field);
+    if (!found.reason || PRICE_FIELDS.has(field)) continue;
+    skipped.push({ text: model, reason: `页面 ${page.url} ${found.reason}` });
   }
 
   if (tiers.blocks.length >= 2) {
-    const second = tiers.blocks[1]!;
     const rates: PartialEntry = { model };
+    let secondProblem = false;
     for (const [field, label] of prices) {
       if (field === 'cacheWrite1h') continue;
-      const found = findFieldValue(second, label, field);
-      if ('value' in found) setField(rates, field, found.value);
+      const found = findFieldValue(tiers.blocks[1]!, label, field);
+      if (found.value !== undefined) {
+        labels.add(field);
+        setField(rates, field, found.value);
+      } else if (found.labelFound) {
+        labels.add(field);
+        if (found.reason) secondProblem = true;
+      }
     }
-    if (rates.input === undefined || rates.output === undefined) {
+    if (secondProblem && (rates.input === undefined || rates.output === undefined)) {
       skipped.push({ text: model, reason: `页面 ${page.url} 的第二档价格取不出输入或输出单价` });
-    } else {
+    }
+    if (rates.input !== undefined && rates.output !== undefined) {
       entry.longPrompt = {
         threshold: tiers.threshold,
         rates: {
@@ -198,11 +228,17 @@ function parsePageOf(
       hasField = true;
     }
   }
-  for (let index = 2; index < tiers.markers.length; index++) {
+  if (tiers.markers.length > 2) {
     skipped.push({
       text: model,
-      reason: `页面 ${page.url} 的价格还有第 ${index + 1} 档「${tiers.markers[index]}」，数据文件只记第一档与第二档`,
+      reason: `页面 ${page.url} 的价格还有第 3 档及以后「${tiers.markers.slice(2).join('」「')}」，数据文件只记第一档与第二档`,
     });
+  }
+
+  // 型号页上一个单价都没有：只记一条；模型不必产出（合并时不会再重复记一次）。
+  if (prices.length && !hasPrice) {
+    skipped.push({ text: model, reason: `页面 ${page.url} 没有单价` });
+    return undefined;
   }
   return hasField ? entry : undefined;
 }
@@ -215,16 +251,6 @@ function setField(entry: PartialEntry, field: ModelTableField, value: number): v
   if (field === 'cacheWrite') entry.cacheWrite5m = value;
   else entry[field] = value;
 }
-
-const FIELD_NAMES: Record<ModelTableField, string> = {
-  input: '单价',
-  output: '单价',
-  cacheRead: '单价',
-  cacheWrite: '单价',
-  cacheWrite1h: '单价',
-  maxOutputTokens: '最大输出',
-  contextWindow: '上下文长度',
-};
 
 interface TierBlocks {
   blocks: string[];

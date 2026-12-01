@@ -175,6 +175,8 @@ export interface ModelPriceSkippedRow {
   /** 这一行的原文。 */
   text: string;
   reason: string;
+  /** 型号页上没有这个标签：字段没有，不算取不出，预览里不显示。 */
+  kind?: 'missing-label';
 }
 
 export interface ModelPricePreview {

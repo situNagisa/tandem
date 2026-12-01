@@ -267,7 +267,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       {
         "url": "https://developers.openai.com/api/docs/models/all.md",
         "type": "pages",
-        "link": "/api/docs/models/(?!(?:gpt-(?:image|realtime|audio|live|transcribe)|gpt-4o-(?:audio|realtime)|gpt-4o-mini-(?:audio|realtime|transcribe|tts)|gpt-4o-transcribe|tts-|whisper-|text-embedding-|text-moderation|omni-moderation|chatgpt-image))([a-z0-9.-]+)\\.md",
+        "link": "/api/docs/models/(?!(?:compare|gpt-(?:image|realtime|audio|live|transcribe)|gpt-4o-(?:audio|realtime)|gpt-4o-mini-(?:audio|realtime|transcribe|tts)|gpt-4o-transcribe|tts-|whisper-|text-embedding-|text-moderation|omni-moderation|chatgpt-image))([a-z0-9.-]+)\\.md",
         "model": "link",
         "fields": {
           "input": "Input",
@@ -1160,10 +1160,32 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "cacheRead": 0.22
       },
       {
+        "model": "glm-4-32b-0414-128k",
+        "input": 0.1,
+        "output": 0.1
+      },
+      {
+        "model": "glm-4.7-flash",
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0
+      },
+      {
+        "model": "glm-4.5-flash",
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0
+      },
+      {
         "model": "glm-4.6v",
         "input": 0.3,
         "output": 0.9,
         "cacheRead": 0.05
+      },
+      {
+        "model": "glm-ocr",
+        "input": 0.03,
+        "output": 0.03
       },
       {
         "model": "glm-4.6v-flashx",
@@ -1176,6 +1198,12 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "input": 0.6,
         "output": 1.8,
         "cacheRead": 0.11
+      },
+      {
+        "model": "glm-4.6v-flash",
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0
       }
     ]
   },
