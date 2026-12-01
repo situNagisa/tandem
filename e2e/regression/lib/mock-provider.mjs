@@ -129,12 +129,57 @@ export function createMockProvider() {
       )
       return
     }
+    // 反馈1201#01：一个分组拉回 34 个模型（含 claude-sonnet-5），模型列表够长、够深，
+    // 点行时才会出现「聚焦把祖先滚走」的位置。
+    if (req.method === 'GET' && pathname.includes('/fb1201/') && pathname.endsWith('/models')) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          data: [
+            'claude-sonnet-5',
+            'claude-sonnet-4-5',
+            'claude-opus-5',
+            'claude-opus-4-6',
+            'claude-haiku-5',
+            'claude-haiku-4-5',
+            'deepseek-v4-pro',
+            'deepseek-v4',
+            'deepseek-chat',
+            'deepseek-reasoner',
+            'gpt-6',
+            'gpt-6-mini',
+            'gpt-5.5',
+            'gpt-5.5-mini',
+            'gpt-5',
+            'o7',
+            'o7-mini',
+            'gemini-4-pro',
+            'gemini-4-flash',
+            'gemini-3-5-pro',
+            'gemini-3-5-flash',
+            'kimi-k3',
+            'kimi-k2-5',
+            'glm-6',
+            'glm-5',
+            'qwen-4-max',
+            'qwen-4-turbo',
+            'doubao-3-pro',
+            'doubao-3-lite',
+            'mistral-large-4',
+            'grok-5',
+            'llama-5-405b',
+            'command-r-plus-3',
+            'ernie-6',
+          ].map((id) => ({ id, object: 'model' })),
+        }),
+      )
+      return
+    }
     if (req.method === 'GET' && pathname.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ data: [{ id: 'mock-1', object: 'model' }] }))
       return
-    }
-    // ---------- Anthropic /v1/messages：[MODEL-18…20] / [CONV-20/21] 输出上限 ----------
+    }    // ---------- Anthropic /v1/messages：[MODEL-18…20] / [CONV-20/21] 输出上限 ----------
     if (req.method === 'POST' && pathname.endsWith('/messages')) {
       let raw = ''
       for await (const chunk of req) raw += chunk

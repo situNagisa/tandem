@@ -44,7 +44,7 @@ import { killExecutorsUnder, runExecutorCheck } from '../executor-check.mjs'
 
 export const feature = 'settings'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [27, 28, 29, 30, 31, 32, 54, 99, 101, 102, 108, 109, 148, 163, 173]
+export const order = [27, 28, 29, 30, 31, 32, 54, 99, 101, 102, 108, 109, 148, 163, 173, 601]
 
 export function register(checks, ctx) {
   const {
@@ -54,6 +54,7 @@ export function register(checks, ctx) {
     fb2102,
     fbAdjust,
     fbAdjustMobile,
+    fb1201,
     newPage,
     openSession,
     gotoSession,
@@ -715,6 +716,129 @@ desktop('快捷键：外观页由命令注册表生成、自定义生效、冲�
       const warning = (await dialog2.getByRole('status').textContent()) ?? ''
       assert.ok(warning.includes('冲突'), `冲突没有提示：${warning}`)
       await dialog2.getByRole('button', { name: '全部恢复默认' }).click()
+      await closeSettings(page)
+    })
+
+fb1201('反馈1201#01 点模型行不会把设置弹层滚走（标题栏与导航留在原位）', async (page) => {
+      // 用户原话「严重bug，整个界面直接偏移了」：设置弹层打开在「账号与模型」，展开账号、
+      // 编辑分组、自动拉取模型后点模型行，弹层标题栏消失、左侧导航与右侧内容一起上移。
+      // 原因是行里 sr-only 复选框没有定位祖先，聚焦时浏览器把它连同每个可滚动祖先
+      // （包括 overflow 为 hidden 的弹层面板）一起滚到它那里，而面板没有滚动条、滚不回来。
+      const dialog = await openSettings(page, '账号与模型', 'desktop')
+
+      // 每一步之后的不变式：弹层面板与遮罩都没有被滚动，标题栏还在面板里，导航第一项没动。
+      let navTop = null
+      const frame = async (label) => {
+        const state = await page.evaluate(() => {
+          const panel = document.querySelector('.modal-panel')
+          const scrim = panel?.parentElement
+          const title = panel?.querySelector('h2')
+          const firstNav = document.querySelector('[data-settings-page]')
+          const content = document.querySelector('[data-settings-page-content]')
+          const titleRect = title?.getBoundingClientRect()
+          const panelRect = panel?.getBoundingClientRect()
+          return {
+            panelTop: panel?.scrollTop ?? null,
+            panelLeft: panel?.scrollLeft ?? null,
+            scrimTop: scrim?.scrollTop ?? null,
+            titleInside: !!(titleRect && panelRect && titleRect.top >= panelRect.top - 0.5 && titleRect.bottom <= panelRect.bottom + 0.5),
+            navTop: firstNav ? Math.round(firstNav.getBoundingClientRect().top) : null,
+            contentTop: content?.scrollTop ?? null,
+          }
+        })
+        assert.equal(state.panelTop, 0, `${label}：设置弹层面板被滚动了（scrollTop=${state.panelTop}）`)
+        assert.equal(state.panelLeft, 0, `${label}：设置弹层面板被横向滚动了（scrollLeft=${state.panelLeft}）`)
+        assert.equal(state.scrimTop, 0, `${label}：弹层遮罩被滚动了（scrollTop=${state.scrimTop}）`)
+        assert.ok(state.titleInside, `${label}：弹层标题栏「设置」不在面板内`)
+        if (navTop === null) navTop = state.navTop
+        else assert.equal(state.navTop, navTop, `${label}：设置导航第一项从 ${navTop} 移到了 ${state.navTop}`)
+        return state
+      }
+
+      // 用鼠标滚轮把目标滚到可点的范围，再按坐标点击：locator.click() 自己会先 scrollIntoView，
+      // 那样即使产品有问题也会先被它滚一下，看不出是谁滚的。
+      // offset 给定时只要求目标顶边落在视口内（用于比视口还高的容器，按容器内的固定位置点）。
+      const positionAt = async (locator, offset = null) => {
+        for (let index = 0; index < 40; index += 1) {
+          const box = await locator.boundingBox()
+          if (!box) break
+          const visible = offset ? box.y >= 130 && box.y <= 400 : box.y >= 130 && box.y + box.height <= 700
+          if (visible) return box
+          await page.mouse.move(1000, 400)
+          await page.mouse.wheel(0, box.y < 130 ? -260 : 260)
+          await page.waitForTimeout(60)
+        }
+        return locator.boundingBox()
+      }
+      const clickAt = async (locator, offset = null) => {
+        const box = await positionAt(locator, offset)
+        assert.ok(box, '目标不在页面上')
+        const point = offset ?? { x: box.width / 2, y: box.height / 2 }
+        await page.mouse.click(box.x + point.x, box.y + point.y)
+      }
+      // 勾选变化会让上面的「模型」表增减一行，内容区允许跟着挪这一行的距离。
+      const assertContentStill = (after, before, label) =>
+        assert.ok(
+          Math.abs(after.contentTop - before.contentTop) <= 40,
+          `${label}后内容区被滚动了（${before.contentTop} → ${after.contentTop}）`,
+        )
+
+      await frame('打开设置')
+      const account = dialog.locator('[data-setting-id="profiles.models"]').filter({ hasText: 'ai gateway' }).first()
+      await clickAt(account.locator('button[aria-expanded]').first())
+      await page.waitForTimeout(300)
+      await frame('展开账号')
+
+      // 编辑分组 coding → 自动拉取模型 → 取消
+      await clickAt(page.getByRole('button', { name: '编辑分组 coding', exact: true }).first())
+      await page.waitForTimeout(400)
+      await frame('编辑分组 coding')
+      await clickAt(page.getByRole('button', { name: '自动拉取模型', exact: true }).first())
+      await dialog.getByText('claude-sonnet-5', { exact: true }).first().waitFor({ timeout: 15_000 })
+      await frame('coding 自动拉取模型')
+      await clickAt(page.getByRole('button', { name: '取消', exact: true }).first())
+      await page.waitForTimeout(400)
+      await frame('coding 取消')
+
+      // 编辑分组 deepseek-v4 → 自动拉取模型
+      await clickAt(page.getByRole('button', { name: '编辑分组 deepseek-v4', exact: true }).first())
+      await page.waitForTimeout(400)
+      await frame('编辑分组 deepseek-v4')
+      await clickAt(page.getByRole('button', { name: '自动拉取模型', exact: true }).first())
+      await dialog.getByText('claude-sonnet-5', { exact: true }).first().waitFor({ timeout: 15_000 })
+      await frame('deepseek-v4 自动拉取模型')
+
+      // 模型列表自身滚动（150px 的滚动列表，目标行在可视范围外时先把它滚进来）。
+      const row = dialog.locator('label').filter({ hasText: 'claude-sonnet-5' }).first()
+      await row.evaluate((el) => {
+        const list = el.parentElement
+        const listRect = list.getBoundingClientRect()
+        const rowRect = el.getBoundingClientRect()
+        list.scrollTop += rowRect.top - listRect.top - (list.clientHeight - rowRect.height) / 2
+      })
+      await page.waitForTimeout(150)
+      // 先滚到能点的位置再取基准：拉取、滚到按钮、滚到这里都会正常改变内容区位置，
+      // 只看点这一下有没有动。
+      const rowText = row.locator('span.font-mono').first()
+      await positionAt(rowText)
+      const beforeRow = await frame('准备点模型行')
+
+      // 点 claude-sonnet-5 行：只切换勾选，弹层与内容区都不许动。
+      await clickAt(rowText)
+      await page.waitForTimeout(500)
+      const afterRow = await frame('点 claude-sonnet-5 行')
+      assertContentStill(afterRow, beforeRow, '点模型行')
+
+      // 再点一下列表所在的框：同样不许让弹层或内容区移动。
+      const editor = dialog.locator('[data-group-editor]').first()
+      await positionAt(editor, { x: 6, y: 6 })
+      const beforeBox = await frame('准备点列表外的框')
+      await clickAt(editor, { x: 6, y: 6 })
+      await page.waitForTimeout(400)
+      const afterBox = await frame('点列表外的框')
+      assertContentStill(afterBox, beforeBox, '点列表外的框')
+
+      await page.screenshot({ path: path.join(shots, 'fb1201-01.png') })
       await closeSettings(page)
     })
 }

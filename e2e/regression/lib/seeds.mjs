@@ -911,6 +911,41 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       createdAt: Date.now() - 27_000,
     },
     {
+      // 反馈1201#01：一个账号三个分组；假上游 /fb1201 拉回 34 个模型，
+      // 拉取后点模型行时，行内复选框聚焦不能把设置弹层滚走。
+      id: 'p-aigw',
+      name: 'ai gateway',
+      kind: 'openai-compatible',
+      baseUrl: `http://127.0.0.1:${mockPort}/fb1201/v1`,
+      apiKey: 'reg-key-aigw',
+      models: ['aigw-a', 'aigw-b'],
+      defaultModel: 'aigw-a',
+      groups: [
+        {
+          id: 'g-aigw-coding',
+          name: 'coding',
+          apiKey: 'reg-key-aigw-coding',
+          models: ['aigw-a'],
+          defaultModel: 'aigw-a',
+        },
+        {
+          id: 'g-aigw-deepseek',
+          name: 'deepseek-v4',
+          apiKey: 'reg-key-aigw-deepseek',
+          models: ['aigw-b', 'aigw-c'],
+          defaultModel: 'aigw-b',
+        },
+        {
+          id: 'g-aigw-spare',
+          name: '备用',
+          apiKey: 'reg-key-aigw-spare',
+          models: ['aigw-d'],
+          defaultModel: 'aigw-d',
+        },
+      ],
+      createdAt: Date.now() - 25_000,
+    },
+    {
       // 分组行显示与更换的 Key：旧数据里第一个 Key 已停用、第二个启用，两者都保留；
       // 「无 Key」分组还没有任何 Key，点铅笔直接进入 Key 输入状态。
       id: 'p-keypick',

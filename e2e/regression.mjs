@@ -477,6 +477,8 @@ async function main() {
     const fb2102 = (name, fn) => checks.push({ name, viewport: 'desktop', context: 'fb2102', fn })
     // 反馈「调整」：与用户截图同类的深色 1440×900 窗口。
     const fbAdjust = (name, fn) => checks.push({ name, viewport: 'desktop', context: 'fb-adjust', fn })
+    // 反馈1201#01：与用户反馈包一致的 1738×831、缩放 1.1、深色窗口。
+    const fb1201 = (name, fn) => checks.push({ name, viewport: 'desktop', context: 'fb1201', fn })
     // 调整工具在手机布局（412×915、触屏）下同样可用。
     const fbAdjustMobile = (name, fn) =>
       checks.push({ name, viewport: 'mobile', context: 'fb-adjust-mobile', fn })
@@ -490,6 +492,7 @@ async function main() {
       fb2102,
       fbAdjust,
       fbAdjustMobile,
+      fb1201,
       home,
       wsHome,
       configDir,
@@ -610,6 +613,15 @@ async function main() {
           deviceScaleFactor: 2,
           isMobile: true,
           hasTouch: true,
+        })
+        await context.addInitScript(() => {
+          localStorage.setItem('tandem.theme.v1', 'dark')
+        })
+        ownContext = true
+      } else if (check.context === 'fb1201') {
+        context = await browser.newContext({
+          viewport: { width: 1738, height: 831 },
+          deviceScaleFactor: 1.1,
         })
         await context.addInitScript(() => {
           localStorage.setItem('tandem.theme.v1', 'dark')
