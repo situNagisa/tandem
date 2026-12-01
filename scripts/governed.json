@@ -13,7 +13,8 @@
       "entry": "index.ts",
       "imports": [
         "@tandem/protocol",
-        "packages/server/src/util"
+        "packages/server/src/util",
+        "packages/server/src/net/proxy.ts"
       ]
     },
     {

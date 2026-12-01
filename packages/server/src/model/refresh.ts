@@ -1,5 +1,6 @@
 // 刷新：逐条规则抓取定价页、读文本、解析，按模型名合并后给出差异预览（不写入）。
 import type { ModelPricePreview, ModelPriceRule, ModelPriceVendor } from '@tandem/protocol';
+import { describeRoute, routeForUrl } from '../net/proxy.js';
 import { combineRules, diffVendor, mergeVendorModels, type CombinedRows, type RuleOutcome } from './merge.js';
 import { parseHtmlTable } from './parse/html-table.js';
 import { parseJson } from './parse/json.js';
@@ -173,11 +174,12 @@ async function fetchText(url: string, accept: string, timeout: number, until?: s
       signal: AbortSignal.timeout(timeout),
     });
   } catch (err) {
+    const route = describeRoute(routeForUrl(url));
     const message = messageOf(err, '网络错误');
-    if (/abort|timeout/i.test(message)) throw new Error('请求失败：超时');
-    throw new Error(`请求失败：${message}`);
+    if (/abort|timeout/i.test(message)) throw new Error(`请求失败（${route}）：超时`);
+    throw new Error(`请求失败（${route}）：${message}`);
   }
-  if (!res.ok) throw new Error(`请求失败：HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`请求失败（${describeRoute(routeForUrl(url))}）：HTTP ${res.status}`);
   return readFetched(res, until);
 }
 
