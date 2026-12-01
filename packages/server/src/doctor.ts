@@ -20,12 +20,14 @@ import { testProfile } from './providers/index.js';
 import { sttCapabilities } from './stt.js';
 import { decodeProcessOutput } from './util/encoding.js';
 import { errorMessage } from './util/text.js';
+import { proxyStatus } from './net/proxy.js';
 
 export const DOCTOR_CHECK_IDS = [
   'node',
   'dataDir',
   'disk',
   'listen',
+  'proxy',
   'firewall',
   'profiles',
   'git',
@@ -245,6 +247,34 @@ function listenCheck(host: Host, listen: { host: string; port: number }): Doctor
     );
   }
   return check('listen', '监听地址', 'ok', `监听 ${where}。`);
+}
+
+/** 诊断里的「网络代理」一项；单独导出便于按不同的代理状态断言显示内容。 */
+export function proxyCheck(): DoctorCheck {
+  const status = proxyStatus();
+  const fix =
+    '需要经代理访问外部网络时，设置 HTTPS_PROXY / HTTP_PROXY（例如 http://127.0.0.1:7897）后重启工作站；Windows 桌面版跟随系统的代理设置。';
+  if (status.kind === 'direct') {
+    if (status.unsupported) {
+      return check(
+        'proxy',
+        '网络代理',
+        'warn',
+        `直连（系统代理是 ${status.unsupported}，工作站只支持 HTTP/HTTPS 代理）。`,
+        '把系统代理换成 HTTP 代理，或设置 HTTPS_PROXY / HTTP_PROXY 环境变量后重启工作站。',
+      );
+    }
+    return check('proxy', '网络代理', 'ok', '直连（没有设置代理）。', fix);
+  }
+  const same = status.http && status.https && status.http.host === status.https.host && status.http.port === status.https.port;
+  const label = same
+    ? `${status.http!.host}:${status.http!.port}`
+    : [
+        status.http ? `HTTP 经 ${status.http.host}:${status.http.port}` : 'HTTP 直连',
+        status.https ? `HTTPS 经 ${status.https.host}:${status.https.port}` : 'HTTPS 直连',
+      ].join('，');
+  const source = status.source === 'system' ? 'Windows 系统代理' : '环境变量';
+  return check('proxy', '网络代理', 'ok', `经代理 ${label}（来源：${source}）。回环地址直连。`);
 }
 
 async function firewallCheck(listen: { host: string; port: number }): Promise<DoctorCheck> {
@@ -715,6 +745,7 @@ export async function runDoctor(host: Host, options: DoctorOptions): Promise<Doc
   await push('dataDir', () => dataDirCheck(host));
   await push('disk', () => diskCheck(host));
   await push('listen', () => listenCheck(host, options.listen));
+  await push('proxy', proxyCheck);
   await push('firewall', () => firewallCheck(options.listen));
   if (selected.has('profiles')) {
     ran.push('profiles');

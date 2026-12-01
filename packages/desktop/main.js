@@ -9,6 +9,7 @@ const {
   ipcMain,
   nativeImage,
   nativeTheme,
+  session,
   shell,
   dialog,
 } = require('electron');
@@ -107,13 +108,66 @@ function isAppUrl(url) {
 
 async function loadServerModules() {
   if (!serverModules) {
-    const [workstation, configMod] = await Promise.all([
+    const [workstation, configMod, proxyMod] = await Promise.all([
       import(pathToFileURL(path.join(serverDir, 'workstation', 'server.js')).href),
       import(pathToFileURL(path.join(serverDir, 'config.js')).href),
+      import(pathToFileURL(path.join(serverDir, 'net', 'proxy.js')).href),
     ]);
-    serverModules = { createWorkstation: workstation.createWorkstation, ...configMod };
+    serverModules = {
+      createWorkstation: workstation.createWorkstation,
+      ...configMod,
+      configureProxy: proxyMod.configureProxy,
+    };
   }
   return serverModules;
+}
+
+// ---------- 对外请求的代理 ----------
+
+function hasProxyEnv() {
+  return Boolean(
+    process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy,
+  );
+}
+
+/** Windows 系统代理的例外列表：注册表 Internet Settings 的 ProxyOverride（分号分隔）。 */
+function readProxyOverride() {
+  try {
+    const { execFileSync } = require('node:child_process');
+    const output = execFileSync(
+      'reg',
+      [
+        'query',
+        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
+        '/v',
+        'ProxyOverride',
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    );
+    const match = /ProxyOverride\s+REG_\w+\s+(.*)/.exec(output);
+    return match ? match[1].trim() : '';
+  } catch (err) {
+    // 读不到就按没有例外列表继续；回环地址由代理模块固定直连。
+    console.error('[proxy] 读取 ProxyOverride 失败:', (err && err.message) || err);
+    return '';
+  }
+}
+
+/**
+ * 把 Windows 的系统代理交给工作站：Electron 的 resolveProxy 给代理地址（含 PAC 与例外规则），
+ * 注册表给 ProxyOverride。环境变量里有代理时以环境变量为准，不查系统代理。
+ */
+async function configureOutboundProxy(mods) {
+  let system;
+  if (process.platform === 'win32' && !hasProxyEnv()) {
+    try {
+      const resolved = await session.defaultSession.resolveProxy('https://developers.openai.com/');
+      system = { resolved, override: readProxyOverride() };
+    } catch (err) {
+      console.error('[proxy] 读取 Windows 系统代理失败，按直连处理:', (err && err.message) || err);
+    }
+  }
+  mods.configureProxy({ system });
 }
 
 // ---------- 端口与已有工作站探测 ----------
@@ -220,6 +274,7 @@ async function stopWorkstation() {
 
 async function startWorkstation() {
   const mods = await loadServerModules();
+  await configureOutboundProxy(mods);
   const home = mods.tandemHome();
   const existing = await probeExistingWorkstation(home);
   if (existing) {
