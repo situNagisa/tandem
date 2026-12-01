@@ -146,6 +146,15 @@ function modelOf(table: ModelPriceTable, vendorId: string, model: string): Model
   return table.vendors.find((item) => item.id === vendorId)?.models.find((entry) => entry.model === model);
 }
 
+/** 自备的厂商必须从数据文件里载入成功；载不进来时把整表重建的说明带进失败信息。 */
+async function expectVendorLoaded(env: TableEnv, id: string): Promise<void> {
+  const table = await env.get();
+  assert.ok(
+    table.vendors.some((item) => item.id === id),
+    `自备的厂商 ${id} 没有从数据文件载入：${table.notice ?? '文件里没有这个厂商'}`,
+  );
+}
+
 // ---------- MODEL-5 ----------
 
 test('[MODEL-5] GET /api/model-prices 的模型条目带 maxOutputTokens，厂商带 rules 数组与 source', async () => {
@@ -789,6 +798,560 @@ test('[MODEL-6] 规则把一列或转置表的一行映射成上下文长度：1
             '确认写入后表里没有上下文长度',
           );
           assert.equal(modelOf(saved, 'test-vendor', 'table-ctx-t1')?.contextWindow, 256_000);
+        },
+      );
+    },
+  );
+});
+
+// ---------- MODEL-6：逐个型号页（pages 规则）与句子（text 规则） ----------
+
+test('[MODEL-6] 逐个型号页（model: link）：索引页的相对、绝对与重复链接，键值表、卡片、「标签: 值」三种页面都把上下文与最大输出带进预览', async () => {
+  // 上下文与最大输出在三页上用同两个标签、三种写法给出：键值表一行两对、卡片标题加下一段、「标签: 值」。
+  const pageMax = `# Qwen-Max
+
+<table>
+  <tr><td>上下文长度</td><td>1000000</td><td>最大输出长度</td><td>131072</td></tr>
+</table>
+`;
+  const pagePlus = `# Qwen-Plus
+
+> [card] 上下文长度
+> 262144
+
+> [card] 最大输出长度
+> 128K
+`;
+  const pageTurbo = `# Qwen-Turbo
+
+上下文长度: 1,048,576 tokens
+最大输出长度: 16,384 tokens
+`;
+  const prices = `<!doctype html><html><body>
+    <table id="prices">
+      <tr><td>qwen-max</td><td>$2.5 / 1M tokens</td><td>$10 / 1M tokens</td></tr>
+      <tr><td>qwen-plus</td><td>$0.8 / 1M tokens</td><td>$3.2 / 1M tokens</td></tr>
+      <tr><td>qwen-turbo</td><td>$0.3 / 1M tokens</td><td>$1.2 / 1M tokens</td></tr>
+    </table>
+  </body></html>`;
+  const pages: Record<string, Reply> = {
+    '/pricing': { status: 200, body: prices },
+    '/models/qwen-max.md': { status: 200, body: pageMax },
+    '/models/qwen-plus.md': { status: 200, body: pagePlus },
+    '/models/qwen-turbo.md': { status: 200, body: pageTurbo },
+    '/models/llms.txt': { status: 200, body: '' },
+  };
+  await serve(pages, async (baseUrl) => {
+    // 索引页的绝对链接要指回夹具自己，正文在拿到 baseUrl 之后再填。
+    pages['/models/llms.txt'] = {
+      status: 200,
+      body: `# Qwen 模型索引
+
+- [Qwen-Max](${baseUrl}/models/qwen-max.md): 旗舰
+- [Qwen-Plus](/models/qwen-plus.md): 均衡
+- [Qwen-Turbo](qwen-turbo.md): 轻量
+- [Qwen-Plus（重复）](/models/qwen-plus.md): 和上面同一页
+`,
+    };
+    await withTable(
+      'pages-link',
+      (home) =>
+        writeTableFile(home, [
+          vendor({
+            source: `${baseUrl}/models/llms.txt`,
+            rules: [
+              {
+                type: 'html-table',
+                url: `${baseUrl}/pricing`,
+                table: '#prices',
+                columns: { model: 0, input: 1, output: 2 },
+              },
+              {
+                type: 'pages',
+                url: `${baseUrl}/models/llms.txt`,
+                link: '([a-z0-9.-]+)\\.md',
+                model: 'link',
+                fields: { contextWindow: '上下文长度', maxOutputTokens: '最大输出长度' },
+              },
+            ],
+          }),
+        ]),
+      async (env) => {
+        await expectVendorLoaded(env, 'test-vendor');
+        const refreshed = await env.refresh('test-vendor');
+        assert.equal(refreshed.status, 200, JSON.stringify(refreshed.json));
+        const models = refreshed.json.preview.models;
+        const byModel = (model: string) => models.find((item) => item.model === model);
+        assert.deepEqual(
+          models.map((item) => item.model).sort(),
+          ['qwen-max', 'qwen-plus', 'qwen-turbo'],
+          `预览里的型号不对：${JSON.stringify(models)}`,
+        );
+        const max = byModel('qwen-max');
+        assert.equal(max?.contextWindow, 1_000_000, '键值表里的上下文长度没有取到');
+        assert.equal(max?.maxOutputTokens, 131_072, '键值表里的最大输出没有取到');
+        assert.equal(max?.input, 2.5, '表格规则的单价没有与型号页合并到同一行');
+        const plus = byModel('qwen-plus');
+        assert.equal(plus?.contextWindow, 262_144, '卡片里的上下文长度没有取到');
+        assert.equal(plus?.maxOutputTokens, 128_000, '卡片里的最大输出没有取到');
+        const turbo = byModel('qwen-turbo');
+        assert.equal(turbo?.contextWindow, 1_048_576, '「标签: 值」的上下文长度没有取到');
+        assert.equal(turbo?.maxOutputTokens, 16_384, '「标签: 值」的最大输出没有取到');
+      },
+    );
+  });
+});
+
+test('[MODEL-6] 逐个型号页：某一页返回 404 时整次刷新失败，错误写明第几条规则与那一页的地址，数据文件不变', async () => {
+  const prices = `<!doctype html><html><body>
+    <table id="prices">
+      <tr><td>qwen-max</td><td>$2.5 / 1M tokens</td><td>$10 / 1M tokens</td></tr>
+      <tr><td>qwen-plus</td><td>$0.8 / 1M tokens</td><td>$3.2 / 1M tokens</td></tr>
+    </table>
+  </body></html>`;
+  const pageMax = `# Qwen-Max
+
+<table><tr><td>上下文长度</td><td>1000000</td><td>最大输出长度</td><td>131072</td></tr></table>
+`;
+  await serve(
+    {
+      '/pricing': { status: 200, body: prices },
+      '/models/llms.txt': {
+        status: 200,
+        body: `# Qwen 模型索引
+
+- [Qwen-Max](/models/qwen-max.md): 旗舰
+- [Qwen-Plus](/models/qwen-plus.md): 均衡
+`,
+      },
+      '/models/qwen-max.md': { status: 200, body: pageMax },
+      // qwen-plus 的型号页不登记，夹具按 404 返回。
+    },
+    async (baseUrl) => {
+      await withTable(
+        'pages-404',
+        (home) =>
+          writeTableFile(home, [
+            vendor({
+              models: [{ model: 'qwen-old', input: 1, output: 2 }],
+              rules: [
+                {
+                  type: 'html-table',
+                  url: `${baseUrl}/pricing`,
+                  table: '#prices',
+                  columns: { model: 0, input: 1, output: 2 },
+                },
+                {
+                  type: 'pages',
+                  url: `${baseUrl}/models/llms.txt`,
+                  link: '([a-z0-9.-]+)\\.md',
+                  model: 'link',
+                  fields: { contextWindow: '上下文长度', maxOutputTokens: '最大输出长度' },
+                },
+              ],
+            }),
+          ]),
+        async (env) => {
+          await expectVendorLoaded(env, 'test-vendor');
+          const file = path.join(env.home, 'model-prices.json');
+          const before = readFileSync(file, 'utf8');
+          const refreshed = await env.refresh('test-vendor');
+          assert.equal(refreshed.status, 400, JSON.stringify(refreshed.json));
+          const error = String(refreshed.json.error);
+          assert.match(error, /第\s*2\s*条规则/, `错误里没有指出第 2 条规则：${error}`);
+          assert.ok(
+            error.includes(`${baseUrl}/models/qwen-plus.md`),
+            `错误里没有那一页的地址：${error}`,
+          );
+          assert.equal(readFileSync(file, 'utf8'), before, '刷新失败后数据文件被改动');
+          assert.equal(
+            modelOf(await env.get(), 'test-vendor', 'qwen-old')?.input,
+            1,
+            '刷新失败后表里的已有数据被改动',
+          );
+        },
+      );
+    },
+  );
+});
+
+test('[MODEL-6] 逐个型号页：某页没有最大输出的标签时这个型号没有 maxOutputTokens，skipped 里有页面地址与没找到的标签', async () => {
+  const prices = `<!doctype html><html><body>
+    <table id="prices">
+      <tr><td>qwen-ok</td><td>$2.5 / 1M tokens</td><td>$10 / 1M tokens</td></tr>
+      <tr><td>qwen-partial</td><td>$0.8 / 1M tokens</td><td>$3.2 / 1M tokens</td></tr>
+    </table>
+  </body></html>`;
+  const pageOk = `# Qwen-Ok
+
+<table><tr><td>上下文长度</td><td>1000000</td><td>最大输出长度</td><td>131072</td></tr></table>
+`;
+  const pagePartial = `# Qwen-Partial
+
+<table><tr><td>上下文长度</td><td>200000</td></tr></table>
+`;
+  await serve(
+    {
+      '/pricing': { status: 200, body: prices },
+      '/models/llms.txt': {
+        status: 200,
+        body: `# Qwen 模型索引
+
+- [Qwen-Ok](/models/qwen-ok.md): 旗舰
+- [Qwen-Partial](/models/qwen-partial.md): 没写最大输出
+`,
+      },
+      '/models/qwen-ok.md': { status: 200, body: pageOk },
+      '/models/qwen-partial.md': { status: 200, body: pagePartial },
+    },
+    async (baseUrl) => {
+      await withTable(
+        'pages-missing-field',
+        (home) =>
+          writeTableFile(home, [
+            vendor({
+              rules: [
+                {
+                  type: 'html-table',
+                  url: `${baseUrl}/pricing`,
+                  table: '#prices',
+                  columns: { model: 0, input: 1, output: 2 },
+                },
+                {
+                  type: 'pages',
+                  url: `${baseUrl}/models/llms.txt`,
+                  link: '([a-z0-9.-]+)\\.md',
+                  model: 'link',
+                  fields: { contextWindow: '上下文长度', maxOutputTokens: '最大输出长度' },
+                },
+              ],
+            }),
+          ]),
+        async (env) => {
+          await expectVendorLoaded(env, 'test-vendor');
+          const refreshed = await env.refresh('test-vendor');
+          assert.equal(refreshed.status, 200, JSON.stringify(refreshed.json));
+          const preview = refreshed.json.preview;
+          const partial = preview.models.find((item) => item.model === 'qwen-partial');
+          const ok = preview.models.find((item) => item.model === 'qwen-ok');
+          assert.equal(ok?.contextWindow, 1_000_000);
+          assert.equal(ok?.maxOutputTokens, 131_072);
+          assert.equal(partial?.contextWindow, 200_000, '这一页的上下文长度没有取到');
+          assert.equal(
+            partial?.maxOutputTokens,
+            undefined,
+            '页里没有最大输出的标签，这个型号不应有 maxOutputTokens',
+          );
+          const skipped: ModelPriceSkippedRow[] = preview.skipped ?? [];
+          const row = skipped.find((item) => (item.reason ?? '').includes(`${baseUrl}/models/qwen-partial.md`));
+          assert.ok(row, `skipped 里没有这一页与原因：${JSON.stringify(skipped)}`);
+          assert.equal(row!.rule, 2, 'skipped 没有写规则序号');
+          assert.ok(
+            (row!.reason ?? '').includes('最大输出长度'),
+            `skipped 的原因里没有没找到的标签：${row!.reason}`,
+          );
+        },
+      );
+    },
+  );
+});
+
+test('[MODEL-6] 逐个型号页的 after：页里有两个地域的价格区块，只取 after 之后那一块', async () => {
+  const page = `# Qwen-Foreign
+
+## China (Beijing)
+
+<table>
+  <tr><td>输入价格</td><td>$0.4 / 1M tokens</td><td>输出价格</td><td>$1.2 / 1M tokens</td></tr>
+  <tr><td>上下文长度</td><td>131072</td><td>最大输出长度</td><td>8192</td></tr>
+</table>
+
+## International
+
+<table>
+  <tr><td>输入价格</td><td>$2.5 / 1M tokens</td><td>输出价格</td><td>$10 / 1M tokens</td></tr>
+  <tr><td>上下文长度</td><td>1000000</td><td>最大输出长度</td><td>131072</td></tr>
+</table>
+`;
+  await serve(
+    {
+      '/models/llms.txt': {
+        status: 200,
+        body: '# Qwen 模型索引\n\n- [Qwen-Foreign](/models/qwen-foreign.md): 国际站\n',
+      },
+      '/models/qwen-foreign.md': { status: 200, body: page },
+    },
+    async (baseUrl) => {
+      await withTable(
+        'pages-after',
+        (home) =>
+          writeTableFile(home, [
+            vendor({
+              rules: [
+                {
+                  type: 'pages',
+                  url: `${baseUrl}/models/llms.txt`,
+                  link: '([a-z0-9.-]+)\\.md',
+                  model: 'link',
+                  fields: {
+                    input: '输入价格',
+                    output: '输出价格',
+                    contextWindow: '上下文长度',
+                    maxOutputTokens: '最大输出长度',
+                  },
+                  after: 'International',
+                },
+              ],
+            }),
+          ]),
+        async (env) => {
+          await expectVendorLoaded(env, 'test-vendor');
+          const refreshed = await env.refresh('test-vendor');
+          assert.equal(refreshed.status, 200, JSON.stringify(refreshed.json));
+          const model = refreshed.json.preview.models.find((item) => item.model === 'qwen-foreign');
+          assert.ok(model, `预览里没有这个型号：${JSON.stringify(refreshed.json.preview.models)}`);
+          assert.equal(model!.input, 2.5, '没有取 after 之后那一块的输入价');
+          assert.equal(model!.output, 10, '没有取 after 之后那一块的输出价');
+          assert.equal(model!.contextWindow, 1_000_000, '没有取 after 之后那一块的上下文长度');
+          assert.equal(model!.maxOutputTokens, 131_072, '没有取 after 之后那一块的最大输出');
+        },
+      );
+    },
+  );
+});
+
+test('[MODEL-6] 句子规则：K3 系列的上下文句子按 kimi-k3* 通配套到两个型号，kimi-k2.6 不带', async () => {
+  const prices = `<!doctype html><html><body>
+    <table id="prices">
+      <tr><td>kimi-k3</td><td>$3 / 1M tokens</td><td>$15 / 1M tokens</td></tr>
+      <tr><td>kimi-k3.1-pro</td><td>$4 / 1M tokens</td><td>$20 / 1M tokens</td></tr>
+      <tr><td>kimi-k2.6</td><td>$1 / 1M tokens</td><td>$4 / 1M tokens</td></tr>
+    </table>
+  </body></html>`;
+  const sentencePage = `# Kimi 定价
+
+All K3 series models support a 1,048,576-token context window.
+`;
+  const pattern = 'All K3 series models support a ([\\d,]+)-token context window';
+  await serve(
+    {
+      '/pricing': { status: 200, body: prices },
+      '/docs/pricing': { status: 200, body: sentencePage },
+    },
+    async (baseUrl) => {
+      await withTable(
+        'text-context',
+        (home) =>
+          writeTableFile(home, [
+            vendor({
+              rules: [
+                {
+                  type: 'html-table',
+                  url: `${baseUrl}/pricing`,
+                  table: '#prices',
+                  columns: { model: 0, input: 1, output: 2 },
+                },
+                {
+                  type: 'text',
+                  url: `${baseUrl}/docs/pricing`,
+                  items: [{ field: 'contextWindow', pattern, models: 'kimi-k3*' }],
+                },
+              ],
+            }),
+          ]),
+        async (env) => {
+          await expectVendorLoaded(env, 'test-vendor');
+          const refreshed = await env.refresh('test-vendor');
+          assert.equal(refreshed.status, 200, JSON.stringify(refreshed.json));
+          const models = refreshed.json.preview.models;
+          const byModel = (model: string) => models.find((item) => item.model === model);
+          assert.equal(byModel('kimi-k3')?.contextWindow, 1_048_576, 'kimi-k3 没有带上下文');
+          assert.equal(
+            byModel('kimi-k3.1-pro')?.contextWindow,
+            1_048_576,
+            'kimi-k3.1-pro 没有带上下文',
+          );
+          assert.equal(
+            byModel('kimi-k2.6')?.contextWindow,
+            undefined,
+            'kimi-k2.6 不匹配 kimi-k3*，不应带上下文',
+          );
+          assert.equal(byModel('kimi-k2.6')?.input, 1, '句子规则改动了型号的单价');
+        },
+      );
+    },
+  );
+});
+
+test('[MODEL-6] 句子规则：页面里没有这句话时整次刷新失败，错误写明第几条规则与 pattern', async () => {
+  const prices = `<!doctype html><html><body>
+    <table id="prices">
+      <tr><td>kimi-k3</td><td>$3 / 1M tokens</td><td>$15 / 1M tokens</td></tr>
+    </table>
+  </body></html>`;
+  const sentencePage = `# Kimi 定价
+
+Kimi K3 models are fast.
+`;
+  const pattern = 'All K3 series models support a ([\\d,]+)-token context window';
+  await serve(
+    {
+      '/pricing': { status: 200, body: prices },
+      '/docs/pricing': { status: 200, body: sentencePage },
+    },
+    async (baseUrl) => {
+      await withTable(
+        'text-missing',
+        (home) =>
+          writeTableFile(home, [
+            vendor({
+              models: [{ model: 'kimi-old', input: 1, output: 2 }],
+              rules: [
+                {
+                  type: 'html-table',
+                  url: `${baseUrl}/pricing`,
+                  table: '#prices',
+                  columns: { model: 0, input: 1, output: 2 },
+                },
+                {
+                  type: 'text',
+                  url: `${baseUrl}/docs/pricing`,
+                  items: [{ field: 'contextWindow', pattern, models: 'kimi-k3*' }],
+                },
+              ],
+            }),
+          ]),
+        async (env) => {
+          await expectVendorLoaded(env, 'test-vendor');
+          const refreshed = await env.refresh('test-vendor');
+          assert.equal(refreshed.status, 400, JSON.stringify(refreshed.json));
+          const error = String(refreshed.json.error);
+          assert.match(error, /第\s*2\s*条规则/, `错误里没有指出第 2 条规则：${error}`);
+          assert.ok(error.includes(pattern), `错误里没有写出是哪一项（pattern）：${error}`);
+        },
+      );
+    },
+  );
+});
+
+test('[MODEL-6] 句子规则：models 通配匹配不到这次刷新的型号时整次刷新失败，错误写明第几条规则与 models', async () => {
+  const prices = `<!doctype html><html><body>
+    <table id="prices">
+      <tr><td>kimi-k3</td><td>$3 / 1M tokens</td><td>$15 / 1M tokens</td></tr>
+    </table>
+  </body></html>`;
+  const sentencePage = `# Kimi 定价
+
+All K3 series models support a 1,048,576-token context window.
+`;
+  const pattern = 'All K3 series models support a ([\\d,]+)-token context window';
+  await serve(
+    {
+      '/pricing': { status: 200, body: prices },
+      '/docs/pricing': { status: 200, body: sentencePage },
+    },
+    async (baseUrl) => {
+      await withTable(
+        'text-no-match',
+        (home) =>
+          writeTableFile(home, [
+            vendor({
+              // 已收录的旧型号也匹配 kimi-k9*；通配只匹配这次刷新产出的型号时这条规则仍失败。
+              models: [{ model: 'kimi-k9-legacy', input: 1, output: 2 }],
+              rules: [
+                {
+                  type: 'html-table',
+                  url: `${baseUrl}/pricing`,
+                  table: '#prices',
+                  columns: { model: 0, input: 1, output: 2 },
+                },
+                {
+                  type: 'text',
+                  url: `${baseUrl}/docs/pricing`,
+                  items: [{ field: 'contextWindow', pattern, models: 'kimi-k9*' }],
+                },
+              ],
+            }),
+          ]),
+        async (env) => {
+          await expectVendorLoaded(env, 'test-vendor');
+          const refreshed = await env.refresh('test-vendor');
+          assert.equal(refreshed.status, 400, JSON.stringify(refreshed.json));
+          const error = String(refreshed.json.error);
+          assert.match(error, /第\s*2\s*条规则/, `错误里没有指出第 2 条规则：${error}`);
+          assert.ok(error.includes('kimi-k9*'), `错误里没有写出是哪一项（models）：${error}`);
+        },
+      );
+    },
+  );
+});
+
+test('[MODEL-6] 型号页标题与表格规则产出同一个型号（GLM-5.3 → glm-5.3，点号保留）时合并成一行，两边字段都在', async () => {
+  const prices = `<!doctype html><html><body>
+    <table id="prices">
+      <tr><td>glm-5.3</td><td>$1 / 1M tokens</td><td>$3 / 1M tokens</td></tr>
+    </table>
+  </body></html>`;
+  const page = `# GLM-5.3
+
+> [card] Maximum Output Tokens
+> 128K
+
+> [card] Context Window
+> 200K
+`;
+  await serve(
+    {
+      '/glm/pricing': { status: 200, body: prices },
+      '/glm/llms.txt': {
+        status: 200,
+        body: '# GLM 模型索引\n\n- [GLM-5.3](/glm/glm-5.3.md): 旗舰\n',
+      },
+      '/glm/glm-5.3.md': { status: 200, body: page },
+    },
+    async (baseUrl) => {
+      await withTable(
+        'pages-title-merge',
+        (home) =>
+          writeTableFile(home, [
+            vendor({
+              rules: [
+                {
+                  type: 'html-table',
+                  url: `${baseUrl}/glm/pricing`,
+                  table: '#prices',
+                  columns: { model: 0, input: 1, output: 2 },
+                },
+                {
+                  type: 'pages',
+                  url: `${baseUrl}/glm/llms.txt`,
+                  link: '([a-z0-9.-]+)\\.md',
+                  model: 'title',
+                  fields: { maxOutputTokens: 'Maximum Output Tokens', contextWindow: 'Context Window' },
+                },
+              ],
+            }),
+          ]),
+        async (env) => {
+          await expectVendorLoaded(env, 'test-vendor');
+          const refreshed = await env.refresh('test-vendor');
+          assert.equal(refreshed.status, 200, JSON.stringify(refreshed.json));
+          const models = refreshed.json.preview.models;
+          const merged = models.filter((item) => item.model === 'glm-5.3');
+          assert.equal(
+            merged.length,
+            1,
+            `型号页标题与表格规则没有合并成一行：${JSON.stringify(models)}`,
+          );
+          assert.equal(merged[0]!.input, 1, '表格规则的输入价没有进合并后的那一行');
+          assert.equal(merged[0]!.output, 3, '表格规则的输出价没有进合并后的那一行');
+          assert.equal(merged[0]!.maxOutputTokens, 128_000, '型号页的最大输出没有进合并后的那一行');
+          assert.equal(merged[0]!.contextWindow, 200_000, '型号页的上下文长度没有进合并后的那一行');
+          assert.equal(
+            models.some((item) => item.model === 'glm-5-3'),
+            false,
+            '型号页标题的型号名把点号换成了连字符',
+          );
         },
       );
     },
