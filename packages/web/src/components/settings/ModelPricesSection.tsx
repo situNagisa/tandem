@@ -25,6 +25,10 @@ import { inputCls } from './profiles/shared'
 const money = (value: number | undefined) =>
   value === undefined ? '—' : `$${String(Number(value.toFixed(4)))}`
 
+/** 预览里只列真正取不出数的行；型号页缺某个标签只是这个字段没有，不列。 */
+const unresolvedRows = (preview: ModelPricePreview) =>
+  preview.skipped.filter((row) => row.kind !== 'missing-label')
+
 type RateKey = keyof UnitPrice
 
 const RATE_COLUMNS: Array<{ key: RateKey; label: string }> = [
@@ -211,7 +215,7 @@ export function ModelPricesSection() {
     setVendorError((prev) => ({ ...prev, [item.id]: '' }))
     try {
       const result = await api.refreshPriceVendor(host, item.id)
-      if (result.preview.changes.length === 0 && result.preview.skipped.length === 0) {
+      if (result.preview.changes.length === 0 && unresolvedRows(result.preview).length === 0) {
         toast('与当前数据一致，没有需要写入的变更', 'success')
         return
       }
@@ -565,11 +569,13 @@ export function ModelPricesSection() {
               </table>
               </div>
             ) : null}
-            {preview.skipped.length > 0 ? (
+            {unresolvedRows(preview).length > 0 ? (
               <div className="rounded-lg border border-border bg-bg/40 p-2.5">
-                <p className="text-[12px] leading-4 text-muted">未解析的 {preview.skipped.length} 行</p>
+                <p className="text-[12px] leading-4 text-muted">
+                  这些项没有写入：{unresolvedRows(preview).length}
+                </p>
                 <div className="mt-1 space-y-1">
-                  {preview.skipped.map((row, index) => (
+                  {unresolvedRows(preview).map((row, index) => (
                     <div
                       key={`${row.rule}:${index}`}
                       className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] leading-4"
@@ -580,7 +586,7 @@ export function ModelPricesSection() {
                       <span className="min-w-0 truncate font-mono text-text-soft" data-tip={row.text}>
                         {row.text}
                       </span>
-                      <span className="text-danger">{row.reason}</span>
+                      <span className="text-text-soft">{row.reason}</span>
                     </div>
                   ))}
                 </div>
