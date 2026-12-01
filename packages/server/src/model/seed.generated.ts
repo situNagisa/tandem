@@ -265,14 +265,16 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
     "source": "https://developers.openai.com/api/docs/pricing",
     "rules": [
       {
-        "url": "https://developers.openai.com/api/docs/pricing",
-        "type": "html-table",
-        "table": "table",
-        "columns": {
-          "model": 0,
-          "input": 1,
-          "cacheRead": 2,
-          "output": 3
+        "url": "https://developers.openai.com/api/docs/models/all.md",
+        "type": "pages",
+        "link": "/api/docs/models/(?!(?:gpt-(?:image|realtime|audio|live|transcribe)|gpt-4o-(?:audio|realtime)|gpt-4o-mini-(?:audio|realtime|transcribe|tts)|gpt-4o-transcribe|tts-|whisper-|text-embedding-|text-moderation|omni-moderation|chatgpt-image))([a-z0-9.-]+)\\.md",
+        "model": "link",
+        "fields": {
+          "input": "Input",
+          "output": "Output",
+          "cacheRead": "Cached input",
+          "contextWindow": "context window",
+          "maxOutputTokens": "max output tokens"
         }
       }
     ],
@@ -436,16 +438,38 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
   {
     "id": "gemini",
     "label": "Google Gemini",
-    "source": "https://ai.google.dev/gemini-api/docs/pricing",
+    "source": "https://aistudio.google.com/docs/pricing",
     "rules": [
       {
-        "url": "https://ai.google.dev/gemini-api/docs/pricing",
-        "type": "html-table",
-        "table": "table",
-        "columns": {
-          "model": 0,
-          "input": 1,
-          "output": 2
+        "url": "https://aistudio.google.com/llms.txt",
+        "type": "pages",
+        "link": "https://aistudio\\.google\\.com/docs/models/(gemini-4-(?:neon|hydrogen|carbon|argon))\\.md",
+        "model": "link",
+        "fields": {
+          "contextWindow": "Context window",
+          "maxOutputTokens": "Max output"
+        }
+      },
+      {
+        "url": "https://aistudio.google.com/llms.txt",
+        "type": "pages",
+        "link": "https://aistudio\\.google\\.com/docs/models/(gemini-(?:2|3)(?:\\.\\d+)?-(?:pro|flash)(?:-lite)?(?:-preview)?(?:-\\d{2}-\\d{4})?)\\.md",
+        "model": "link",
+        "fields": {
+          "contextWindow": "Input token limit",
+          "maxOutputTokens": "Output token limit"
+        }
+      },
+      {
+        "url": "https://aistudio.google.com/docs/pricing",
+        "type": "pages",
+        "sections": true,
+        "link": "(gemini-4-(?:neon|hydrogen|carbon|argon)|gemini-(?:2|3)(?:\\.\\d+)?-(?:pro|flash)(?:-lite)?(?:-preview)?(?:-\\d{2}-\\d{4})?)",
+        "model": "link",
+        "fields": {
+          "input": "Input price",
+          "output": "Output price",
+          "cacheRead": "Context caching price"
         }
       }
     ],
@@ -626,6 +650,32 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
           "contextWindow": 3
         },
         "nth": 2
+      },
+      {
+        "url": "https://docs.z.ai/guides/overview/overview.md",
+        "type": "pages",
+        "link": "https://docs\\.z\\.ai/guides/(?:llm|vlm)/(glm-(?:5\\.4|5\\.3-flash|5\\.2|5\\.1|5|4\\.7|4\\.6))(?=[.\\s)#])",
+        "model": "link",
+        "fields": {
+          "contextWindow": "Context Length",
+          "maxOutputTokens": "Maximum Output Tokens"
+        }
+      },
+      {
+        "url": "https://docs.z.ai/guides/llm/glm-5.3.md",
+        "type": "text",
+        "items": [
+          {
+            "field": "contextWindow",
+            "pattern": "(1M)-token context window",
+            "models": "glm-5.3"
+          },
+          {
+            "field": "maxOutputTokens",
+            "pattern": "maximum output length of ([\\d.,]+\\s*[KM]?) tokens",
+            "models": "glm-5.3"
+          }
+        ]
       }
     ],
     "updatedAt": "2026-11-28",
@@ -746,10 +796,10 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
   {
     "id": "kimi",
     "label": "Kimi（Moonshot）",
-    "source": "https://platform.moonshot.ai/docs/pricing/chat",
+    "source": "https://platform.kimi.ai/docs/pricing/chat",
     "rules": [
       {
-        "url": "https://platform.moonshot.ai/docs/pricing/chat",
+        "url": "https://platform.kimi.ai/docs/pricing/chat",
         "type": "script-table",
         "columns": {
           "model": 0,
@@ -759,6 +809,33 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
           "cacheWrite": 4,
           "cacheWrite1h": 5
         }
+      },
+      {
+        "url": "https://platform.kimi.ai/docs/pricing/chat.md",
+        "type": "text",
+        "items": [
+          {
+            "field": "contextWindow",
+            "pattern": "All K3 series models support a ([\\d,]+)-token context window",
+            "models": "kimi-k3*"
+          },
+          {
+            "field": "contextWindow",
+            "pattern": "All K2 series models support a ([\\d,]+)-token context window",
+            "models": "kimi-k2*"
+          }
+        ]
+      },
+      {
+        "url": "https://platform.kimi.ai/docs/api/chat.md",
+        "type": "text",
+        "items": [
+          {
+            "field": "maxOutputTokens",
+            "pattern": "for Kimi K3-series models\\s+\\([^)]*\\)\\s+it defaults to\\s+\\d+\\s+and can be set up to\\s+(\\d+)",
+            "models": "kimi-k3*"
+          }
+        ]
       }
     ],
     "updatedAt": "2026-11-28",
@@ -810,16 +887,49 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
   {
     "id": "qwen",
     "label": "Qwen（阿里云）",
-    "source": "https://help.aliyun.com/zh/model-studio/models",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/models",
     "rules": [
       {
-        "url": "https://help.aliyun.com/zh/model-studio/models",
+        "url": "https://www.alibabacloud.com/help/en/model-studio/llms.txt",
+        "type": "pages",
+        "link": "(?:qwen3\\-8\\-max|qwen3\\-7\\-max|qwen\\-max|qwen3\\-7\\-plus|qwen3\\-6\\-plus|qwen3\\-5\\-plus|qwen\\-plus|qwen3\\-8\\-flash|qwen3\\-7\\-flash|qwen3\\-6\\-flash|qwen3\\-5\\-flash|qwen\\-flash|qwen\\-plus\\-character|qwen\\-plus\\-character\\-ja|qwen\\-flash\\-character|qwen\\-long|qwen3\\-coder\\-flash|qwen\\-mt\\-plus|qwen\\-mt\\-flash|qwen\\-mt\\-lite|qwen\\-doc\\-turbo|model\\-qwen\\-deep\\-research|qwen3\\-8\\-2\\-4t\\-a95b|qwen3\\-8\\-27b|qwen3\\-6\\-27b|qwen3\\-6\\-35b\\-a3b|qwen3\\-5\\-122b\\-a10b|qwen3\\-5\\-27b|qwen3\\-5\\-35b\\-a3b|qwen3\\-5\\-397b\\-a17b)\\.md",
+        "model": "title",
+        "fields": {
+          "contextWindow": "Context Window",
+          "maxOutputTokens": "Max Output Length"
+        }
+      },
+      {
+        "url": "https://www.alibabacloud.com/help/en/model-studio/llms.txt",
+        "type": "pages",
+        "link": "qwen4-max\\.md",
+        "model": "title",
+        "fields": {
+          "contextWindow": "Context Length",
+          "maxOutputTokens": "Maximum Output"
+        }
+      },
+      {
+        "url": "https://www.alibabacloud.com/help/en/model-studio/llms.txt",
+        "type": "pages",
+        "link": "(?:qwen3\\-8\\-max|qwen3\\-7\\-max|qwen\\-max|qwen3\\-7\\-plus|qwen3\\-6\\-plus|qwen3\\-5\\-plus|qwen\\-plus|qwen3\\-8\\-flash|qwen3\\-7\\-flash|qwen3\\-6\\-flash|qwen3\\-5\\-flash|qwen\\-flash|qwen\\-plus\\-character|qwen\\-plus\\-character\\-ja|qwen\\-flash\\-character|qwen\\-long|qwen3\\-coder\\-flash|qwen\\-mt\\-plus|qwen\\-mt\\-flash|qwen\\-mt\\-lite|qwen\\-doc\\-turbo|model\\-qwen\\-deep\\-research|qwen3\\-8\\-2\\-4t\\-a95b|qwen3\\-8\\-27b|qwen3\\-6\\-27b|qwen3\\-6\\-35b\\-a3b|qwen3\\-5\\-122b\\-a10b|qwen3\\-5\\-27b|qwen3\\-5\\-35b\\-a3b|qwen3\\-5\\-397b\\-a17b)\\.md",
+        "model": "title",
+        "after": "China (Beijing)",
+        "fields": {
+          "input": "Input",
+          "output": "Output",
+          "cacheRead": "Input(Implicit Cache)"
+        }
+      },
+      {
+        "url": "https://www.alibabacloud.com/help/en/model-studio/qwen4-max.md",
         "type": "html-table",
         "table": "table",
+        "nth": 10,
         "columns": {
           "model": 0,
-          "input": 1,
-          "output": 2
+          "input": 3,
+          "output": 4
         }
       }
     ],
