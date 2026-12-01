@@ -59,7 +59,7 @@ export function PanelBody({
       className={cn(
         'flex min-h-0 flex-1',
         row ? 'flex-row' : 'flex-col',
-        scroll ? 'overflow-y-auto overflow-x-hidden' : 'overflow-hidden',
+        scroll ? 'overflow-y-auto overflow-x-hidden' : 'overflow-clip',
         className,
       )}
     >

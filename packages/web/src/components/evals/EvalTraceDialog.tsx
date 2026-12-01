@@ -51,7 +51,7 @@ export function EvalTraceDialog({
         </span>
       }
       className="h-[min(88dvh,900px)] w-[min(96vw,1040px)] max-w-none max-sm:fixed max-sm:inset-0 max-sm:my-0 max-sm:h-auto max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0 max-sm:pt-[env(safe-area-inset-top)]"
-      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-clip p-0"
     >
       {!result ? (
         <div className="flex flex-1 items-center justify-center p-10 text-[13px] text-muted">

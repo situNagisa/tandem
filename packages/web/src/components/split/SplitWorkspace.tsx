@@ -83,7 +83,7 @@ function SinglePaneDrop() {
     <div
       ref={rootRef}
       data-split-root=""
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-clip"
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('application/x-tandem-split')) return
         event.preventDefault()
@@ -154,7 +154,7 @@ function PaneFrame({ pane, focused }: { pane: SessionTarget; focused: boolean })
     return (
       <div
         data-split-pane={key}
-        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg ring-1 ring-inset ring-border/70"
+        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-bg ring-1 ring-inset ring-border/70"
       >
         <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border/70 bg-surface/60 px-2 text-[11.5px] text-text-secondary">
           <span className="size-1.5 shrink-0 rounded-full bg-border-strong" aria-hidden />
@@ -174,7 +174,7 @@ function PaneFrame({ pane, focused }: { pane: SessionTarget; focused: boolean })
             <X size={12} />
           </IconButton>
         </div>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
           <BoardView route={{ hostId: pane.hostId, boardId }} />
         </div>
       </div>
@@ -187,7 +187,7 @@ function PaneFrame({ pane, focused }: { pane: SessionTarget; focused: boolean })
       data-focused={focused ? 'true' : undefined}
       onPointerDownCapture={focus}
       className={cn(
-        'relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg ring-1 ring-inset transition-shadow',
+        'relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-bg ring-1 ring-inset transition-shadow',
         focused
           ? 'z-[1] ring-[var(--t-accent-strong)]'
           : 'ring-border/70 hover:ring-border-strong',
@@ -422,7 +422,7 @@ function DesktopSplit({
     <div
       ref={rootRef}
       data-split-root=""
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-border/40"
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-clip bg-border/40"
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('application/x-tandem-split')) return
         event.preventDefault()
@@ -529,7 +529,7 @@ function MobileSplitPager({
       <div
         ref={rootRef}
         data-split-pager=""
-        className="relative min-h-0 flex-1 touch-pan-y overflow-hidden"
+        className="relative min-h-0 flex-1 touch-pan-y overflow-clip"
         onTouchStart={(event) => {
           if (event.touches.length !== 1) return
           const target = event.target as HTMLElement | null

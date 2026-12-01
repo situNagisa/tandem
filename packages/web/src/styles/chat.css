@@ -1009,7 +1009,8 @@
 /* ---------- Popover / 菜单 ---------- */
 
 .popover-panel {
-  overflow: hidden;
+  /* clip：面板只裁圆角，不是滚动容器——聚焦菜单行不能把它滚走。 */
+  overflow: clip;
   border: 1px solid var(--t-border);
   border-radius: 12px;
   background: var(--t-surface);

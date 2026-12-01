@@ -129,7 +129,7 @@ export function BackgroundTasksPanel() {
         </span>
       }
       className="h-[clamp(440px,72vh,760px)] w-[min(94vw,980px)] max-w-none max-sm:fixed max-sm:inset-0 max-sm:my-0 max-sm:h-auto max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0 max-sm:pt-[env(safe-area-inset-top)]"
-      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-clip p-0"
     >
       <div className="flex h-full min-h-0 flex-col sm:flex-row">
         <div className="flex h-[38%] w-full shrink-0 flex-col border-b border-border sm:h-auto sm:w-[280px] sm:border-b-0 sm:border-r">

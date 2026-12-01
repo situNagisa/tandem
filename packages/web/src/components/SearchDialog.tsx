@@ -479,7 +479,7 @@ export function SearchDialog() {
       align="top"
       ariaLabel="命令面板"
       className="h-[min(620px,76vh)] max-w-[720px]"
-      bodyClassName="overflow-hidden p-0"
+      bodyClassName="overflow-clip p-0"
     >
       <div className="flex h-full min-h-0 flex-col">
         <div className="flex shrink-0 items-center gap-2.5 border-b border-border px-4">

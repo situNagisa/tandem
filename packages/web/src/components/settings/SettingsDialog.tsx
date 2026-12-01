@@ -260,10 +260,10 @@ export function SettingsDialog() {
         </span>
       }
       className="h-[clamp(600px,82vh,920px)] w-[min(94vw,clamp(880px,72vw,1320px))] max-w-none [&>div:first-child]:h-11 [&>div:first-child]:items-center [&>div:first-child]:py-0 max-sm:fixed max-sm:inset-0 max-sm:my-0 max-sm:h-auto max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0 max-sm:pt-[env(safe-area-inset-top)]"
-      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-clip p-0"
     >
       <div className="flex h-full min-h-0 flex-col sm:flex-row">
-        <nav aria-label="设置页签" className="grid shrink-0 grid-cols-3 gap-1 border-b border-border bg-bg/40 p-2 max-sm:max-h-[340px] max-sm:overflow-y-auto max-sm:pr-3 sm:flex sm:min-h-0 sm:w-52 sm:flex-col sm:overflow-hidden sm:border-b-0 sm:border-r sm:p-3">
+        <nav aria-label="设置页签" className="grid shrink-0 grid-cols-3 gap-1 border-b border-border bg-bg/40 p-2 max-sm:max-h-[340px] max-sm:overflow-y-auto max-sm:pr-3 sm:flex sm:min-h-0 sm:w-52 sm:flex-col sm:overflow-clip sm:border-b-0 sm:border-r sm:p-3">
           <div className="col-span-3 shrink-0 sm:col-span-1">
             <div className="relative">
               <Search

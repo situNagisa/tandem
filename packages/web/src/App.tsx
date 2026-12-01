@@ -403,11 +403,11 @@ export default function App() {
   }
 
   return (
-    <div className="app-root flex overflow-hidden bg-bg pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-text">
+    <div className="app-root flex overflow-clip bg-bg pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-text">
       {!isMobile && (
         <aside
           aria-label="侧栏"
-          className="relative h-full shrink-0 overflow-hidden"
+          className="relative h-full shrink-0 overflow-clip"
           style={{
             width: sidebarCollapsed ? 0 : effectiveWidth,
             transition: dragWidth !== null ? 'none' : 'width 220ms var(--t-ease-out)',
@@ -415,7 +415,7 @@ export default function App() {
           aria-hidden={sidebarCollapsed}
         >
           <div
-            className="h-full overflow-hidden"
+            className="h-full overflow-clip"
             style={{ width: effectiveWidth }}
             inert={sidebarCollapsed}
           >
