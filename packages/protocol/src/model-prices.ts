@@ -82,7 +82,36 @@ export type ModelPriceRule = {
       type: 'script-table';
       columns: ModelPriceColumns;
     }
+  | {
+      /** 逐个型号页：在 url（索引页）的正文里按 link 收集型号页地址，逐页按标签取值。 */
+      type: 'pages';
+      /** 型号页地址的正则（JavaScript 语法）；相对地址按索引页补全，重复的只抓一次。 */
+      link: string;
+      /** 型号名取自：link 的第 1 个捕获组，或型号页的第一个标题。 */
+      model: 'link' | 'title';
+      /**
+       * 字段 → 型号页上的标签文字（包含即可）。值取：同一行里标签右边那一格；
+       * 「标签: 值」同一行冒号后；或卡片标题（`> [card] 标签`）下面的那一段。
+       */
+      fields: Partial<Record<ModelTableField, string>>;
+      /** 只在型号页里这段文字之后找（如某个地域的价格区块）；页里没有这段文字时，这一页的字段都按缺失处理。 */
+      after?: string;
+    }
+  | {
+      /** 正文里的句子：每项用 pattern 的第 1 个捕获组取一个数，套用到型号名匹配 models 通配（`*` 匹配任意字符）的型号。 */
+      type: 'text';
+      items: ModelPriceTextItem[];
+    }
 );
+
+/** 句子规则的一项：pattern 只在这次刷新里这个厂商的其它规则产出的、型号名匹配 models 的型号上套用。 */
+export interface ModelPriceTextItem {
+  field: ModelTableField;
+  /** 正则（JavaScript 语法），第 1 个捕获组是数值。 */
+  pattern: string;
+  /** 型号名通配，`*` 匹配任意字符。 */
+  models: string;
+}
 
 /** 官方模型表里的一个模型：单价（每百万 token 美元）与单次输出上限。 */
 export interface ModelPriceEntry extends UnitPrice {
