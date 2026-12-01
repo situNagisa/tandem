@@ -37,6 +37,7 @@ import {
   writeJson,
 } from './regression/lib/seeds.mjs'
 import { createPageHelpers } from './regression/lib/page.mjs'
+import { assertNoHiddenScroll } from './regression/lib/hidden-scroll.mjs'
 import { changedFiles, selectFeatures } from './regression/map.mjs'
 import { KNOWN_FLAKY, flakyWarnings, recordRun } from './regression/lib/flaky.mjs'
 import * as conversation from './regression/conversation.mjs'
@@ -631,6 +632,8 @@ async function main() {
       const started = Date.now()
       try {
         await check.fn(page)
+        // 每条用例结束时的不变式：没有 overflow: hidden 的元素被聚焦/scrollIntoView 滚走。
+        await assertNoHiddenScroll(page)
         assert.equal(page.__errors.length, 0, `页面脚本错误：${page.__errors.join('；')}`)
         return { ok: true, ms: Date.now() - started }
       } catch (error) {
