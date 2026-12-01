@@ -19,6 +19,9 @@ const host = {
   profileFor: (id: string) => (id === 'p1' ? profile : undefined),
 } as unknown as Host;
 
+/** 官方模型表里没有、单价只来自分组自定义的型号。 */
+const PRICED_MODEL = 'tandem-usage-model';
+
 const message = (id: string, model: string, usage: Record<string, number>) => ({
   id,
   role: 'assistant' as const,
@@ -98,16 +101,18 @@ test('有单价但缺少某种 token 单价时，不下发单价（按未知单�
   const cachedProfile = {
     ...profile,
     kind: 'openai' as const,
-    models: ['gpt-4.1'],
-    defaultModel: 'gpt-4.1',
+    models: [PRICED_MODEL],
+    defaultModel: PRICED_MODEL,
+    // 分组自定义单价只有输入与输出，没有缓存读价（MODEL-1）。
+    price: { [PRICED_MODEL]: { input: 2, output: 8 } },
   };
   const cachedHost = {
     profileFor: (id: string) => (id === 'p1' ? cachedProfile : undefined),
   } as unknown as Host;
   const record = rec({
-    model: 'gpt-4.1',
+    model: PRICED_MODEL,
     messages: [
-      message('c1', 'gpt-4.1', {
+      message('c1', PRICED_MODEL, {
         inputTokens: 1_000_000,
         outputTokens: 0,
         cacheReadTokens: 10_000,
@@ -117,8 +122,8 @@ test('有单价但缺少某种 token 单价时，不下发单价（按未知单�
     usage: { inputTokens: 1_000_000, outputTokens: 0, costUsd: 2 },
   });
   const breakdown = sessionUsageBreakdown(cachedHost, record);
-  // gpt-4.1 官方表没有缓存读价：该行不能自行折算，按未知单价处理。
-  assert.equal(breakdown.prices['gpt-4.1'], undefined);
+  // 单价里没有缓存读价：该行不能自行折算，按未知单价处理。
+  assert.equal(breakdown.prices[PRICED_MODEL], undefined);
   assert.equal(breakdown.rows[0]?.costUsd, 2);
 });
 
@@ -126,20 +131,22 @@ test('有单价但该种 token 用量为 0 时照常下发单价', () => {
   const cachedProfile = {
     ...profile,
     kind: 'openai' as const,
-    models: ['gpt-4.1'],
-    defaultModel: 'gpt-4.1',
+    models: [PRICED_MODEL],
+    defaultModel: PRICED_MODEL,
+    // 分组自定义单价只有输入与输出，没有缓存读价（MODEL-1）。
+    price: { [PRICED_MODEL]: { input: 2, output: 8 } },
   };
   const cachedHost = {
     profileFor: (id: string) => (id === 'p1' ? cachedProfile : undefined),
   } as unknown as Host;
   const record = rec({
-    model: 'gpt-4.1',
-    messages: [message('c2', 'gpt-4.1', { inputTokens: 1_000_000, outputTokens: 0, costUsd: 2 })],
+    model: PRICED_MODEL,
+    messages: [message('c2', PRICED_MODEL, { inputTokens: 1_000_000, outputTokens: 0, costUsd: 2 })],
     usage: { inputTokens: 1_000_000, outputTokens: 0, costUsd: 2 },
   });
   const breakdown = sessionUsageBreakdown(cachedHost, record);
-  assert.equal(breakdown.prices['gpt-4.1']?.input, 2);
-  assert.equal(breakdown.prices['gpt-4.1']?.cacheRead, undefined);
+  assert.equal(breakdown.prices[PRICED_MODEL]?.input, 2);
+  assert.equal(breakdown.prices[PRICED_MODEL]?.cacheRead, undefined);
 });
 
 test('整条线的 Key 调用次数随用量一同给出，与分页无关', () => {

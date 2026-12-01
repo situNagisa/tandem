@@ -202,6 +202,7 @@ test('默认规则解析 GLM 的 HTML 表格', () =>
         input: 1.4,
         output: 4.4,
         cacheRead: 0.26,
+        maxOutputTokens: 128_000,
         contextWindow: 1_000_000,
       });
     });
@@ -221,12 +222,15 @@ test('默认规则解析 Kimi 页面脚本里内嵌的表格：K3 有缓存写 5
         cacheRead: 0.2,
         cacheWrite5m: 2,
         cacheWrite1h: 4,
+        maxOutputTokens: 1_048_576,
+        contextWindow: 1_048_576,
       });
       assert.deepEqual(preview.models.find((entry) => entry.model === 'kimi-k2.6'), {
         model: 'kimi-k2.6',
         input: 0.95,
         output: 4,
         cacheRead: 0.16,
+        contextWindow: 262_144,
       });
     });
   }));

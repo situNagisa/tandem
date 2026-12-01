@@ -123,7 +123,7 @@ test('倍率只属于分组：实际价格 = 官方价 × 分组倍率（含缓�
   assert.equal(resolved?.official?.output, 15);
   assert.equal(resolved?.groupMultiplier, 0.8);
   assert.equal((resolved as { accountMultiplier?: number }).accountMultiplier, undefined);
-  assert.deepEqual(priceForModel(profile, 'gpt-5-mini'), { input: 0.2, output: 1.6 });
+  assert.deepEqual(priceForModel(profile, 'gpt-5-mini'), { input: 0.2, output: 1.6, cacheRead: 0.02 });
 });
 
 test('分组自定义单价优先，覆盖后不再乘倍率', () => {
@@ -136,8 +136,8 @@ test('分组自定义单价优先，覆盖后不再乘倍率', () => {
     price: { input: 9, output: 18 },
     source: 'custom',
   });
-  // 官方价只乘分组倍率：o3 $2/$8 × 0.5。
-  assert.deepEqual(priceForModel(profile, 'o3'), { input: 1, output: 4 });
+  // 官方价只乘分组倍率：o3 $2/$8、缓存读 $0.5 × 0.5。
+  assert.deepEqual(priceForModel(profile, 'o3'), { input: 1, output: 4, cacheRead: 0.25 });
 });
 
 test('无官方价的模型在倍率下仍返回 undefined', () => {
@@ -152,7 +152,7 @@ test('补充的常见模型按精确型号命中官方价', () => {
   assert.deepEqual(io('gpt-6-luna'), { input: 0.1, output: 0.5 });
   assert.deepEqual(io('deepseek-flash'), { input: 0.3, output: 1.2 });
   assert.deepEqual(io('deepseek-v4-pro'), { input: 1.32, output: 3.96 });
-  assert.deepEqual(io('gemini-3.1-pro'), { input: 2, output: 12 });
+  assert.deepEqual(io('gemini-3.1-pro-preview'), { input: 2, output: 12 });
   assert.deepEqual(io('gemini-2.5-pro'), { input: 1.25, output: 10 });
   assert.deepEqual(io('glm-5.3-flash'), { input: 0.15, output: 0.5 });
   assert.deepEqual(io('glm-5.3'), { input: 1.4, output: 4.4 });
@@ -224,5 +224,5 @@ test('effectiveProfile 合并分组倍率，计费与菜单共用同一函数', 
   } as unknown as StoredProfile;
   const effective = effectiveProfile(profile, 'g1');
   assert.equal(effective.groupMultiplier, 0.8);
-  assert.deepEqual(priceForModel(effective, 'gpt-5-mini'), { input: 0.2, output: 1.6 });
+  assert.deepEqual(priceForModel(effective, 'gpt-5-mini'), { input: 0.2, output: 1.6, cacheRead: 0.02 });
 });
