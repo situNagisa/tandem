@@ -25,6 +25,7 @@
 | 文件/目录 | 职责 |
 |---|---|
 | `src/cli.ts` | 入口：解析 `--port/--host`，启动工作站服务（`createWorkstation`）与 `doctor` |
+| `src/net/proxy.ts` | 对外请求的代理：进程启动时 `configureProxy()` 让全局 `fetch` 与 `http`/`https` 的默认 Agent 按 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 转发（Windows 桌面版传 Electron 解析到的系统代理），回环地址直连；诊断的「网络代理」与报错里写「直连 / 经代理 主机:端口」都读这里 |
 | `src/server.ts` | Fastify 服务：启动、token 鉴权、WS 升级、静态托管；路由按资源在 `routes/` 下注册 |
 | `src/routes/` | REST/WS 路由：`common.ts`（依赖与鉴权）、`sessions.ts`、`permissions.ts`、`host.ts`、`updates.ts`（可选 `/updates/` 桌面更新文件托管）、`profiles.ts`、`models.ts`、`usage.ts`、`tasks.ts`、`mcp.ts`、`skills.ts`、`hooks.ts`、`memory.ts`、`schedules.ts`、`evals.ts`、`subagent-presets.ts`、`prompt-templates.ts`、`commands.ts`、`external.ts`、`fs.ts`、`pair.ts`、`budgets.ts`、`config.ts`、`ws.ts` |
 | `src/board/` + `routes/board.ts` | 任务看板：`manager.ts`（调度器：依赖/并发上限/重试/审批门/单卡预算/worktree 合入依赖与按序合并/重启续跑/AI 评审收尾/冲突解决/运行时提议，1s tick）、`graph.ts`（环检测、`decideSchedule`、规划草稿解析，纯函数）、`git.ts`（自动提交与统计、依赖分支合入）、`planner.ts`（AI 拆分，一次性 `completeText`，只返回草稿）、`pr.ts`（集成分支 + gh/glab 聚合 PR 与状态刷新）、`store.ts`（`~/.tandem/boards/<id>.json`）；卡片 = 带 `SessionRecord.board` 的顶层会话；`tools/propose-cards.ts` 是卡片会话的提议工具 |
@@ -186,6 +187,7 @@ sequenceDiagram
 | 要做的改动 | 入口文件 / 步骤 |
 |---|---|
 | 加一个工具 | `server/src/tools/<name>.ts` 实现 `definition` + `run`；在 `tools/index.ts` 的 `TOOLS/TOOL_MAP` 注册；涉及权限时设 `readOnly/requiresApproval`；前端工具卡在 `ToolCard.tsx` |
+| 改对外请求的代理 | `server/src/net/proxy.ts` 的 `configureProxy`（读取变量、回环白名单、无内置接口时用 undici）、`proxyStatus`（诊断）、`routeForUrl` + `describeRoute`（报错里的去向）；启动处是 `server/src/cli.ts`、`packages/desktop/main.js` 的 `startWorkstation` 与 `scripts/model-table-snapshot.mjs`；诊断页那一项在 `server/src/doctor.ts` 的 `proxyCheck` |
 | 加一个 REST 接口 | 先在 `protocol` 注释/types 定义；`server/src/server.ts` 加路由（后续放 `routes/`）；`web/src/lib/api.ts` 加方法 |
 | 改连接身份/可见范围 | `server/src/access.ts` + `routes/ws.ts` + 账号授权（`accounts/store.ts` 的 `perHost`）；前端 `runtimes[hostId].team`（只读角色与可见目录） |
 | 改工作站/账号 | 协议 `Workspace*` / `Workstation*`；服务端 `src/accounts/store.ts`、`src/workstation/server.ts`、`routes/accounts.ts`、`server.ts` 的 token 解析；前端 `components/auth/LoginGate.tsx`、`components/workstation/AddHostDialog.tsx`（唯一的添加主机对话框，含「添加这台电脑」→ `POST /api/workstation/hosts/local`）、`settings/HostsSection.tsx`（唯一主机列表与详情）、`hostsSlice` 的 `workspaceLogin/applyWorkstationLogin/syncWorkstationHosts`；设计 `docs/workstation.md`，回归在 `e2e/regression.mjs`「登录门 / 主机管理」 |
