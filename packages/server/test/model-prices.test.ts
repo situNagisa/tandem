@@ -391,3 +391,74 @@ test('保存规则时校验 nth：不是从 1 起的整数即报错', () =>
       /nth 需要是从 1 起的整数/,
     );
   }));
+
+test('HTML 表格：划线价取现价，同一型号的两档价合成 longPrompt', () =>
+  withHome(async () => {
+    const html = `<table><thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Prompt caching Read</th></tr></thead><tbody>
+      <tr><td><strong>MiniMax-M3</strong><br/>≤ 512k input tokens<br/><span>Permanent 50% off</span></td>
+        <td><span><del>$0.60</del> $0.30</span></td><td><span><del>$2.40</del> $1.20</span></td><td><span><del>$0.12</del> $0.06</span></td></tr>
+      <tr><td><strong>MiniMax-M3</strong><br/>&gt; 512k input tokens*<br/><span>Permanent 50% off</span></td>
+        <td><span><del>$1.20</del> $0.60</span></td><td><span><del>$4.80</del> $2.40</span></td><td><span><del>$0.24</del> $0.12</span></td></tr>
+    </tbody></table>`;
+    await withFixtureText(html, async (url) => {
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'html-table', url, table: 'table', columns: { model: 0, input: 1, output: 2, cacheRead: 3 } }],
+      });
+      const preview = await refreshVendorPrices('anthropic');
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m3'), {
+        model: 'minimax-m3',
+        input: 0.3,
+        output: 1.2,
+        cacheRead: 0.06,
+        longPrompt: { threshold: 512_000, rates: { input: 0.6, output: 2.4, cacheRead: 0.12 } },
+      });
+    });
+  }));
+
+test('HTML 表格：三档价时第三档及以后进跳过，数据文件只记第一档与第二档', () =>
+  withHome(async () => {
+    const html = `<table><tbody>
+      <tr><td>Tier-Model ≤ 128k input tokens</td><td>$1</td><td>$2</td><td>$0.1</td></tr>
+      <tr><td>Tier-Model &gt; 128k input tokens</td><td>$2</td><td>$4</td><td>$0.2</td></tr>
+      <tr><td>Tier-Model &gt; 512k input tokens</td><td>$3</td><td>$6</td><td>$0.3</td></tr>
+    </tbody></table>`;
+    await withFixtureText(html, async (url) => {
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'html-table', url, table: 'table', columns: { model: 0, input: 1, output: 2, cacheRead: 3 } }],
+      });
+      const preview = await refreshVendorPrices('anthropic');
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'tier-model'), {
+        model: 'tier-model',
+        input: 1,
+        output: 2,
+        cacheRead: 0.1,
+        longPrompt: { threshold: 128_000, rates: { input: 2, output: 4, cacheRead: 0.2 } },
+      });
+      const skipped = preview.skipped.find((row) => row.text === 'tier-model');
+      assert.ok(skipped, `第三档没有进跳过：${JSON.stringify(preview.skipped)}`);
+      assert.match(skipped.reason, /第 3 档及以后/, '跳过原因没有写第 3 档');
+      assert.match(skipped.reason, /只记第一档与第二档/, '跳过原因没有写只记第一档与第二档');
+    });
+  }));
+
+test('HTML 表格：没有档位标记时行为不变，型号取 `>` 之前的附注', () =>
+  withHome(async () => {
+    const html = `<table><tbody>
+      <tr><td>Note-Model &gt; [Cache unit price](https://example.test/x)</td><td>$1</td><td>$2</td><td>$0.1</td></tr>
+    </tbody></table>`;
+    await withFixtureText(html, async (url) => {
+      updateVendorConfig('anthropic', {
+        source: url,
+        rules: [{ type: 'html-table', url, table: 'table', columns: { model: 0, input: 1, output: 2, cacheRead: 3 } }],
+      });
+      const preview = await refreshVendorPrices('anthropic');
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'note-model'), {
+        model: 'note-model',
+        input: 1,
+        output: 2,
+        cacheRead: 0.1,
+      });
+    });
+  }));

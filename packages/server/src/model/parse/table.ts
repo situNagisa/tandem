@@ -1,5 +1,5 @@
 // 表格形状：一行一个模型（columns）或一列一个模型（transpose），从展开后的网格取条目。
-import type { ModelPriceColumns, ModelPriceRows } from '@tandem/protocol';
+import type { ModelPriceColumns, ModelPriceRows, UnitPrice } from '@tandem/protocol';
 import { displayModelName, modelNameFromText } from '../model-name.js';
 import {
   TABLE_FIELDS,
@@ -57,29 +57,89 @@ function fieldValue(
   return value === undefined ? { problem: `${key} 取不出数值（原文：${String(cell)}）` } : { value };
 }
 
+/** 型号格里的价格档位标记（如「≤ 512k input tokens」「> 512k input tokens」）：命中时这一行是分档行。 */
+const TIER_MARKER =
+  /(≤|<=|>=|>|over|under|above|below|more than|less than)\s*(\d[\d.,]*\s*[kKmM]?)\s*(?:input\s+|prompt\s+)?tokens?\b/i;
+
+interface TierRow {
+  threshold: number;
+  marker: string;
+  entry: PartialEntry;
+  text: string;
+}
+
 /** 一行一个模型的表：逐个模型取列映射的字段；第一行是表头（Model / 模型）时跳过。 */
 export function columnsRows(grid: string[][], columns: ModelPriceColumns): RuleRows {
   const rows: PartialEntry[] = [];
   const skipped: SkippedRow[] = [];
+  const tiers = new Map<string, TierRow[]>();
   const data = grid.filter((cells) => cells.length > 0 && cells.some((cell) => cell.trim()));
   for (const [index, cells] of data.entries()) {
     const head = (cells[columns.model] ?? '').trim().toLowerCase();
     if (index === 0 && /^(model|model name|model id|模型|型号)$/.test(head)) continue;
-    // 型号格里的 `>` 之后是附注（如 qwen4-max > [Cache unit price](…)），型号取 `>` 之前。
-    const modelCell = (cells[columns.model] ?? '').split('>')[0]!;
+    const cell = cells[columns.model] ?? '';
+    const tier = TIER_MARKER.exec(cell);
+    // 型号格里的 `>` 之后是附注（如 qwen4-max > [Cache unit price](…)），型号取 `>` 之前；
+    // 写明档位时型号取档位标记之前。
+    const modelCell = tier ? cell.slice(0, tier.index) : cell.split('>')[0]!;
     const raw = cleanCellText(modelCell);
     const model = modelNameFromText(modelCell);
-    const text = cells.map((cell) => cell.trim()).filter(Boolean).join(' | ');
+    const text = cells.map((value) => value.trim()).filter(Boolean).join(' | ');
     if (!model) {
       // 看着像型号（含拉丁字母）但去不干净：整行进 skipped，不产出带括号/空格的模型名。
       if (/[A-Za-z]/.test(raw)) skipped.push({ text, reason: `模型名不合法（原文：${raw}）` });
       continue;
     }
     const parsed = entryFromCells(model, cells, columns);
-    if (parsed.entry) rows.push(parsed.entry);
-    else skipped.push({ text, reason: parsed.problems.join('；') });
+    if (!parsed.entry) {
+      skipped.push({ text, reason: parsed.problems.join('；') });
+      continue;
+    }
+    if (!tier) {
+      rows.push(parsed.entry);
+      continue;
+    }
+    const threshold = tokenCountOf(tier[2]).value;
+    if (threshold === undefined) {
+      skipped.push({ text, reason: `档位阈值取不出数值（原文：${tier[2].trim()}）` });
+      continue;
+    }
+    const list = tiers.get(model) ?? [];
+    list.push({ threshold, marker: tier[0].trim(), entry: parsed.entry, text });
+    tiers.set(model, list);
+  }
+  for (const [model, list] of tiers) {
+    list.sort((left, right) => left.threshold - right.threshold);
+    const plain = rows.find((row) => row.model === model);
+    // 没有档位标记的那行是单价；全是分档行时，阈值最小的那行是单价。
+    const base = plain ?? list.shift()!.entry;
+    if (!plain) rows.push(base);
+    const second = list.shift();
+    if (!second) continue;
+    if (second.entry.input === undefined || second.entry.output === undefined) {
+      skipped.push({ text: second.text, reason: '第二档价格取不出输入或输出单价' });
+    } else {
+      base.longPrompt = { threshold: second.threshold, rates: ratesOf(second.entry) };
+    }
+    if (list.length) {
+      skipped.push({
+        text: model,
+        reason: `还有第 3 档及以后「${list.map((row) => row.marker).join('」「')}」，数据文件只记第一档与第二档`,
+      });
+    }
   }
   return { rows, skipped };
+}
+
+/** 分段价的费率：单价各项，不带型号名。 */
+function ratesOf(entry: PartialEntry): UnitPrice {
+  return {
+    input: entry.input!,
+    output: entry.output!,
+    ...(entry.cacheRead !== undefined ? { cacheRead: entry.cacheRead } : {}),
+    ...(entry.cacheWrite5m !== undefined ? { cacheWrite5m: entry.cacheWrite5m } : {}),
+    ...(entry.cacheWrite1h !== undefined ? { cacheWrite1h: entry.cacheWrite1h } : {}),
+  };
 }
 
 /** 一列一个模型的表：型号行给出各列模型名，字段行按首列文字匹配后取各模型的单元格。 */
