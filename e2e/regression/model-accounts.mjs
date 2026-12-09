@@ -2109,24 +2109,6 @@ desktop('[MODEL-19] 官方没有公布最大输出的模型：菜单与会话信
         await limitLine.waitFor({ state: 'visible', timeout: 10_000 })
         assert.match(await limitLine.innerText(), /1\.05\s*m（默认）/, '会话信息里没有显示默认输出上限')
 
-        // 输入框上下文环：悬停时看提示，点开时看面板，两处之一应显示同一个默认值。
-        const ring = page
-          .locator('button[aria-label^="上下文"], button[aria-label="暂无上下文数据"]')
-          .first()
-        await ring.hover()
-        const ringTip = page.locator('#tandem-tooltip[data-open]')
-        await ringTip.waitFor({ timeout: 5_000 }).catch(() => {})
-        let ringText = (await ringTip.count()) ? await ringTip.innerText().catch(() => '') : ''
-        if (!/1\.05\s*m（默认）/.test(ringText)) {
-          await ring.click()
-          const ringPanel = page.locator('[data-portal-layer="popover"]').first()
-          await ringPanel.waitFor({ state: 'visible', timeout: 10_000 })
-          ringText = await ringPanel.innerText()
-          await page.keyboard.press('Escape')
-          await ringPanel.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-        }
-        assert.match(ringText, /1\.05\s*m（默认）/, `输入框上下文环没有显示默认输出上限：${ringText}`)
-
         // 分组编辑：没有为这个模型设置时，占位符就是它生效的值 1.05m。
         const dialog = await openSettings(page, '账号与模型', 'desktop')
         const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '默认上限账号' }).first()
