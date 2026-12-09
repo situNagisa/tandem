@@ -118,9 +118,11 @@ export function GroupEditor({
   const [price, setPrice] = useState<PriceMap>(existing?.price ?? {})
   /** 分组的模型能力覆盖：单次输出上限（MODEL-18）与上下文长度（MODEL-24）。 */
   const [caps, setCaps] = useState<Record<string, ModelCapabilities>>(existing?.modelCapabilities ?? {})
-  /** 已选模型在官方模型表里的输出上限与上下文长度，用作输入框占位符；表里没有的模型不在其中。 */
-  const [officialLimits, setOfficialLimits] = useState<Record<string, number>>({})
+  /** 已选模型继承的输出上限与上下文长度，用作输入框占位符；表里没有的模型不在其中。 */
+  const [inheritedLimits, setInheritedLimits] = useState<Record<string, number>>({})
   const [officialContexts, setOfficialContexts] = useState<Record<string, number>>({})
+  /** 占位符要显示的就是生效的值：能力接口返回之前不渲染这两列，避免先闪一个「未知」（MODEL-19）。 */
+  const [limitsSettled, setLimitsSettled] = useState(false)
   const [longContext, setLongContext] = useState<'auto' | '200k'>(
     longContextOf(existing),
   )
@@ -218,15 +220,18 @@ export function GroupEditor({
     ? defaultModel
     : (selectedNames[0] ?? '')
 
-  // 已选模型在官方模型表里的输出上限与上下文长度（留空时显示为占位符）；只在模型集合或分组变化时重拉。
+  // 已选模型继承的输出上限与上下文长度（留空时显示为占位符）；只在模型集合或分组变化时重拉。
+  // 输出上限是不含分组设置时生效的值：官方模型表的值，或官方没有公布时的全局默认值（MODEL-19）。
   const selectedSignature = selectedNames.join('\u0000')
   useEffect(() => {
     if (!profileId || !selectedSignature) {
-      setOfficialLimits({})
+      setInheritedLimits({})
       setOfficialContexts({})
+      setLimitsSettled(true)
       return
     }
     let cancelled = false
+    setLimitsSettled(false)
     void Promise.all(
       selectedSignature.split('\u0000').map(async (name) => {
         try {
@@ -243,11 +248,12 @@ export function GroupEditor({
       for (const row of rows) {
         if (!row) continue
         const [name, info] = row
-        if (info.officialMaxOutputTokens !== undefined) limits[name] = info.officialMaxOutputTokens
+        if (info.inheritedMaxOutputTokens !== undefined) limits[name] = info.inheritedMaxOutputTokens
         if (info.officialContextWindow !== undefined) contexts[name] = info.officialContextWindow
       }
-      setOfficialLimits(limits)
+      setInheritedLimits(limits)
       setOfficialContexts(contexts)
+      setLimitsSettled(true)
     })
     return () => {
       cancelled = true
@@ -567,7 +573,7 @@ export function GroupEditor({
         <PriceOverrides models={selectedNames} price={price} onChange={setPrice} />
       </div>
 
-      {selectedNames.length > 0 && (
+      {selectedNames.length > 0 && limitsSettled && (
         <div className="mt-3 rounded-lg border border-border bg-bg/40 px-2.5 py-2">
           <div className="flex items-center gap-1.5">
             <span className="min-w-0 flex-1 text-[13px] font-medium text-text-soft">模型</span>
@@ -577,7 +583,7 @@ export function GroupEditor({
           <div className="mt-1.5 space-y-1">
             {selectedNames.map((model) => {
               const value = caps[model]?.maxOutputTokens
-              const official = officialLimits[model]
+              const inherited = inheritedLimits[model]
               const context = caps[model]?.contextWindow
               const officialContext = officialContexts[model]
               return (
@@ -595,7 +601,7 @@ export function GroupEditor({
                     value={value ?? ''}
                     onChange={(e) => setCapabilityNumber(model, 'maxOutputTokens', e.target.value)}
                     aria-label={`${model} 的输出上限`}
-                    placeholder={official !== undefined ? formatTokens(official) : '未知'}
+                    placeholder={inherited !== undefined ? formatTokens(inherited) : '未知'}
                     className="h-6 w-20 rounded border border-border bg-surface px-1 text-right font-mono text-[13px] outline-none focus:border-border-strong"
                   />
                   <input

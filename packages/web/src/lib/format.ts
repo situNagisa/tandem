@@ -18,6 +18,13 @@ export function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(2)}m`
 }
 
+/** 能力来源的界面文字：分组里的设置、官方模型表，或官方没有公布时的全局默认值（MODEL-19/23）。 */
+export function limitSourceLabel(source: 'group' | 'official' | 'default'): string {
+  if (source === 'group') return '分组'
+  if (source === 'official') return '官方'
+  return '默认'
+}
+
 export function formatCost(usd?: number): string {
   if (usd === undefined || !Number.isFinite(usd)) return '—'
   // 不足 0.0001 的金额按最小显示单位取整，四舍五入会变成 $0.0000，看起来像没算出来（反馈1601#03）。

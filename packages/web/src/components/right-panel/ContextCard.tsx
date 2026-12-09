@@ -1,6 +1,6 @@
 import { cn } from '../../lib/cn'
 import { EmptyState } from '../ui/EmptyState'
-import { formatTokens } from '../../lib/format'
+import { formatTokens, limitSourceLabel } from '../../lib/format'
 import { quotaLine } from '../../lib/quota'
 import {
   CONTEXT_PART_META,
@@ -26,7 +26,7 @@ function LimitRow({
   attr,
 }: {
   label: string
-  value?: { contextWindow?: number; maxOutputTokens?: number; source: 'group' | 'official' }
+  value?: { contextWindow?: number; maxOutputTokens?: number; source: 'group' | 'official' | 'default' }
   attr?: 'data-output-limit' | 'data-context-limit'
 }) {
   const amount = value?.contextWindow ?? value?.maxOutputTokens
@@ -37,7 +37,7 @@ function LimitRow({
     >
       <span>{label}</span>
       <span className="font-mono tabular-nums text-text-soft">
-        {amount !== undefined && value ? `${formatTokens(amount)}（${value.source === 'group' ? '分组' : '官方'}）` : '未知'}
+        {amount !== undefined && value ? `${formatTokens(amount)}（${limitSourceLabel(value.source)}）` : '未知'}
       </span>
     </div>
   )

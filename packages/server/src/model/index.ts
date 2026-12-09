@@ -11,8 +11,9 @@ export { priceFileFor, loadModelPrices, modelPriceTable, updateVendorConfig, app
 export { normalizeModel, modelNameVariants } from './model-name.js';
 export { officialPriceFor, toPrice } from './lookup.js';
 export {
+  DEFAULT_MAX_OUTPUT_TOKENS,
   outputLimitFor,
-  officialMaxOutputTokensFor,
+  inheritedOutputLimitFor,
   missingOutputLimitMessage,
   type OutputLimit,
 } from './output-limit.js';

@@ -302,7 +302,7 @@ export function ModelPricesSection() {
         </div>
       ) : null}
 
-      {vendor ? (
+      {vendor && table ? (
         <Card className="px-3 py-2.5" data-price-vendor={vendor.id} aria-label={vendor.label}>
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <a
@@ -409,8 +409,15 @@ export function ModelPricesSection() {
                             {entry.model}
                           </span>
                         </td>
-                        <td className={rateCellClass(entry.maxOutputTokens === undefined ? 'text-muted' : 'text-text-soft')}>
-                          {tokenText(entry.maxOutputTokens)}
+                        <td
+                          {...(entry.maxOutputTokens === undefined
+                            ? { 'data-max-output-default': 'true' }
+                            : {})}
+                          className={rateCellClass('text-text-soft')}
+                        >
+                          {entry.maxOutputTokens === undefined
+                            ? `${formatTokens(table.defaultMaxOutputTokens)}（默认）`
+                            : tokenText(entry.maxOutputTokens)}
                         </td>
                         <td className={rateCellClass(entry.contextWindow === undefined ? 'text-muted' : 'text-text-soft')}>
                           {tokenText(entry.contextWindow)}

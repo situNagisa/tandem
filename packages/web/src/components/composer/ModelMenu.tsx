@@ -11,7 +11,7 @@ import { ChevronDown, Sparkles } from 'lucide-react'
 import { Spinner } from '../ui/Spinner'
 import { cn } from '../../lib/cn'
 import { EFFORT_LABEL } from '../../lib/effort'
-import { formatTokens } from '../../lib/format'
+import { formatTokens, limitSourceLabel } from '../../lib/format'
 import { prettyModel, shortModelName } from '../../lib/modelName'
 import { groupName, profileModelGroups } from '../../lib/profileModels'
 import { rankRecentModels } from '../../lib/recentModels'
@@ -218,7 +218,7 @@ function useModelPanel({
         const limitText =
           current
             ? outputLimit
-              ? `输出 ${formatTokens(outputLimit.maxOutputTokens)}（${outputLimit.source === 'group' ? '分组' : '官方'}）`
+              ? `输出 ${formatTokens(outputLimit.maxOutputTokens)}（${limitSourceLabel(outputLimit.source)}）`
               : '输出 未知'
             : undefined
         const contextText = current

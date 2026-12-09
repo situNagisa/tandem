@@ -202,7 +202,7 @@
     },
     {
       "id": "output-limit",
-      "name": "单次输出上限（分组设置与官方模型表两个来源）",
+      "name": "单次输出上限（分组设置、官方模型表与全局默认值）",
       "home": [
         "packages/server/src/model/"
       ],
@@ -220,7 +220,7 @@
           "pattern": "officialMaxOutputTokens\\s*\\(|maxOutputTokensFor\\s*\\("
         }
       ],
-      "note": "输出上限只来自分组设置或官方模型表（MODEL-17），解析入口只有 packages/server/src/model/ 的 outputLimitFor；显示与发送都调用它（MODEL-19）。",
+      "note": "输出上限按分组设置、官方模型表、全局默认值（官方没有公布最大输出时）的顺序取，解析入口只有 packages/server/src/model/ 的 outputLimitFor；显示与发送都调用它（MODEL-17/19）。",
       "enforced": true
     },
     {

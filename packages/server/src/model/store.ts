@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type { ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
+import { DEFAULT_MAX_OUTPUT_TOKENS } from './defaults.js';
 import { mergeVendorModels } from './merge.js';
 import { normalizeEntry, normalizeVendor } from './normalize.js';
 import { isValidModelName } from './model-name.js';
@@ -13,7 +14,11 @@ import { DEFAULT_VENDORS } from './seed.generated.js';
 
 const PRICE_FILE = 'model-prices.json';
 
-let current: ModelPriceTable = { version: MODEL_PRICE_TABLE_VERSION, vendors: structuredClone(DEFAULT_VENDORS) };
+let current: ModelPriceTable = {
+  version: MODEL_PRICE_TABLE_VERSION,
+  defaultMaxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+  vendors: structuredClone(DEFAULT_VENDORS),
+};
 let currentHome: string | undefined;
 
 /** 价格数据文件：工作站数据目录下的 model-prices.json。 */
@@ -54,7 +59,12 @@ export function loadModelPrices(home: string): void {
     }
     if (!reason) {
       const savedNotice = typeof data?.notice === 'string' && data.notice.trim() ? data.notice : undefined;
-      current = { version: MODEL_PRICE_TABLE_VERSION, vendors, ...(savedNotice ? { notice: savedNotice } : {}) };
+      current = {
+        version: MODEL_PRICE_TABLE_VERSION,
+        defaultMaxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+        vendors,
+        ...(savedNotice ? { notice: savedNotice } : {}),
+      };
       return;
     }
     const version = Number(data?.version);
@@ -66,7 +76,12 @@ export function loadModelPrices(home: string): void {
   } catch (err) {
     notice = `${notice ? `${notice} ` : ''}写盘失败（${(err as Error).message}），下次保存时重试。`;
   }
-  current = { version: MODEL_PRICE_TABLE_VERSION, vendors, ...(notice ? { notice } : {}) };
+  current = {
+    version: MODEL_PRICE_TABLE_VERSION,
+    defaultMaxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+    vendors,
+    ...(notice ? { notice } : {}),
+  };
 }
 
 /** 把原数据文件改名保留，返回写进 notice 的说明。 */
@@ -89,10 +104,11 @@ function stamp(): string {
   return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
 }
 
-/** 当前价格表（副本）；带上文件位置与重建说明供设置页显示。 */
+/** 当前价格表（副本）；带上文件位置、重建说明与全局默认输出上限供设置页显示。 */
 export function modelPriceTable(): ModelPriceTable {
   return {
     version: current.version,
+    defaultMaxOutputTokens: current.defaultMaxOutputTokens,
     vendors: structuredClone(current.vendors),
     ...(currentHome ? { file: priceFileFor(currentHome) } : {}),
     ...(current.notice ? { notice: current.notice } : {}),
@@ -115,7 +131,7 @@ function saveVendors(vendors: ModelPriceVendor[], notice?: string): void {
 /** 用户保存/写入成功：清掉重建说明（MODEL-21）。 */
 function commit(vendors: ModelPriceVendor[]): void {
   saveVendors(vendors);
-  current = { version: MODEL_PRICE_TABLE_VERSION, vendors };
+  current = { version: MODEL_PRICE_TABLE_VERSION, defaultMaxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS, vendors };
 }
 
 function today(): string {
