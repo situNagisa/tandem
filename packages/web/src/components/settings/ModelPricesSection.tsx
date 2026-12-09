@@ -13,6 +13,7 @@ import { formatTokens } from '../../lib/format'
 import { parseRulesText, rulesText } from '../../lib/modelPrices'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
 import { SegmentedControl } from '../ui/Controls'
@@ -413,11 +414,16 @@ export function ModelPricesSection() {
                           {...(entry.maxOutputTokens === undefined
                             ? { 'data-max-output-default': 'true' }
                             : {})}
-                          className={rateCellClass('text-text-soft')}
+                          className={rateCellClass(entry.maxOutputTokens === undefined ? 'text-muted' : 'text-text-soft')}
                         >
-                          {entry.maxOutputTokens === undefined
-                            ? `${formatTokens(table.defaultMaxOutputTokens)}（默认）`
-                            : tokenText(entry.maxOutputTokens)}
+                          {entry.maxOutputTokens === undefined ? (
+                            <>
+                              {formatTokens(table.defaultMaxOutputTokens)}
+                              <Badge className="ml-1 align-middle font-sans">默认</Badge>
+                            </>
+                          ) : (
+                            tokenText(entry.maxOutputTokens)
+                          )}
                         </td>
                         <td className={rateCellClass(entry.contextWindow === undefined ? 'text-muted' : 'text-text-soft')}>
                           {tokenText(entry.contextWindow)}
