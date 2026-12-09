@@ -186,10 +186,12 @@ export interface ModelInfo {
   effortNote?: string; // 该协议下的生效说明（如中转是否透传）
   /** 上下文长度超过 200K 时才有：会话可以选只用 200K。 */
   longContext?: LongContextChoice;
-  /** 单次输出上限（思考与回答合计）；分组没有设置、官方模型表里也没有时不返回。 */
+  /** 单次输出上限（思考与回答合计）；分组没有设置、官方模型表里也没有这个模型时不返回。 */
   maxOutputTokens?: number;
-  /** 输出上限的来源：分组里的设置，或官方模型表。 */
-  maxOutputTokensSource?: 'group' | 'official';
-  /** 官方模型表里这个模型名的单次输出上限，与分组是否设置无关；表里没有时不返回。 */
-  officialMaxOutputTokens?: number;
+  /** 输出上限的来源：分组里的设置、官方模型表，或全局默认值（MODEL-17）。 */
+  maxOutputTokensSource?: 'group' | 'official' | 'default';
+  /** 不含分组设置时这个模型的单次输出上限：官方模型表里的值，或官方没有公布时的全局默认值；表里没有这个模型时不返回。 */
+  inheritedMaxOutputTokens?: number;
+  /** inheritedMaxOutputTokens 的来源。 */
+  inheritedMaxOutputTokensSource?: 'official' | 'default';
 }

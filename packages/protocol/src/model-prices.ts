@@ -155,6 +155,8 @@ export interface ModelPriceTable {
   file?: string;
   /** 数据文件被按内置快照重建时的说明（原文件的新名字与原因）；下一次成功保存后清空。 */
   notice?: string;
+  /** 官方没有公布最大输出的型号使用的全局默认值（MODEL-17）。 */
+  defaultMaxOutputTokens: number;
   vendors: ModelPriceVendor[];
 }
 
