@@ -3,8 +3,9 @@
 //   找不到或列表不可用时用内置能力表；分组的覆盖优先于两者。
 // - 上下文长度（contextWindow / contextWindowSource / officialContextWindow / longContext）：只来自分组
 //   设置或官方模型表（packages/server/src/model/ 的唯一入口），上游列表项里的上下文字段不影响。
-// - 单次输出上限（maxOutputTokens / maxOutputTokensSource / officialMaxOutputTokens）：同样只来自分组设置
-//   或官方模型表，上游列表项里的 max_tokens 不影响。
+// - 单次输出上限（maxOutputTokens / maxOutputTokensSource / inheritedMaxOutputTokens /
+//   inheritedMaxOutputTokensSource）：同样只来自分组设置或官方模型表（官方没有公布时用全局默认值 1,048,576），
+//   上游列表项里的 max_tokens 不影响。
 //
 // 只通过公开入口断言：Host + REST（app.inject）、本地回环假上游、临时 TANDEM_HOME。
 import assert from 'node:assert/strict';
@@ -234,7 +235,7 @@ test('模型列表不可用：上下文长度用官方模型表，思考档位�
 
 // ---------- 输出上限只来自分组设置或官方模型表 ----------
 
-test('列表项带 max_tokens：输出上限的三个字段都不返回（分组与官方表都没有）', async () => {
+test('列表项带 max_tokens：输出上限的四个字段都不返回（分组与官方表都没有这个模型）', async () => {
   const model = 'limit-upstream-model';
   await withFixture(
     {
@@ -247,7 +248,12 @@ test('列表项带 max_tokens：输出上限的三个字段都不返回（分组
     },
     async (fixture) => {
       const info = await capabilities(fixture, model);
-      for (const field of ['maxOutputTokens', 'maxOutputTokensSource', 'officialMaxOutputTokens']) {
+      for (const field of [
+        'maxOutputTokens',
+        'maxOutputTokensSource',
+        'inheritedMaxOutputTokens',
+        'inheritedMaxOutputTokensSource',
+      ]) {
         assert.equal(
           Object.hasOwn(info, field),
           false,
@@ -275,7 +281,9 @@ test('列表项带 max_tokens：分组设置的值仍然生效（来源 group）
       const info = await capabilities(fixture, model);
       assert.equal(info.maxOutputTokens, 4_096, '分组设置的值没有生效');
       assert.equal(info.maxOutputTokensSource, 'group');
-      assert.equal(Object.hasOwn(info, 'officialMaxOutputTokens'), false);
+      // 表里没有这个模型：继承值与其来源不返回。
+      assert.equal(Object.hasOwn(info, 'inheritedMaxOutputTokens'), false);
+      assert.equal(Object.hasOwn(info, 'inheritedMaxOutputTokensSource'), false);
     },
   );
 });
@@ -296,7 +304,8 @@ test('列表项带 max_tokens：官方模型表的值仍然生效（来源 offic
       const info = await capabilities(fixture, model);
       assert.equal(info.maxOutputTokens, 8_192, '官方模型表的值没有生效');
       assert.equal(info.maxOutputTokensSource, 'official');
-      assert.equal(info.officialMaxOutputTokens, 8_192);
+      assert.equal(info.inheritedMaxOutputTokens, 8_192, '继承值应是官方值');
+      assert.equal(info.inheritedMaxOutputTokensSource, 'official');
     },
   );
 });

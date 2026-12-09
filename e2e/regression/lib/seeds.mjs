@@ -1009,7 +1009,8 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     {
       // MODEL-17…20 / CONV-20/21：输出上限。四个分组各自独立，避免用例之间互相改坏：
       // g-limit-a 编辑上限、g-limit-b 展示上限、g-limit-c 截断流程、g-limit-reject 上游拒绝。
-      // MODEL-17：输出上限只来自官方模型表或分组设置；表里没有的模型名在分组上显式写出上限。
+      // MODEL-17：输出上限按分组设置、官方模型表、全局默认值 1,048,576 的顺序取；表里没有的
+      // 模型名在分组上显式写出上限。
       id: 'p-limit',
       name: '输出上限账号',
       kind: 'anthropic',
@@ -1103,7 +1104,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     },
   ]
 
-  // MODEL-17：官方模型表里没有最大输出的模型名（夹具造的 mock-* / route-* 等）在账号与分组上
+  // MODEL-17：官方模型表里没有的模型名（夹具造的 mock-* / route-* 等）在账号与分组上
   // 显式写出输出上限，回归里的会话才能发送；已有的设置不动。
   const FIXTURE_MAX_OUTPUT_TOKENS = 64_000
   // MODEL-23：表外模型名显式给出上下文长度；官方模型表里的 Anthropic 型号用它自己的值。

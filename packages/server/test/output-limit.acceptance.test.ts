@@ -1,12 +1,15 @@
 // 输出上限验收测试（product/features/output-limit.md：MODEL-17…20、CONV-21）。
 //
 // 当前行为（product/features/output-limit.md：MODEL-17…20；MODEL-12）：
-// - 一个模型的单次输出上限只有两个来源，都按模型名查（MODEL-12）：分组里为它设置的值
-//   （ProfileGroupInput.modelCapabilities[模型名].maxOutputTokens，只认完全相同的模型名），
-//   或官方模型表里的 maxOutputTokens（<TANDEM_HOME>/model-prices.json，version 为 MODEL_PRICE_TABLE_VERSION）。
-//   两处都有用分组的；两处都没有 = 未知。解析入口在 packages/server/src/model/（经 index.ts 导出），
-//   显示（GET /api/models/capabilities）与发送（agent 循环 → providers）都用它。
-// - ModelInfo.maxOutputTokensSource 取 'group' | 'official'；未知的模型不返回这两个字段。
+// - 一个模型的单次输出上限按顺序取，先取到的生效，都按模型名查（MODEL-12）：分组里为它设置的值
+//   （ProfileGroupInput.modelCapabilities[模型名].maxOutputTokens，只认完全相同的模型名）；
+//   官方模型表里的 maxOutputTokens（<TANDEM_HOME>/model-prices.json，version 为 MODEL_PRICE_TABLE_VERSION）；
+//   全局默认值 1,048,576——只在官方模型表里有这个模型、而官方没有公布它的最大输出时使用。
+//   官方模型表里没有这个模型、分组也没设置 = 未知。解析入口在 packages/server/src/model/
+//   （经 index.ts 导出），显示（GET /api/models/capabilities）与发送（agent 循环 → providers）都用它。
+// - ModelInfo.maxOutputTokensSource 取 'group' | 'official' | 'default'；
+//   inheritedMaxOutputTokens / inheritedMaxOutputTokensSource 是不含分组设置时生效的值与来源
+//   （'official' | 'default'），表里没有这个模型时两者都不返回；未知的模型不返回 maxOutputTokens 与来源。
 // - 未知时这一轮在发出任何上游请求之前以出错结束，错误文字包含模型名与两种补法。
 // - 上游以更小的最大值拒绝时，只认 Anthropic / OpenAI / DeepSeek 三种明确写法，按给出的值重试
 //   一次；成功后把值写入该分组的 modelCapabilities[模型名].maxOutputTokens（落盘），本轮出一条
@@ -356,12 +359,80 @@ test('[MODEL-17] 官方模型表里有这个模型名：发出的 max_tokens 与
       const info = await capabilities(fixture, 'limit-official-model');
       assert.equal(info.maxOutputTokens, 50_000, '能力接口没有用官方模型表的最大输出');
       assert.equal(info.maxOutputTokensSource, 'official');
+      assert.equal(info.inheritedMaxOutputTokens, 50_000, '分组没设置时继承值应是官方值');
+      assert.equal(info.inheritedMaxOutputTokensSource, 'official');
 
       const { result } = await turn(fixture, { text: '[#official] 请回答' });
       assert.equal(result.reason, 'done', result.error);
       const requests = requestsWith(fixture.captured, '[#official]');
       assert.equal(requests.length, 1);
       assert.equal(requests[0]!.body.max_tokens, 50_000, '发给上游的 max_tokens 不是官方模型表的值');
+    },
+  );
+});
+
+// ---------- MODEL-17：全局默认值 ----------
+
+test('[MODEL-17] 表里有这个模型、官方没有公布最大输出、分组没设置：两种协议发出的 max_tokens 都是全局默认值 1,048,576，来源 default', async () => {
+  // 官方模型表里有这个名字，但没有 maxOutputTokens：按 MODEL-17 用全局默认值 1,048,576。
+  const models: FixtureModel[] = [{ model: 'limit-default-model', input: 1, output: 2, contextWindow: 400_000 }];
+
+  // Anthropic 协议。
+  await withFixture(
+    { label: 'default-anthropic', models, model: 'limit-default-model', group: {} },
+    async (fixture) => {
+      const info = await capabilities(fixture, 'limit-default-model');
+      assert.equal(info.maxOutputTokens, 1_048_576, '能力接口没有用全局默认值');
+      assert.equal(info.maxOutputTokensSource, 'default');
+      assert.equal(info.inheritedMaxOutputTokens, 1_048_576, '继承值应是全局默认值');
+      assert.equal(info.inheritedMaxOutputTokensSource, 'default');
+
+      const { result } = await turn(fixture, { text: '[#default-a] 请回答' });
+      assert.equal(result.reason, 'done', result.error);
+      const requests = requestsWith(fixture.captured, '[#default-a]');
+      assert.equal(requests.length, 1, '默认上限的模型没有发出一轮请求');
+      assert.equal(requests[0]!.body.max_tokens, 1_048_576, 'Anthropic 发出的 max_tokens 不是全局默认值');
+    },
+  );
+
+  // OpenAI 兼容协议。
+  await withFixture(
+    { label: 'default-openai', models, kind: 'openai-compatible', model: 'limit-default-model', group: {} },
+    async (fixture) => {
+      const info = await capabilities(fixture, 'limit-default-model');
+      assert.equal(info.maxOutputTokens, 1_048_576, '能力接口没有用全局默认值');
+      assert.equal(info.maxOutputTokensSource, 'default');
+      assert.equal(info.inheritedMaxOutputTokens, 1_048_576);
+      assert.equal(info.inheritedMaxOutputTokensSource, 'default');
+
+      const { result } = await turn(fixture, { text: '[#default-o] 请回答' });
+      assert.equal(result.reason, 'done', result.error);
+      const requests = requestsWith(fixture.captured, '[#default-o]');
+      assert.equal(requests.length, 1, '默认上限的模型没有发出一轮请求');
+      assert.equal(requests[0]!.body.max_tokens, 1_048_576, 'OpenAI 兼容发出的 max_tokens 不是全局默认值');
+    },
+  );
+});
+
+test('[MODEL-17] 表里有这个模型但官方没有最大输出时分组设置优先：来源 group，继承值仍是默认值 1,048,576', async () => {
+  await withFixture(
+    {
+      label: 'default-group',
+      models: [{ model: 'limit-default-group-model', input: 1, output: 2, contextWindow: 400_000 }],
+      model: 'limit-default-group-model',
+      group: { modelCapabilities: { 'limit-default-group-model': { maxOutputTokens: 30_000 } } },
+    },
+    async (fixture) => {
+      const info = await capabilities(fixture, 'limit-default-group-model');
+      assert.equal(info.maxOutputTokens, 30_000, '分组设置没有覆盖默认值');
+      assert.equal(info.maxOutputTokensSource, 'group');
+      assert.equal(info.inheritedMaxOutputTokens, 1_048_576, '分组设置后继承值仍是全局默认值');
+      assert.equal(info.inheritedMaxOutputTokensSource, 'default');
+
+      const { result } = await turn(fixture, { text: '[#default-group] 请回答' });
+      assert.equal(result.reason, 'done', result.error);
+      const requests = requestsWith(fixture.captured, '[#default-group]');
+      assert.equal(requests[0]!.body.max_tokens, 30_000, '发出的 max_tokens 不是分组设置的值');
     },
   );
 });
@@ -389,6 +460,8 @@ test('[MODEL-17] 分组里设置了值就用分组的（来源 group）；只设
       const grouped = await capabilities(fixture, 'limit-group-model');
       assert.equal(grouped.maxOutputTokens, 30_000, '分组设置没有覆盖官方值');
       assert.equal(grouped.maxOutputTokensSource, 'group');
+      assert.equal(grouped.inheritedMaxOutputTokens, 40_000, '分组设置后继承值仍应是官方值');
+      assert.equal(grouped.inheritedMaxOutputTokensSource, 'official');
 
       const { result } = await turn(fixture, { text: '[#group] 请回答' });
       assert.equal(result.reason, 'done', result.error);
@@ -399,13 +472,15 @@ test('[MODEL-17] 分组里设置了值就用分组的（来源 group）；只设
       const prefixed = await capabilities(fixture, 'limit-prefix-model');
       assert.equal(prefixed.maxOutputTokens, 40_000, '前缀键被当成了这个模型的值');
       assert.equal(prefixed.maxOutputTokensSource, 'official');
+      assert.equal(prefixed.inheritedMaxOutputTokens, 40_000, '前缀键不应影响继承的官方值');
+      assert.equal(prefixed.inheritedMaxOutputTokensSource, 'official');
     },
   );
 });
 
-// ---------- MODEL-17：两处都没有 ----------
+// ---------- MODEL-17：官方模型表里没有这个模型、分组也没设置 ----------
 
-test('[MODEL-17] 两处都没有：发出上游请求之前这一轮以出错结束，错误写明模型名与两种补法', async () => {
+test('[MODEL-17] 官方模型表里没有这个模型、分组也没设置：发出上游请求之前这一轮以出错结束，错误写明模型名与两种补法', async () => {
   await withFixture(
     {
       label: 'unknown',
@@ -433,6 +508,17 @@ test('[MODEL-17] 两处都没有：发出上游请求之前这一轮以出错结
         Object.hasOwn(info, 'maxOutputTokensSource'),
         false,
         `未知模型不应返回 maxOutputTokensSource：${JSON.stringify(info)}`,
+      );
+      // 表里没有这个模型：继承值与其来源也不返回。
+      assert.equal(
+        Object.hasOwn(info, 'inheritedMaxOutputTokens'),
+        false,
+        `表里没有这个模型时不应返回 inheritedMaxOutputTokens：${JSON.stringify(info)}`,
+      );
+      assert.equal(
+        Object.hasOwn(info, 'inheritedMaxOutputTokensSource'),
+        false,
+        `表里没有这个模型时不应返回 inheritedMaxOutputTokensSource：${JSON.stringify(info)}`,
       );
     },
   );
@@ -542,6 +628,11 @@ test('[MODEL-17] 上游模型列表的 max_tokens 与存量数据的 reportedLim
             return res.json() as ModelInfo;
           })();
           assert.equal(Object.hasOwn(info, 'maxOutputTokens'), false, '存量 reportedLimits 被当成了输出上限');
+          assert.equal(
+            Object.hasOwn(info, 'inheritedMaxOutputTokens'),
+            false,
+            '表里没有这个模型时不应返回 inheritedMaxOutputTokens',
+          );
         } finally {
           await app.close();
           host.accounts.close();
@@ -636,6 +727,23 @@ test('[MODEL-19] 能力接口的值与同一分组、同一模型实际发出的
     },
   );
 
+  // 全局默认值（表里有模型、官方没有最大输出）。
+  await withFixture(
+    {
+      label: 'same-default',
+      models: [{ model: 'limit-same-model', input: 1, output: 2, contextWindow: 400_000 }],
+      model: 'limit-same-model',
+      group: {},
+    },
+    async (fixture) => {
+      const info = await capabilities(fixture, 'limit-same-model');
+      assert.equal(info.maxOutputTokensSource, 'default', '默认来源没有下发');
+      await turn(fixture, { text: '[#same-default] 请回答' });
+      const sent = requestsWith(fixture.captured, '[#same-default]')[0]!.body.max_tokens;
+      assert.equal(sent, info.maxOutputTokens, '默认来源：显示的值与发出去的值不同');
+    },
+  );
+
   // 上游纠正之后：写入分组，显示与下一次发送都用纠正后的值。
   await withFixture(
     {
@@ -668,6 +776,8 @@ test('[MODEL-19] 能力接口的值与同一分组、同一模型实际发出的
       const corrected = await capabilities(fixture, 'limit-same-model');
       assert.equal(corrected.maxOutputTokens, 20_000, '纠正后能力接口没有用纠正后的值');
       assert.equal(corrected.maxOutputTokensSource, 'group');
+      assert.equal(corrected.inheritedMaxOutputTokens, 44_000, '纠正后继承值仍是官方值');
+      assert.equal(corrected.inheritedMaxOutputTokensSource, 'official');
       await turn(fixture, { text: '[#same-next] 请回答' });
       const sent = requestsWith(fixture.captured, '[#same-next]')[0]!.body.max_tokens;
       assert.equal(sent, corrected.maxOutputTokens, '纠正后显示的值与下一次发出去的值不同');
@@ -849,6 +959,67 @@ test('[MODEL-20] 上游按三种明确写法拒绝：只重试一次、用上游
       },
     );
   }
+});
+
+// ---------- MODEL-20：默认值发出后被上游拒绝 ----------
+
+test('[MODEL-20] 全局默认值发出后上游以更小的最大值拒绝：只重试一次、用上游的值，写入分组并提示，下一次直接用分组的值', async () => {
+  const upstreamMax = 25_000;
+  let rejected = false;
+  await withFixture(
+    {
+      label: 'default-reject',
+      models: [{ model: 'limit-default-retry-model', input: 1, output: 2, contextWindow: 400_000 }],
+      model: 'limit-default-retry-model',
+      group: {},
+      respond: (captured) => {
+        if (!rejected && lastUserText(captured.body).includes('[#default-reject]')) {
+          rejected = true;
+          return {
+            status: 400,
+            body: JSON.stringify({
+              type: 'error',
+              error: {
+                type: 'invalid_request_error',
+                message: `max_tokens: 1048576 > ${upstreamMax}, which is the maximum allowed number of output tokens for limit-default-retry-model`,
+              },
+            }),
+          };
+        }
+        return { status: 200, body: anthropicOk() };
+      },
+    },
+    async (fixture) => {
+      const { session, result } = await turn(fixture, { text: '[#default-reject] 请回答' });
+      assert.equal(result.reason, 'done', `重试成功后应正常结束（${result.error}）`);
+      const firstTurn = requestsWith(fixture.captured, '[#default-reject]');
+      assert.equal(firstTurn.length, 2, '应恰好重试一次');
+      assert.equal(firstTurn[0]!.body.max_tokens, 1_048_576, '首次请求应使用全局默认值');
+      assert.equal(firstTurn[1]!.body.max_tokens, upstreamMax, '重试应使用上游给出的最大值');
+
+      // 纠正后的值写进该分组。
+      const reopened = new ProfileStore(fixture.home);
+      const storedGroup = reopened.get(fixture.profileId)?.groups?.[0];
+      assert.equal(
+        storedGroup?.modelCapabilities?.['limit-default-retry-model']?.maxOutputTokens,
+        upstreamMax,
+        '纠正后的值没有写进该分组的存储',
+      );
+
+      // 本轮提示写明实际使用的值。
+      const notices = noticeTexts(session);
+      assert.ok(
+        notices.some((text) => text.replace(/,/g, '').includes(String(upstreamMax))),
+        `本轮没有提示实际使用的值：${JSON.stringify(notices)}`,
+      );
+
+      // 同一分组下一次请求：第一发就用纠正后的值。
+      await turn(fixture, { text: '[#default-after] 请回答' });
+      const nextTurn = requestsWith(fixture.captured, '[#default-after]');
+      assert.ok(nextTurn.length >= 1, '下一次请求没有发出');
+      assert.equal(nextTurn[0]!.body.max_tokens, upstreamMax, '下一次请求第一发没有用纠正后的值');
+    },
+  );
 });
 
 // ---------- MODEL-20：报错里没给最大值 ----------

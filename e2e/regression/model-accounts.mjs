@@ -49,7 +49,7 @@ const { MODEL_PRICE_TABLE_VERSION } = await import(
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 280, 281, 282, 320, 321, 322, 323, 324, 325]
+export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 260.5, 280, 281, 282, 320, 321, 322, 323, 324, 325]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -803,8 +803,9 @@ desktop('[MODEL-21] 数据文件被重建时，「模型价格」页顶部显示
     })
 
 desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源链接与更新时间', async (page) => {
-      // 用测试自己写入的模型断言「最大输出」列：一个有值、一个没有值。
+      // 用测试自己写入的模型断言「最大输出」列：一个有官方值、一个官方没有公布。
       const table = await api(base, token, '/api/model-prices')
+      assert.equal(table.defaultMaxOutputTokens, 1048576, '价格表接口没有下发全局默认输出上限 1,048,576')
       const targetVendor = table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
       await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
         method: 'POST',
@@ -842,12 +843,37 @@ desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源�
       assert.match(pricedRow, /\$1(?![\d.])/, `缓存写单价没有显示：${pricedRow}`)
       assert.match(pricedRow, /\$0\.5(?![\d])/, `缓存读单价没有显示：${pricedRow}`)
 
-      // 有最大输出的模型显示数值，没有的显示「—」。
-      const withLimit = pricedRow
-      assert.match(withLimit, /131[,\s]*072|131\s*K/i, `最大输出没有显示数值：${withLimit}`)
-      const withoutLimit = await modelRowText(content, /e2e-no-max-output-model/)
-      assert.ok(withoutLimit, '「模型价格」里没有 e2e-no-max-output-model 这一行')
-      assert.match(withoutLimit, /—/, `没有最大输出的模型没有显示「—」：${withoutLimit}`)
+      // 有官方最大输出的模型显示数值、格子不标默认值；官方没有公布的显示全局默认值 1.05m
+      // 并标明是默认值（该格带 data-max-output-default="true"）。
+      const rowOf = async (model) => {
+        const row = content.locator('tr').filter({ hasText: model }).first()
+        await row.waitFor({ timeout: 10_000 })
+        return row
+      }
+      const officialRow = await rowOf('e2e-max-output-model')
+      const officialMaxCell = officialRow.locator('td').nth(1)
+      assert.match(
+        await officialMaxCell.innerText(),
+        /131[,\s]*072|131\s*K/i,
+        `有官方最大输出的模型没有显示数值：${await officialMaxCell.innerText()}`,
+      )
+      assert.equal(
+        await officialMaxCell.getAttribute('data-max-output-default'),
+        null,
+        '有官方最大输出的格子不应标成默认值',
+      )
+
+      const defaultRow = await rowOf('e2e-no-max-output-model')
+      assert.ok(defaultRow, '「模型价格」里没有 e2e-no-max-output-model 这一行')
+      const defaultMaxCell = defaultRow.locator('td').nth(1)
+      const defaultMaxText = await defaultMaxCell.innerText()
+      assert.match(defaultMaxText, /1\.05\s*m/i, `官方没有最大输出的格子没有显示全局默认值 1.05m：${defaultMaxText}`)
+      assert.match(defaultMaxText, /默认/, `官方没有最大输出的格子没有标明是默认值：${defaultMaxText}`)
+      assert.equal(
+        await defaultMaxCell.getAttribute('data-max-output-default'),
+        'true',
+        '官方没有最大输出的格子没有带 data-max-output-default="true"',
+      )
 
       // 来源链接与更新时间必须看得见、可核对。
       const links = await content.locator('a[href]').evaluateAll((nodes) =>
@@ -2019,6 +2045,103 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
         assert.match(await unknownLine.innerText(), /未知/, '上限未知时会话信息没有显示「未知」')
       } finally {
         await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
+          () => undefined,
+        )
+      }
+    })
+
+desktop('[MODEL-19] 官方没有公布最大输出的模型：菜单与会话信息显示 1.05m（默认），分组编辑占位符 1.05m，填入后同步', async (page) => {
+      // 官方模型表里有 minimax-m4、官方没有最大输出 → 全局默认值 1,048,576，显示为「1.05m（默认）」
+      // （MODEL-17、MODEL-19）。分组编辑里没设置时占位符也是 1.05m；填入 20000 后菜单与会话信息同步为分组值。
+      const priceTable = await api(base, token, '/api/model-prices')
+      const official = priceTable.vendors.flatMap((vendor) => vendor.models).find((item) => item.model === 'minimax-m4')
+      assert.ok(official, '官方模型表里没有 minimax-m4，换一个官方模型表里有的型号')
+      assert.equal(
+        official.maxOutputTokens,
+        undefined,
+        'minimax-m4 现在有官方最大输出，换一个官方没有公布最大输出的型号',
+      )
+      const profile = await api(wsBase, token, '/api/workstation/profiles', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: '默认上限账号',
+          kind: 'openai-compatible',
+          baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+          apiKey: 'reg-key-default-limit',
+          models: ['minimax-m4'],
+          defaultModel: 'minimax-m4',
+          groups: [
+            {
+              id: 'g-default-limit',
+              name: '默认上限',
+              apiKey: 'reg-key-default-limit-group',
+              models: ['minimax-m4'],
+              defaultModel: 'minimax-m4',
+            },
+          ],
+        }),
+      })
+      try {
+        const created = await api(base, token, '/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify({
+            cwd: repo,
+            profileId: profile.id,
+            groupId: 'g-default-limit',
+            model: 'minimax-m4',
+            title: '默认上限展示',
+          }),
+        })
+        // 账号是通过 API 新建的：刷新一次让客户端拉到最新账号列表。
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await gotoSession(page, created.id)
+        await waitModelReady(page)
+        const box = page.locator('[aria-label="消息输入框"]').first()
+        await box.fill('展示默认输出上限')
+        await box.press('Enter')
+        await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+
+        const menuText = await readSelectedModelRow(page)
+        assert.match(menuText, /1\.05\s*m（默认）/, `模型菜单当前行没有显示默认输出上限：${menuText}`)
+
+        const contextCard = await readContextCard(page)
+        const limitLine = contextCard.locator('[data-output-limit]').first()
+        await limitLine.waitFor({ state: 'visible', timeout: 10_000 })
+        assert.match(await limitLine.innerText(), /1\.05\s*m（默认）/, '会话信息里没有显示默认输出上限')
+
+        // 分组编辑：没有为这个模型设置时，占位符就是它生效的值 1.05m。
+        const dialog = await openSettings(page, '账号与模型', 'desktop')
+        const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '默认上限账号' }).first()
+        await accountRow.waitFor({ timeout: 10_000 })
+        if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+        const opened = await openGroupLimitEditor(page, dialog, 'g-default-limit', '默认上限')
+        const input = opened.input('minimax-m4')
+        await input.waitFor({ state: 'visible', timeout: 5_000 })
+        assert.equal(
+          await input.getAttribute('placeholder'),
+          '1.05m',
+          '分组编辑里没有为这个模型设置时，占位符不是默认值 1.05m',
+        )
+
+        // 填入分组值后，菜单与会话信息同步为分组值。
+        await input.fill('20000')
+        await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
+        await opened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
+        await closeSettings(page)
+        await page.waitForTimeout(1500)
+
+        await waitUntil('模型菜单显示 20K', async () => /20\s*,?\s*000|20\s*K/i.test(await readSelectedModelRow(page)), 20_000)
+        const updatedMenu = await readSelectedModelRow(page)
+        assert.doesNotMatch(updatedMenu, /1\.05\s*m/, '分组设置后模型菜单仍显示默认值')
+        assert.match(updatedMenu, /（分组）/, `分组设置后模型菜单没有标明来源是分组：${updatedMenu}`)
+        await waitUntil(
+          '会话信息显示 20K',
+          async () => /20\s*,?\s*000|20\s*K/i.test(await limitLine.innerText().catch(() => '')),
+          20_000,
+        )
+        assert.match(await limitLine.innerText(), /（分组）/, '分组设置后会话信息没有标明来源是分组')
+      } finally {
+        await api(wsBase, token, `/api/workstation/profiles/${profile.id}`, { method: 'DELETE' }).catch(
           () => undefined,
         )
       }

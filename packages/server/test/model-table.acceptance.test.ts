@@ -174,6 +174,8 @@ test('[MODEL-5] GET /api/model-prices 的模型条目带 maxOutputTokens，厂�
       const entry = modelOf(table, 'test-vendor', 'table-model-a');
       assert.equal(entry?.maxOutputTokens, 64_000, '模型条目没有 maxOutputTokens');
       assert.equal(modelOf(table, 'test-vendor', 'table-model-b')?.maxOutputTokens, undefined);
+      // 官方没有公布最大输出的型号在页面上显示这个全局默认值并标明是默认值（MODEL-5、MODEL-17）。
+      assert.equal(table.defaultMaxOutputTokens, 1_048_576, '价格表没有下发全局默认输出上限');
       const item = table.vendors.find((entry) => entry.id === 'test-vendor');
       assert.ok(Array.isArray(item?.rules), `厂商没有 rules 数组：${JSON.stringify(item)}`);
       assert.equal(item.rules.length, 1);
