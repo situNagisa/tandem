@@ -132,6 +132,32 @@ async function withFixture(file: string, fn: (url: string) => Promise<void>) {
   }
 }
 
+/** 用本地服务器按路径提供页面：单价与上下文长度在不同官方页面的厂商用。 */
+async function withFixturePages(pages: Record<string, string>, fn: (base: string) => Promise<void>) {
+  const server = http.createServer((req, res) => {
+    const route = (req.url ?? '').split('?')[0] ?? '';
+    const body = pages[route];
+    if (body === undefined) {
+      res.writeHead(404);
+      res.end('not found');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(body);
+  });
+  const port = await new Promise<number>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolve(typeof address === 'object' && address ? address.port : 0);
+    });
+  });
+  try {
+    await fn(`http://127.0.0.1:${port}`);
+  } finally {
+    server.close();
+  }
+}
+
 /** 用内置规则抓本地页面片段；只取前几条规则（fixture 只提供其中一张表）。 */
 function useDefaultRules(id: string, url: string, count = 1) {
   const rules = modelPriceTable().vendors.find((vendor) => vendor.id === id)?.rules ?? [];
@@ -459,6 +485,45 @@ test('HTML 表格：没有档位标记时行为不变，型号取 `>` 之前的�
         input: 1,
         output: 2,
         cacheRead: 0.1,
+      });
+    });
+  }));
+
+test('默认规则解析 MiniMax：标准价（不取 Priority）、两档价与上下文长度', () =>
+  withHome(async () => {
+    const rules = modelPriceTable().vendors.find((vendor) => vendor.id === 'minimax')?.rules ?? [];
+    assert.equal(rules.length, 3, '内置规则缺失：minimax');
+    const pricing = readFileSync(fixture('minimax-pricing.html'), 'utf8');
+    const models = readFileSync(fixture('minimax-models.html'), 'utf8');
+    await withFixturePages({ '/pricing': pricing, '/models': models }, async (base) => {
+      // 上下文长度在另一个官方页面：按页面地址分别改写规则的 url。
+      updateVendorConfig('minimax', {
+        source: `${base}/pricing`,
+        rules: rules.map((rule) => ({ ...rule, url: rule.url.includes('api-reference') ? `${base}/models` : `${base}/pricing` })),
+      });
+      const preview = await refreshVendorPrices('minimax');
+      assert.equal(preview.changes.length, 0, `与内置表有差异：${JSON.stringify(preview.changes)}`);
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m4'), {
+        model: 'minimax-m4',
+        input: 0.8,
+        output: 3.1,
+        cacheRead: 0.05,
+        contextWindow: 1_000_000,
+      });
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m3.1-flash'), {
+        model: 'minimax-m3.1-flash',
+        input: 0.15,
+        output: 0.6,
+        cacheRead: 0.015,
+        contextWindow: 1_000_000,
+      });
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m3'), {
+        model: 'minimax-m3',
+        input: 0.3,
+        output: 1.2,
+        cacheRead: 0.06,
+        contextWindow: 1_000_000,
+        longPrompt: { threshold: 512_000, rates: { input: 0.6, output: 2.4, cacheRead: 0.12 } },
       });
     });
   }));

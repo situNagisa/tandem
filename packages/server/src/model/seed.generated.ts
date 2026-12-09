@@ -1670,5 +1670,78 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "contextWindow": 1000000
       }
     ]
+  },
+  {
+    "id": "minimax",
+    "label": "MiniMax",
+    "source": "https://platform.minimax.io/docs/guides/pricing-paygo",
+    "rules": [
+      {
+        "url": "https://platform.minimax.io/docs/guides/pricing-paygo",
+        "type": "html-table",
+        "table": "table",
+        "nth": 1,
+        "columns": {
+          "model": 0,
+          "input": 1,
+          "output": 2,
+          "cacheRead": 3
+        }
+      },
+      {
+        "url": "https://platform.minimax.io/docs/guides/pricing-paygo",
+        "type": "html-table",
+        "table": "table",
+        "nth": 2,
+        "columns": {
+          "model": 0,
+          "input": 1,
+          "output": 2,
+          "cacheRead": 3
+        }
+      },
+      {
+        "url": "https://platform.minimax.io/docs/api-reference/text-anthropic-api",
+        "type": "html-table",
+        "table": "table",
+        "nth": 1,
+        "columns": {
+          "model": 0,
+          "contextWindow": 1
+        }
+      }
+    ],
+    "updatedAt": "2026-12-09",
+    "models": [
+      {
+        "model": "minimax-m4",
+        "input": 0.8,
+        "output": 3.1,
+        "cacheRead": 0.05,
+        "contextWindow": 1000000
+      },
+      {
+        "model": "minimax-m3.1-flash",
+        "input": 0.15,
+        "output": 0.6,
+        "cacheRead": 0.015,
+        "contextWindow": 1000000
+      },
+      {
+        "model": "minimax-m3",
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.06,
+        "contextWindow": 1000000,
+        "longPrompt": {
+          "threshold": 512000,
+          "rates": {
+            "input": 0.6,
+            "output": 2.4,
+            "cacheRead": 0.12
+          }
+        }
+      }
+    ]
   }
 ];
