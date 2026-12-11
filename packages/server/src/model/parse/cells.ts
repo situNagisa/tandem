@@ -15,6 +15,15 @@ export const TABLE_FIELDS = [
   'contextWindow',
 ] as const;
 
+/** 型号名通配：`*` 匹配任意字符，其余字符按字面匹配；忽略大小写。 */
+export function wildcard(pattern: string): RegExp {
+  const source = pattern
+    .split('*')
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*');
+  return new RegExp(`^${source}$`, 'i');
+}
+
 /** 官方写明“不适用”的单元格：空、-、—、–、−、\、N/A。这个字段没有，不算取不出。 */
 export function isNotApplicable(cell: string | undefined): boolean {
   const text = (cell ?? '').trim();

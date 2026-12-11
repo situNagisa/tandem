@@ -1,14 +1,50 @@
 // 数据文件的归一化：把任意形状整理成官方模型表的条目与厂商（不合法的那一条丢弃）。
-import type { ModelPriceEntry, ModelPriceVendor, UnitPrice } from '@tandem/protocol';
+import type {
+  EffortProtocol,
+  ModelEffortSpec,
+  ModelPriceEntry,
+  ModelPriceVendor,
+  ReasoningEffort,
+  UnitPrice,
+} from '@tandem/protocol';
+import { EFFORT_LEVELS } from './fields.js';
 import { normalizeRules } from './rules.js';
 
 export function withoutModel(entry: ModelPriceEntry): UnitPrice {
-  const { model, longPrompt, maxOutputTokens, contextWindow, ...rates } = entry;
+  const { model, longPrompt, maxOutputTokens, contextWindow, efforts, ...rates } = entry;
   void model;
   void longPrompt;
   void maxOutputTokens;
   void contextWindow;
+  void efforts;
   return rates;
+}
+
+/** 合法的思考档位（MODEL-28）；任何一处不合法时整个 efforts 字段丢掉。 */
+export function normalizeEfforts(raw: unknown): Partial<Record<EffortProtocol, ModelEffortSpec>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Partial<Record<EffortProtocol, ModelEffortSpec>> = {};
+  for (const [protocol, spec] of Object.entries(raw)) {
+    if (protocol !== 'anthropic' && protocol !== 'openai') return undefined;
+    const normalized = normalizeEffortSpec(spec);
+    if (!normalized) return undefined;
+    out[protocol] = normalized;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function normalizeEffortSpec(raw: unknown): ModelEffortSpec | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const item = raw as Record<string, unknown>;
+  if (!Array.isArray(item.levels) || !item.levels.length) return undefined;
+  const levels: ReasoningEffort[] = [];
+  for (const level of item.levels) {
+    if (typeof level !== 'string' || !EFFORT_LEVELS.includes(level as ReasoningEffort)) return undefined;
+    levels.push(level as ReasoningEffort);
+  }
+  const def = item.defaultEffort;
+  if (def !== undefined && !levels.includes(def as ReasoningEffort)) return undefined;
+  return { levels, ...(def !== undefined ? { defaultEffort: def as ReasoningEffort } : {}) };
 }
 
 export function normalizeEntry(raw: unknown): ModelPriceEntry | undefined {
@@ -29,6 +65,8 @@ export function normalizeEntry(raw: unknown): ModelPriceEntry | undefined {
   if (Number.isInteger(maxOutput) && maxOutput > 0) out.maxOutputTokens = maxOutput;
   const context = Number(item.contextWindow);
   if (Number.isInteger(context) && context > 0) out.contextWindow = context;
+  const efforts = normalizeEfforts(item.efforts);
+  if (efforts) out.efforts = efforts;
   const long = item.longPrompt as { threshold?: unknown; rates?: Record<string, unknown> } | undefined;
   const threshold = Number(long?.threshold);
   if (long?.rates && Number.isFinite(threshold)) {

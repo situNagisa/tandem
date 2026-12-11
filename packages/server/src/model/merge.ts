@@ -50,6 +50,13 @@ export function combineRules(outcomes: RuleOutcome[]): CombinedRows {
           throw new Error(`模型 ${row.model} 的 longPrompt 在不同规则里给出不同值`);
         }
       }
+      if (row.efforts) {
+        const previous = current.entry.efforts;
+        if (!previous) current.entry.efforts = row.efforts;
+        else if (stableJson(previous) !== stableJson(row.efforts)) {
+          throw new Error(`模型 ${row.model} 的 efforts 在不同规则里给出不同值`);
+        }
+      }
     }
   }
   const models: ModelPriceEntry[] = [];
@@ -71,6 +78,7 @@ function toEntry(entry: PartialEntry): ModelPriceEntry {
   if (entry.maxOutputTokens !== undefined) out.maxOutputTokens = entry.maxOutputTokens;
   if (entry.contextWindow !== undefined) out.contextWindow = entry.contextWindow;
   if (entry.longPrompt) out.longPrompt = entry.longPrompt;
+  if (entry.efforts) out.efforts = entry.efforts;
   return out;
 }
 
@@ -95,10 +103,13 @@ export function diffVendor(vendor: ModelPriceVendor, next: ModelPriceEntry[]): M
   for (const [model, entry] of after) {
     const prev = before.get(model);
     if (!prev) {
-      changes.push({ model, status: 'added', after: entry, fields: FIELD_KEYS.filter((key) => entry[key] !== undefined).map(String) });
+      const added = FIELD_KEYS.filter((key) => entry[key] !== undefined).map(String);
+      if (entry.efforts) added.push('efforts');
+      changes.push({ model, status: 'added', after: entry, fields: added });
       continue;
     }
     const fields = FIELD_KEYS.filter((key) => prev[key] !== entry[key]).map(String);
+    if (stableJson(prev.efforts ?? null) !== stableJson(entry.efforts ?? null)) fields.push('efforts');
     const longChanged = stableJson(prev.longPrompt ?? null) !== stableJson(entry.longPrompt ?? null);
     if (fields.length || longChanged) {
       changes.push({ model, status: 'changed', before: prev, after: entry, fields: longChanged ? [...fields, 'longPrompt'] : fields });

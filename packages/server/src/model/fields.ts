@@ -1,9 +1,15 @@
 // 官方模型表的字段集合，以及比较字段值用的稳定序列化。
+import type { EffortProtocol, ModelEffortSpec, ReasoningEffort, UnitPrice } from '@tandem/protocol';
+
+/** 官方思考档位认的名字（MODEL-28），按从轻到重；不含「关」。 */
+export const EFFORT_LEVELS: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 export const PRICE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h'] as const;
 export const FIELD_KEYS = [...PRICE_FIELDS, 'maxOutputTokens', 'contextWindow'] as const;
 
 export interface TableEntryFields {
   model: string;
+  /** 官方写明按协议分别收录的思考档位（MODEL-28）；解析结果里出现即覆盖合并。 */
+  efforts?: Partial<Record<EffortProtocol, ModelEffortSpec>>;
   input?: number;
   output?: number;
   cacheRead?: number;
@@ -11,7 +17,7 @@ export interface TableEntryFields {
   cacheWrite1h?: number;
   maxOutputTokens?: number;
   contextWindow?: number;
-  longPrompt?: { threshold: number; rates: import('@tandem/protocol').UnitPrice };
+  longPrompt?: { threshold: number; rates: UnitPrice };
 }
 
 export function hasAnyField(entry: TableEntryFields): boolean {

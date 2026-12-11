@@ -1,5 +1,7 @@
 // 解析规则的校验与归一：一条规则写明官方页面地址、读取停止标记、类型与字段映射。
 import type {
+  EffortProtocol,
+  ModelEffortTextItem,
   ModelPriceColumns,
   ModelPriceRule,
   ModelPriceRows,
@@ -8,7 +10,8 @@ import type {
 } from '@tandem/protocol';
 import { TABLE_FIELDS } from './parse/cells.js';
 
-const RULE_TYPES = ['json', 'html-table', 'markdown-table', 'script-table', 'pages', 'text'] as const;
+const RULE_TYPES = ['json', 'html-table', 'markdown-table', 'script-table', 'pages', 'text', 'efforts'] as const;
+const EFFORT_PROTOCOLS = ['anthropic', 'openai'] as const;
 const ROW_LABEL_FIELDS = TABLE_FIELDS;
 const FIELDS = new Set<string>(TABLE_FIELDS);
 
@@ -160,6 +163,37 @@ function textItemsOf(raw: unknown, index: number): ModelPriceTextItem[] {
   });
 }
 
+/** 思考档位规则的每一项：协议、型号名通配、档位字段、档位与默认档的正则。 */
+function effortsItemsOf(raw: unknown, index: number): ModelEffortTextItem[] {
+  if (!Array.isArray(raw) || !raw.length) fail(index, 'efforts 规则缺少 items');
+  return raw.map((item, itemIndex) => {
+    const where = `items 第 ${itemIndex + 1} 项`;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) fail(index, `${where}需要是对象`);
+    const entry = item as Record<string, unknown>;
+    const protocol = text(entry.protocol);
+    if (!(EFFORT_PROTOCOLS as readonly string[]).includes(protocol)) {
+      fail(index, `${where}的 protocol 需要是 ${EFFORT_PROTOCOLS.join(' / ')} 之一`);
+    }
+    if (!Array.isArray(entry.models) || !entry.models.length) {
+      fail(index, `${where}缺少 models（型号名通配的数组）`);
+    }
+    const models = entry.models.map((value) => text(value));
+    if (models.some((value) => !value)) fail(index, `${where}的 models 每一项都需要是非空字符串`);
+    const field = text(entry.field);
+    if (!field) fail(index, `${where}缺少 field（页面写明的档位字段）`);
+    const levels = text(entry.levels);
+    if (!levels) fail(index, `${where}缺少 levels（列出档位的正则）`);
+    const def = text(entry.default);
+    return {
+      protocol: protocol as EffortProtocol,
+      models,
+      field: regexOf(field, index, `${where}的 field`, false),
+      levels: regexOf(levels, index, `${where}的 levels`, true),
+      ...(def ? { default: regexOf(def, index, `${where}的 default`, true) } : {}),
+    };
+  });
+}
+
 /** 校验并归一一条或多条规则；失败时抛出「第 N 条规则：哪个字段」的错误。 */
 export function parseRules(raw: unknown): ModelPriceRule[] {
   if (!Array.isArray(raw)) throw new Error('rules 需要是数组');
@@ -204,6 +238,9 @@ export function parseRules(raw: unknown): ModelPriceRule[] {
     }
     if (type === 'text') {
       return { ...base, type: 'text', items: textItemsOf(rule.items, index) };
+    }
+    if (type === 'efforts') {
+      return { ...base, type: 'efforts', items: effortsItemsOf(rule.items, index) };
     }
     return withShape(base, type as 'html-table' | 'markdown-table', rule, index);
   });

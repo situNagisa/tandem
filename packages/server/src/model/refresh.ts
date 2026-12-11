@@ -2,6 +2,7 @@
 import type { ModelPricePreview, ModelPriceRule, ModelPriceVendor } from '@tandem/protocol';
 import { describeRoute, routeForUrl } from '../net/proxy.js';
 import { combineRules, diffVendor, mergeVendorModels, type CombinedRows, type RuleOutcome } from './merge.js';
+import { parseEffortsRule } from './parse/efforts.js';
 import { parseHtmlTable } from './parse/html-table.js';
 import { parseJson } from './parse/json.js';
 import { parseMarkdownTable } from './parse/markdown-table.js';
@@ -24,17 +25,21 @@ const PAGE_CONCURRENCY = 4;
 export async function fetchVendorModels(vendor: ModelPriceVendor): Promise<CombinedRows> {
   if (!vendor.rules.length) throw new Error('这个厂商没有配置解析规则');
   const outcomes: RuleOutcome[] = [];
-  const textRules: Array<{ index: number; rule: Extract<ModelPriceRule, { type: 'text' }>; text: string }> = [];
+  // 句子规则与思考档位规则要套用到其它规则产出的型号：先收齐正文，等其它规则解析完再解析。
+  const deferred: Array<{
+    index: number;
+    rule: Extract<ModelPriceRule, { type: 'text' } | { type: 'efforts' }>;
+    text: string;
+  }> = [];
   // 同一个索引页 / 型号页在同一次刷新里只抓一次：多条规则共用同一份正文（如 Qwen 的上下文与单价各一条）。
   const cache = new Map<string, Promise<string>>();
   for (let index = 0; index < vendor.rules.length; index++) {
     const rule = vendor.rules[index]!;
     try {
-      if (rule.type === 'text') {
-        textRules.push({ index, rule, text: await cachedRuleText(cache, rule) });
+      if (rule.type === 'text' || rule.type === 'efforts') {
+        deferred.push({ index, rule, text: await cachedRuleText(cache, rule) });
         continue;
       }
-      if (rule.type === 'efforts') throw new Error('思考档位规则还没有接入解析');
       if (rule.type === 'pages') {
         const indexText = await fetchIndexText(rule, cache);
         const parsed = rule.sections
@@ -50,11 +55,12 @@ export async function fetchVendorModels(vendor: ModelPriceVendor): Promise<Combi
       throw new Error(`第 ${index + 1} 条规则：${messageOf(err, '解析失败').replace(/^第 \d+ 条规则：/, '')}`);
     }
   }
-  // 句子规则只套用到这次刷新里其它规则产出的型号；先收齐非句子规则的结果再解析。
+  // 句子规则与思考档位规则只套用到这次刷新里其它规则产出的型号；先收齐其它规则的结果再解析。
   const produced = new Set(outcomes.flatMap((outcome) => outcome.rows.map((row) => row.model)));
-  for (const { index, rule, text } of textRules) {
+  for (const { index, rule, text } of deferred) {
     try {
-      const parsed = parseTextRule(text, rule, produced);
+      const parsed =
+        rule.type === 'text' ? parseTextRule(text, rule, produced) : parseEffortsRule(text, rule, produced);
       outcomes.push({ rule: index + 1, rows: parsed.rows, skipped: parsed.skipped });
     } catch (err) {
       throw new Error(`第 ${index + 1} 条规则：${messageOf(err, '解析失败')}`);

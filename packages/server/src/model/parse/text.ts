@@ -1,7 +1,7 @@
 // 正文句子的解析规则：每项用 pattern 的第 1 个捕获组取一个数，套用到型号名匹配通配的型号。
 // 通配只匹配这次刷新里其它规则产出的型号，不看已收录的数据。
 import type { ModelPriceRule, ModelTableField } from '@tandem/protocol';
-import { priceOf, tokenCountOf, type PartialEntry } from './cells.js';
+import { priceOf, tokenCountOf, wildcard, type PartialEntry } from './cells.js';
 import type { RuleRows, SkippedRow } from './table.js';
 
 type TextRule = Extract<ModelPriceRule, { type: 'text' }>;
@@ -37,13 +37,4 @@ export function parseTextRule(text: string, rule: TextRule, models: Set<string>)
 function valueOf(field: ModelTableField, raw: string): number | undefined {
   if (field === 'maxOutputTokens' || field === 'contextWindow') return tokenCountOf(raw).value;
   return priceOf(raw);
-}
-
-/** 型号名通配：`*` 匹配任意字符，其余字符按字面匹配。 */
-function wildcard(pattern: string): RegExp {
-  const source = pattern
-    .split('*')
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('.*');
-  return new RegExp(`^${source}$`, 'i');
 }
