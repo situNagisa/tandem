@@ -10,6 +10,7 @@ import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
 import { ANTHROPIC_THINKING_BUDGETS, adaptiveCanDisable, builtinCapabilities, claudeThinkingMode, overrideFor } from './capabilities.js';
 import { correctionMaxTokens } from './output-limit.js';
+import { officialEffortsFor } from '../model/index.js';
 import type { StreamRequest, StreamResult } from './types.js';
 
 /** 连通性测试请求的 max_tokens（固定 1，不查模型的上限）。 */
@@ -91,7 +92,10 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
     ...(index === req.tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
   }));
 
-  const thinking = supportsThinking(req.model, req.profile, req.effort);
+  // 官方模型表收录了这个模型的 anthropic 档位：选中哪一档就按原名发在 output_config.effort，
+  // 不发 thinking（含「关」）；不在档位里什么都不发（MODEL-31）。没有官方档位时走能力表。
+  const officialEfforts = officialEffortsFor(req.model, 'anthropic');
+  const thinking = !officialEfforts && supportsThinking(req.model, req.profile, req.effort);
   const adaptive = thinking && claudeThinkingMode(req.model) === 'adaptive';
   // 输出上限与思考档位无关（MODEL-20）：直接用模型能力解析出的单次输出上限。
   const requestedMaxTokens = req.maxOutputTokens;
@@ -116,7 +120,11 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
     stream: true,
   };
   if (tools.length > 0) body.tools = tools;
-  if (adaptive) {
+  if (officialEfforts) {
+    if (req.effort && officialEfforts.levels.includes(req.effort)) {
+      body.output_config = { effort: req.effort };
+    }
+  } else if (adaptive) {
     // adaptive 型号默认 display=omitted（思考文本为空），显式 summarized 才能在 UI 看到思考过程。
     body.thinking = { type: 'adaptive', display: 'summarized' };
     body.output_config = { effort: req.effort };

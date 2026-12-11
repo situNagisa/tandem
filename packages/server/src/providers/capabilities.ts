@@ -1,4 +1,4 @@
-// 模型能力推断：思考强度优先用 provider 返回的字段，其次按模型 id 查内置表，最后叠加账号/分组的手动覆盖。
+// 模型能力推断：思考强度按 分组覆盖 > 官方模型表 > provider 字段 > 内置表 取（MODEL-27）。
 // 思考强度的档位、厂商叫法与请求参数映射都集中在能力表里；上下文长度与单次输出上限只由 model/ 的入口解析（MODEL-17/23）。
 import type {
   ModelCapabilities,
@@ -8,9 +8,11 @@ import type {
 } from '@tandem/protocol';
 import {
   contextWindowFor,
+  effortProtocolFor,
   inheritedOutputLimitFor,
   NARROW_CONTEXT_WINDOW,
   officialContextWindowFor,
+  officialEffortsFor,
   officialPriceFor,
   outputLimitFor,
 } from '../model/index.js';
@@ -240,9 +242,21 @@ export function overrideFor(
   return key ? overrides[key] : undefined;
 }
 
+/** 官方模型表里这个模型在当前协议下的档位（MODEL-27/28）；官方没有收录时没有。 */
+function officialCapabilities(kind: ProviderKind, model: string): ModelCapabilities | undefined {
+  const protocol = effortProtocolFor(kind);
+  if (!protocol) return undefined;
+  const spec = officialEffortsFor(model, protocol);
+  if (!spec) return undefined;
+  return {
+    efforts: [...spec.levels],
+    ...(spec.defaultEffort ? { defaultEffort: spec.defaultEffort } : {}),
+  };
+}
+
 /**
- * 把能力写进 ModelInfo：思考档位按覆盖 > provider 字段 > 内置表。
- * efforts 为空数组表示明确不支持思考，缺省表示未知。
+ * 把能力写进 ModelInfo：思考档位按 分组覆盖 > 官方模型表 > provider 字段 > 内置表（MODEL-27）。
+ * 官方档位不带 effortLabels；efforts 为空数组表示明确不支持思考，缺省表示未知。
  * 单次输出上限与上下文长度只来自分组设置或官方模型表（输出上限还有官方没有公布时的全局默认值），
  * 与思考档位无关（MODEL-17/20/23）。
  */
@@ -253,12 +267,14 @@ export function applyModelCapabilities(
   provider?: ModelCapabilities,
 ): ModelInfo {
   const builtin = builtinCapabilities(kind, info.id);
+  const official = officialCapabilities(kind, info.id);
   const override = overrideFor(overrides, info.id);
-  const efforts = override?.efforts ?? provider?.efforts ?? builtin.efforts;
+  const efforts = override?.efforts ?? official?.efforts ?? provider?.efforts ?? builtin.efforts;
   if (efforts !== undefined) info.efforts = [...efforts];
   const labels = override?.effortLabels ?? provider?.effortLabels ?? builtin.effortLabels;
   if (labels !== undefined) info.effortLabels = { ...labels };
-  const defaultEffort = override?.defaultEffort ?? provider?.defaultEffort ?? builtin.defaultEffort;
+  const defaultEffort =
+    override?.defaultEffort ?? official?.defaultEffort ?? provider?.defaultEffort ?? builtin.defaultEffort;
   if (defaultEffort !== undefined) info.defaultEffort = defaultEffort;
   const effortNote = override?.effortNote ?? provider?.effortNote ?? builtin.effortNote;
   if (effortNote !== undefined) info.effortNote = effortNote;
@@ -301,7 +317,7 @@ export function applyModelCapabilities(
   return info;
 }
 
-/** 当前模型实际支持的档位（账号覆盖 > provider 字段 > 内置表）；undefined 表示未知。 */
+/** 当前模型实际支持的档位（分组覆盖 > 官方模型表 > 内置表）；undefined 表示未知。 */
 export function resolveEfforts(
   kind: ProviderKind,
   model: string,
@@ -309,12 +325,15 @@ export function resolveEfforts(
 ): ReasoningEffort[] | undefined {
   const override = overrideFor(overrides, model);
   if (override?.efforts !== undefined) return override.efforts;
+  const official = officialCapabilities(kind, model);
+  if (official?.efforts !== undefined) return official.efforts;
   return builtinCapabilities(kind, model).efforts;
 }
 
 /**
  * OpenAI 兼容端点的 reasoning_effort 值。
- * 能力表明确列出该档位才发送；max / xhigh 不是 OpenAI 的档位，映射为 high。
+ * 官方模型表收录了这个模型的 openai 档位时按原名发送（max / xhigh 不降成 high），不在档位里不发（MODEL-31）；
+ * 没有官方档位时按能力表：明确列出该档位才发送，max / xhigh 不是 OpenAI 的档位，映射为 high。
  */
 export function openaiReasoningEffort(
   kind: ProviderKind,
@@ -323,6 +342,8 @@ export function openaiReasoningEffort(
   overrides?: Record<string, ModelCapabilities>,
 ): string | undefined {
   if (!effort || effort === 'off') return undefined;
+  const official = officialEffortsFor(model, 'openai');
+  if (official) return official.levels.includes(effort) ? effort : undefined;
   const supported = resolveEfforts(kind, model, overrides);
   if (!supported || !supported.includes(effort)) return undefined;
   return effort === 'max' || effort === 'xhigh' ? 'high' : effort;
