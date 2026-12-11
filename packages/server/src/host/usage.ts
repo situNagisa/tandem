@@ -4,6 +4,7 @@ import type {
   InjectionSnapshot,
   InjectionSegment,
   ListModelsInput,
+  ModelCapabilities,
   ModelInfo,
   ModelPriceInfo,
   SessionUsageBreakdown,
@@ -348,8 +349,18 @@ export async function modelCapabilities(host: Host, profileId: string,
   } catch {
     // provider 列表不可用：用内置能力
   }
-  // 覆盖 > 列表项已解析的能力 > 内置表；单次输出上限只由唯一入口给出（MODEL-17），两条路都在这里填。
-  const info = applyModelCapabilities(base, profile.kind, profile.modelCapabilities);
+  // 覆盖 > 官方模型表 > 列表项已解析的能力 > 内置表（MODEL-27/32）；单次输出上限只由唯一入口给出（MODEL-17），两条路都在这里填。
+  const declared: ModelCapabilities = {};
+  if (base.efforts !== undefined) declared.efforts = base.efforts;
+  if (base.effortLabels !== undefined) declared.effortLabels = base.effortLabels;
+  if (base.defaultEffort !== undefined) declared.defaultEffort = base.defaultEffort;
+  if (base.effortNote !== undefined) declared.effortNote = base.effortNote;
+  const info = applyModelCapabilities(
+    base,
+    profile.kind,
+    profile.modelCapabilities,
+    Object.keys(declared).length ? declared : undefined,
+  );
   host.capabilityCache.set(key, { at: Date.now(), info: { ...info } });
   return info;
 }

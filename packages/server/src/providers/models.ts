@@ -276,7 +276,12 @@ export async function listModels(
   const capabilityKind = profile?.kind ?? kind;
   const decorate = (models: ModelInfo[]) =>
     models.map((model) =>
-      applyModelCapabilities(model, capabilityKind, profile?.modelCapabilities),
+      applyModelCapabilities(
+        model,
+        capabilityKind,
+        profile?.modelCapabilities,
+        providerCapabilities(model, capabilityKind),
+      ),
     );
   try {
     if (kind === 'tandem-gateway') {
