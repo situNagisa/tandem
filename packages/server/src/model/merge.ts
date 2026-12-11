@@ -1,6 +1,8 @@
 // 多条规则的结果按模型名合并（后面的规则补充前面没有的字段；同字段不同值即失败），
 // 与已收录数据合并，并给出刷新预览的差异。
 import type {
+  EffortProtocol,
+  ModelEffortSpec,
   ModelPriceChange,
   ModelPriceEntry,
   ModelPriceVendor,
@@ -51,11 +53,16 @@ export function combineRules(outcomes: RuleOutcome[]): CombinedRows {
         }
       }
       if (row.efforts) {
-        const previous = current.entry.efforts;
-        if (!previous) current.entry.efforts = row.efforts;
-        else if (stableJson(previous) !== stableJson(row.efforts)) {
-          throw new Error(`模型 ${row.model} 的 efforts 在不同规则里给出不同值`);
+        // 按协议合并：不同规则可以各给一种协议（如 Anthropic / OpenAI 两个页），同一种协议不同值即失败。
+        const efforts = { ...current.entry.efforts };
+        for (const [protocol, spec] of Object.entries(row.efforts) as Array<[EffortProtocol, ModelEffortSpec]>) {
+          const previous = efforts[protocol];
+          if (previous && stableJson(previous) !== stableJson(spec)) {
+            throw new Error(`模型 ${row.model} 的 ${protocol} 思考档位在不同规则里给出不同值`);
+          }
+          efforts[protocol] = spec;
         }
+        current.entry.efforts = efforts;
       }
     }
   }
