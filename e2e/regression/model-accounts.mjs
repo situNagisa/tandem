@@ -850,8 +850,19 @@ desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源�
         await row.waitFor({ timeout: 10_000 })
         return row
       }
+      // 「最大输出」的列号按表头文字定位，不依赖固定列序（表格在「模型」之后新增了「思考档位」等列）。
+      const maxOutputColumn = (row) =>
+        row.evaluate((tr) => {
+          const owner = tr.closest('table')
+          if (!owner) return -1
+          return [...owner.querySelectorAll('thead th')].findIndex((th) =>
+            (th.textContent ?? '').includes('最大输出'),
+          )
+        })
       const officialRow = await rowOf('e2e-max-output-model')
-      const officialMaxCell = officialRow.locator('td').nth(1)
+      const officialIndex = await maxOutputColumn(officialRow)
+      assert.ok(officialIndex >= 0, '「模型价格」表头里没有「最大输出」列')
+      const officialMaxCell = officialRow.locator('td').nth(officialIndex)
       assert.match(
         await officialMaxCell.innerText(),
         /131[,\s]*072|131\s*K/i,
@@ -865,7 +876,9 @@ desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源�
 
       const defaultRow = await rowOf('e2e-no-max-output-model')
       assert.ok(defaultRow, '「模型价格」里没有 e2e-no-max-output-model 这一行')
-      const defaultMaxCell = defaultRow.locator('td').nth(1)
+      const defaultIndex = await maxOutputColumn(defaultRow)
+      assert.ok(defaultIndex >= 0, '「模型价格」表头里没有「最大输出」列')
+      const defaultMaxCell = defaultRow.locator('td').nth(defaultIndex)
       const defaultMaxText = await defaultMaxCell.innerText()
       assert.match(defaultMaxText, /1\.05\s*m/i, `官方没有最大输出的格子没有显示全局默认值 1.05m：${defaultMaxText}`)
       assert.match(defaultMaxText, /默认/, `官方没有最大输出的格子没有标明是默认值：${defaultMaxText}`)
