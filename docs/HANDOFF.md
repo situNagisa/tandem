@@ -9,6 +9,7 @@
 - 安卓签名密钥：`~/.tandem-release/`（不在仓库；用户需离线备份）。
 
 ## 正在进行
+- 进行中：思考档位随模型价格页拉取（规格 `product/features/thinking-effort.md`，MODEL-27…32），契约 `docs/contracts/thinking-effort.md`；minmax 分组里的 `m4` 已改名 `minimax-m4`。
 - 最近一次给用户的包：2026-12-09 22:54 的调试版（main b46e456：在 20:46 那一版上，输出上限增加全局默认值 1,048,576——官方模型表里有这个模型、官方没公布最大输出时使用；模型价格页那一格显示默认值并带「默认」徽标；模型菜单、会话信息与分组编辑占位符注明来源）。规格 241e761、协议 34c7e7b、验收测试 a19d428/8f6f630/90c5ffb（豁免已登记）、实现 19bad14。打包前主仓全量 `node scripts/check.mjs` 通过；他数据的副本上：表里 160 个型号中 21 个没有官方最大输出（MiniMax 3、智谱 15、其它 3），能力接口对 MiniMax-M4 返回 1048576/default，对表外模型不返回。表外模型仍然不能发送。
 - 2026-11-27 **治理**（产品所有者委托协调者全权处理，目标：一个干净、读得懂、迭代后仍可维护的版本）：做法在 `product/principles.md`，步骤与进度在 `product/ROLLOUT.md`，接手先看表里第一个未完成的行。基线标签 `pre-governance-20261127`（等于用户手上 11-27 18:25 的调试包）。治理期间新功能暂停，用户碰到的问题按 ROLLOUT 的顺序并入。
 - 治理第 5 步（上下文长度只有一个来源）与第 7 步（线、轮与位置）已完成：规格 `product/features/context-length.md`、`product/features/turn-jump.md`、`product/features/compaction-line.md`，长期有效的约定在 `docs/architecture.md`（第 4 节「线、轮与位置」、第 6 节模型表一行）。下一步看 `product/ROLLOUT.md`：第 6 步（计价路径合一、思考档位的来源）、8b 余下的账号设置组件、第 9 步其余领域。
@@ -37,7 +38,6 @@
 
 ## 等用户决定
 - 保存分组时，Key 输入框里已填但还没按回车确认的内容，要不要当作已确认一起保存（2026-11-26 问过，未答）。
-- 思考档位的来源（产品所有者 2026-12-11 报：MiniMax 看不到思考强度；方案已发给他，等确认）：根因：内置能力表（`packages/server/src/providers/capabilities.ts` 的 `styleFor`）只认 Claude、GPT-5 以上、o 系列、grok、Gemini 2.5/3，其余型号返回空数组（被当成不支持）；官方模型表 159 个型号里 84 个没有档位（DeepSeek、智谱、Kimi、通义、MiniMax 全部，Gemini 4）。上游模型列表声明的能力解析了，但调用 `applyModelCapabilities` 时没传第四个参数，被内置表覆盖。发送侧：Anthropic 适配器只给 Claude adaptive 型号发 `output_config.effort`；`openaiReasoningEffort` 把 max/xhigh 降成 high。MiniMax 官方文档：M4 与 M3.1-Flash 为 low/medium/high/xhigh/max、默认 max、不能关，Anthropic 兼容用 `output_config.effort`、OpenAI 兼容用 `reasoning_effort`；M3 不可调。他的账号 `ai gateway`（anthropic）里 `m4`→`claude-opus-5-5`、`deepseek-v4-pro`、`deepseek-flash` 看不到档位。方案：档位按官方型号×协议收录；上游声明不被覆盖；认不出的型号显示「未知」；`m4` 改名 `minimax-m4`（或改为在分组里手动设置）。
 - 分工默认「适度」后，主会话只在明显独立的多步任务上开放 Task（以前模型随时可派），接受吗？「验证策略」何时做？命令面板「切换委派倾向」标题未改（`lib/commands.ts` 被其他子代理占用），现在统一改名吗？
 - UI 打分卡 U3（芯片/徽标，推荐 B）、反馈1919#01 完成提示（推荐 C 完成勾）——图已发飞书，用户未选
 - 是否准备上架（需补隐私政策页、权限说明；软著与商店账号由用户办）——见 docs/features/release.md
