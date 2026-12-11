@@ -49,7 +49,7 @@ const { MODEL_PRICE_TABLE_VERSION } = await import(
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 260.5, 280, 281, 282, 320, 321, 322, 323, 324, 325]
+export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 260.5, 280, 281, 282, 320, 321, 322, 323, 324, 325, 326, 327]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -2611,6 +2611,170 @@ desktop('[MODEL-26] 超过 200K 的模型可以选择只用 200K，选了之后�
   await shortMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 })
 
+desktop('[MODEL-27] 模型菜单显示官方模型表里的思考档位：只显示官方收录的档位，没有的不显示', async (page) => {
+  // 官方模型表里给两个型号写入档位：一个有（anthropic 协议的 low/high/max，默认 max），
+  // 一个没有。模型菜单只对前者显示「思考强度」，且只列出官方收录的档位。
+  const table = await api(base, token, '/api/model-prices')
+  const targetVendor =
+    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
+  const created = []
+  try {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({
+        models: [
+          ...targetVendor.models,
+          {
+            model: 'e2e-effort-official-model',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 64000,
+            contextWindow: 200000,
+            efforts: { anthropic: { levels: ['low', 'high', 'max'], defaultEffort: 'max' } },
+          },
+          { model: 'e2e-effort-plain-model', input: 1, output: 2, maxOutputTokens: 64000, contextWindow: 200000 },
+        ],
+      }),
+    })
+    const openModelMenu = async (model, title) => {
+      const profile = await api(wsBase, token, '/api/workstation/profiles', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: title,
+          kind: 'anthropic',
+          baseUrl: `http://127.0.0.1:${mockPort}`,
+          apiKey: `reg-key-${title}`,
+          models: [model],
+          defaultModel: model,
+        }),
+      })
+      created.push(profile.id)
+      const session = await api(base, token, '/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ cwd: repo, profileId: profile.id, model, title }),
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await gotoSession(page, session.id)
+      await waitModelReady(page)
+      await page.locator('button[aria-label^="选择模型"]').first().click()
+      const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+      await menu.waitFor()
+      return menu
+    }
+
+    // 官方模型表里有档位：只显示 low / high / max 三档。
+    const officialMenu = await openModelMenu('e2e-effort-official-model', '官方档位账号')
+    const trigger = officialMenu.getByRole('menuitem', { name: /思考强度/ }).first()
+    await trigger.waitFor({ timeout: 10_000 })
+    // 能力接口返回前先用离线兜底档位，等官方默认档出现再断言。
+    await waitUntil(
+      '模型菜单读到官方默认档',
+      async () => (await trigger.innerText().catch(() => '')).includes('默认（最高）'),
+      10_000,
+    )
+    await trigger.hover()
+    const submenu = page.locator('[role="menu"][aria-label="思考强度"]').first()
+    await submenu.waitFor({ state: 'visible', timeout: 5_000 })
+    await waitUntil(
+      '官方收录的档位生效',
+      async () => (await submenu.getByRole('menuitemradio', { name: '中', exact: true }).count()) === 0,
+      10_000,
+    )
+    for (const label of ['低', '高', '最高']) {
+      assert.equal(
+        await submenu.getByRole('menuitemradio', { name: label, exact: true }).count(),
+        1,
+        `官方档位缺少 ${label}：${await submenu.innerText()}`,
+      )
+    }
+    for (const label of ['中', '极低', '超高']) {
+      assert.equal(
+        await submenu.getByRole('menuitemradio', { name: label, exact: true }).count(),
+        0,
+        `官方没有收录 ${label} 却显示了：${await submenu.innerText()}`,
+      )
+    }
+    assert.match(await trigger.innerText(), /默认（最高）/, '模型菜单没有显示官方默认档')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+
+    // 官方模型表里没有档位的型号：不显示思考强度。
+    const plainMenu = await openModelMenu('e2e-effort-plain-model', '无档位账号')
+    await waitUntil(
+      '没有官方档位的型号不显示思考强度',
+      async () => (await plainMenu.getByRole('menuitem', { name: /思考强度/ }).count()) === 0,
+      20_000,
+    )
+    await page.keyboard.press('Escape')
+  } finally {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ models: targetVendor.models }),
+    }).catch(() => undefined)
+    for (const id of created) {
+      await api(wsBase, token, `/api/workstation/profiles/${id}`, { method: 'DELETE' }).catch(() => undefined)
+    }
+  }
+})
+
+desktop('[MODEL-30] 模型价格页列出每个模型的思考档位：两种协议分别列出档位与默认档，没有收录的显示「—」', async (page) => {
+  const table = await api(base, token, '/api/model-prices')
+  const targetVendor =
+    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
+  try {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({
+        models: [
+          ...targetVendor.models,
+          {
+            model: 'e2e-efforts-model',
+            input: 9,
+            output: 9,
+            efforts: {
+              anthropic: { levels: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+              openai: { levels: ['minimal', 'low', 'high'], defaultEffort: 'high' },
+            },
+          },
+          { model: 'e2e-no-efforts-model', input: 8, output: 8 },
+        ],
+      }),
+    })
+    const dialog = await openModelPrices(page)
+    const content = dialog.locator('[data-settings-page-content]').first()
+    await content.waitFor({ state: 'visible', timeout: 10_000 })
+    await waitUntil(
+      '「模型价格」页加载出测试模型',
+      async () => (await content.innerText()).includes('e2e-efforts-model'),
+      20_000,
+    )
+    const pageText = await content.innerText()
+    assert.ok(pageText.includes('思考档位'), `「模型价格」没有「思考档位」列：${pageText.slice(0, 400)}`)
+
+    const rowOf = async (model) => {
+      const row = content.locator('tr').filter({ hasText: model }).first()
+      await row.waitFor({ timeout: 10_000 })
+      return row
+    }
+    const effortsText = await (await rowOf('e2e-efforts-model')).innerText()
+    for (const level of ['minimal', 'low', 'medium', 'high']) {
+      assert.ok(effortsText.includes(level), `「思考档位」列没有列出档位 ${level}：${effortsText}`)
+    }
+    assert.match(effortsText, /Anthropic|output_config/i, `没有分别列出 anthropic 协议：${effortsText}`)
+    assert.match(effortsText, /OpenAI|reasoning_effort/i, `没有分别列出 openai 协议：${effortsText}`)
+    assert.match(effortsText, /默认/, `没有标出默认档：${effortsText}`)
+
+    const noneText = await (await rowOf('e2e-no-efforts-model')).innerText()
+    assert.match(noneText, /—/, `没有收录档位的模型没有显示「—」：${noneText}`)
+    await closeSettings(page)
+  } finally {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ models: targetVendor.models }),
+    }).catch(() => undefined)
+  }
+})
+
 desktop('[MODEL-26] 有分段价的模型在「只用 200K」旁显示阈值', async (page) => {
   const table = await api(base, token, '/api/model-prices')
   const targetVendor =
@@ -2663,4 +2827,5 @@ desktop('[MODEL-26] 有分段价的模型在「只用 200K」旁显示阈值', a
     }).catch(() => undefined)
   }
 })
+
 }
