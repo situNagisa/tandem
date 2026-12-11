@@ -142,8 +142,10 @@ function EffortsDiff({
 }) {
   const beforeText = effortsText(before)
   const afterText = effortsText(after)
+  // 移除的型号没有 after：与单价列一致，显示仍在的 before。
+  const shownText = effortsText(after ?? before)
   if (!changed || beforeText === afterText) {
-    return <span className={normal ? 'text-text-soft' : 'text-muted'}>{afterText}</span>
+    return <span className={normal ? 'text-text-soft' : 'text-muted'}>{shownText}</span>
   }
   if (beforeText === '—') return <span className="text-text-soft">{afterText}</span>
   return (
@@ -552,7 +554,7 @@ export function ModelPricesSection() {
         ariaLabel="刷新预览"
         title="刷新预览（差异）"
         description="确认后写入价格表；页面上没出现的型号保留原价。"
-        className="max-w-3xl"
+        className="max-w-4xl"
         footer={
           <>
             <Button variant="ghost" onClick={() => setPreview(null)}>
