@@ -88,7 +88,7 @@ function effortSpecs(efforts: ModelPriceEntry['efforts']): Array<[EffortProtocol
   })
 }
 
-/** 一行档位：协议名 + 档位名（默认档加粗）+「默认 X」；行内文字靠 sr-only 的协议字段名也标出取值位置。 */
+/** 一行档位：协议名 + 档位名（默认档加粗）+「默认 X」。 */
 function EffortSpecLine({ protocol, spec }: { protocol: EffortProtocol; spec: ModelEffortSpec }) {
   return (
     <div className="flex flex-wrap items-baseline gap-x-1 text-[11.5px] leading-4">

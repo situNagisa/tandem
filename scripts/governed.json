@@ -139,7 +139,7 @@
           "reason": "服务端 GET /api/models/capabilities 是正常路径；请求尚未返回时若不给档位，模型菜单会短暂没有思考强度选项。这里只保留最小兜底（通用三档、Anthropic 全档、demo 仅「关」），档位全集另用于排序与校验；真实档位、厂商叫法与上下文窗口一律以服务端 ModelInfo 为准。"
         }
       ],
-      "note": "思考强度的档位、厂商叫法与请求参数映射由能力表下发；前端 effort.ts 只保留已登记的离线兜底例外。",
+      "note": "思考档位按 分组覆盖 > 官方模型表 > 上游声明 > 内置表 的顺序取（MODEL-27）；官方模型表的档位入口是 packages/server/src/model/ 的 officialEffortsFor，能力下发与两种协议的发送都调用它；前端 effort.ts 只保留已登记的离线兜底例外。",
       "enforced": false
     },
     {
