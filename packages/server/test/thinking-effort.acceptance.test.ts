@@ -298,7 +298,11 @@ const OPENAI_OK =
   'data: {"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n' +
   'data: [DONE]\n\n';
 
-function storedProfile(kind: ProviderKind, name: string): StoredProfile {
+function storedProfile(
+  kind: ProviderKind,
+  name: string,
+  modelCapabilities?: Record<string, ModelCapabilities>,
+): StoredProfile {
   return {
     id: 'p-effort',
     name: '思考档位',
@@ -307,6 +311,7 @@ function storedProfile(kind: ProviderKind, name: string): StoredProfile {
     apiKey: 'sk-effort',
     models: [name],
     defaultModel: name,
+    ...(modelCapabilities ? { modelCapabilities } : {}),
     createdAt: 1,
   };
 }
@@ -767,6 +772,84 @@ test('[MODEL-31] 官方 openai 档位原样发在 reasoning_effort（max / xhigh
         assert.equal(body.reasoning_effort, undefined, `${effort ?? '未选'} 时不应发 reasoning_effort：${JSON.stringify(body.reasoning_effort)}`);
       });
     }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// ========================================================================
+// MODEL-27/31：分组设置的档位优先于官方模型表
+// ========================================================================
+
+test('[MODEL-27] 分组设置的档位优先于官方模型表：anthropic 选覆盖里的档位发 thinking 预算、不在覆盖里什么都不发', async () => {
+  const home = tempDir('send-anthropic-override');
+  writeTableFile(home, [
+    vendor({
+      models: [
+        {
+          model: 'e2e-send-effort',
+          input: 1,
+          output: 2,
+          efforts: { anthropic: { levels: ['low', 'high', 'xhigh', 'max'], defaultEffort: 'high' } },
+        },
+      ],
+    }),
+  ]);
+  model.loadModelPrices(home);
+  try {
+    // 分组覆盖只给 low / high：high 在覆盖里，max 不在（官方模型表虽然有 max）。
+    const profile = storedProfile('anthropic', 'e2e-send-effort', {
+      'e2e-send-effort': { efforts: ['low', 'high'] },
+    });
+    await withFetchStub(anthropicOk, async (bodies) => {
+      await streamAnthropic(streamRequest(profile, 'high'));
+      const body = bodies.at(-1)!;
+      assert.equal(body.output_config, undefined, '分组覆盖优先时不应发 output_config');
+      assert.equal(body.thinking?.type, 'enabled', `分组覆盖里的 high 应发 thinking 预算：${JSON.stringify(body.thinking)}`);
+      assert.ok(
+        typeof body.thinking?.budget_tokens === 'number' && body.thinking.budget_tokens > 0,
+        'thinking 预算不是正数',
+      );
+    });
+    await withFetchStub(anthropicOk, async (bodies) => {
+      await streamAnthropic(streamRequest(profile, 'max'));
+      const body = bodies.at(-1)!;
+      assert.equal(body.output_config, undefined, '不在分组覆盖里的档位不应发 output_config');
+      assert.equal(body.thinking, undefined, '不在分组覆盖里的档位不应发 thinking');
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('[MODEL-31] 分组设置的档位优先于官方模型表：openai 选覆盖里的档位发 reasoning_effort、不在覆盖里不发', async () => {
+  const home = tempDir('send-openai-override');
+  writeTableFile(home, [
+    vendor({
+      models: [
+        {
+          model: 'e2e-send-effort',
+          input: 1,
+          output: 2,
+          efforts: { openai: { levels: ['low', 'high', 'xhigh', 'max'], defaultEffort: 'high' } },
+        },
+      ],
+    }),
+  ]);
+  model.loadModelPrices(home);
+  try {
+    // 分组覆盖只给 low / high：high 在覆盖里，max 不在（官方模型表虽然有 max）。
+    const profile = storedProfile('openai-compatible', 'e2e-send-effort', {
+      'e2e-send-effort': { efforts: ['low', 'high'] },
+    });
+    await withFetchStub(() => OPENAI_OK, async (bodies) => {
+      await streamOpenAI(streamRequest(profile, 'high'));
+      assert.equal(bodies.at(-1)!.reasoning_effort, 'high', '分组覆盖里的 high 应发 reasoning_effort');
+    });
+    await withFetchStub(() => OPENAI_OK, async (bodies) => {
+      await streamOpenAI(streamRequest(profile, 'max'));
+      assert.equal(bodies.at(-1)!.reasoning_effort, undefined, '不在分组覆盖里的档位不应发 reasoning_effort');
+    });
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

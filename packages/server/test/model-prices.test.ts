@@ -205,6 +205,10 @@ test('默认规则解析 DeepSeek 转置表格：型号为列、取 PEAK 档', (
         cacheRead: 0.044,
         maxOutputTokens: 384_000,
         contextWindow: 1_000_000,
+        efforts: {
+          openai: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
+          anthropic: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
+        },
       });
       assert.deepEqual(preview.models.find((entry) => entry.model === 'deepseek-flash'), {
         model: 'deepseek-flash',
@@ -213,6 +217,10 @@ test('默认规则解析 DeepSeek 转置表格：型号为列、取 PEAK 档', (
         cacheRead: 0.006,
         maxOutputTokens: 384_000,
         contextWindow: 1_000_000,
+        efforts: {
+          openai: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
+          anthropic: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
+        },
       });
     });
   }));
@@ -489,26 +497,39 @@ test('HTML 表格：没有档位标记时行为不变，型号取 `>` 之前的�
     });
   }));
 
-test('默认规则解析 MiniMax：标准价（不取 Priority）、两档价与上下文长度', () =>
+test('默认规则解析 MiniMax：标准价（不取 Priority）、两档价、上下文长度与两种协议的思考档位', () =>
   withHome(async () => {
     const rules = modelPriceTable().vendors.find((vendor) => vendor.id === 'minimax')?.rules ?? [];
-    assert.equal(rules.length, 3, '内置规则缺失：minimax');
+    assert.equal(rules.length, 5, '内置规则缺失：minimax');
     const pricing = readFileSync(fixture('minimax-pricing.html'), 'utf8');
     const models = readFileSync(fixture('minimax-models.html'), 'utf8');
-    await withFixturePages({ '/pricing': pricing, '/models': models }, async (base) => {
-      // 上下文长度在另一个官方页面：按页面地址分别改写规则的 url。
+    const thinking = readFileSync(fixture('minimax-thinking.md'), 'utf8');
+    await withFixturePages({ '/pricing': pricing, '/models': models, '/thinking.md': thinking }, async (base) => {
+      // 价格与上下文长度在不同官方页面，思考档位在 API 参考页的正文里：按页面地址分别改写规则的 url。
       updateVendorConfig('minimax', {
         source: `${base}/pricing`,
-        rules: rules.map((rule) => ({ ...rule, url: rule.url.includes('api-reference') ? `${base}/models` : `${base}/pricing` })),
+        rules: rules.map((rule) => ({
+          ...rule,
+          url: rule.url.endsWith('.md')
+            ? `${base}/thinking.md`
+            : rule.url.includes('api-reference')
+              ? `${base}/models`
+              : `${base}/pricing`,
+        })),
       });
       const preview = await refreshVendorPrices('minimax');
       assert.equal(preview.changes.length, 0, `与内置表有差异：${JSON.stringify(preview.changes)}`);
+      const efforts = {
+        anthropic: { levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'max' },
+        openai: { levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'max' },
+      };
       assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m4'), {
         model: 'minimax-m4',
         input: 0.8,
         output: 3.1,
         cacheRead: 0.05,
         contextWindow: 1_000_000,
+        efforts,
       });
       assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m3.1-flash'), {
         model: 'minimax-m3.1-flash',
@@ -516,6 +537,7 @@ test('默认规则解析 MiniMax：标准价（不取 Priority）、两档价与
         output: 0.6,
         cacheRead: 0.015,
         contextWindow: 1_000_000,
+        efforts,
       });
       assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m3'), {
         model: 'minimax-m3',
