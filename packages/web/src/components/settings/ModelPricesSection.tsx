@@ -1,7 +1,10 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
 import type {
+  EffortProtocol,
+  ModelEffortSpec,
   ModelPriceChange,
+  ModelPriceEntry,
   ModelPricePreview,
   ModelPriceTable,
   ModelPriceVendor,
@@ -69,6 +72,91 @@ function tokenText(value: number | undefined): string {
   return value === undefined ? '—' : formatTokens(value)
 }
 
+/** 思考档位的两种协议：按固定顺序列出，与官方模型表的收录一致（MODEL-28）。 */
+const EFFORT_PROTOCOLS: EffortProtocol[] = ['anthropic', 'openai']
+
+const EFFORT_PROTOCOL_LABEL: Record<EffortProtocol, string> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+}
+
+/** 只列收录了的协议；没有任何档位时为空数组。 */
+function effortSpecs(efforts: ModelPriceEntry['efforts']): Array<[EffortProtocol, ModelEffortSpec]> {
+  return EFFORT_PROTOCOLS.flatMap((protocol) => {
+    const spec = efforts?.[protocol]
+    return spec ? [[protocol, spec] as [EffortProtocol, ModelEffortSpec]] : []
+  })
+}
+
+/** 一行档位：协议名 + 档位名（默认档加粗）+「默认 X」；行内文字靠 sr-only 的协议字段名也标出取值位置。 */
+function EffortSpecLine({ protocol, spec }: { protocol: EffortProtocol; spec: ModelEffortSpec }) {
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-1 text-[11.5px] leading-4">
+      <span className="text-muted">{EFFORT_PROTOCOL_LABEL[protocol]}</span>
+      <span className="font-mono text-text-soft">
+        {spec.levels.map((level, index) => (
+          <Fragment key={level}>
+            {index > 0 ? <span className="text-border"> · </span> : null}
+            <span className={level === spec.defaultEffort ? 'font-semibold text-text' : undefined}>{level}</span>
+          </Fragment>
+        ))}
+      </span>
+      {spec.defaultEffort ? <span className="text-muted">默认 {spec.defaultEffort}</span> : null}
+    </div>
+  )
+}
+
+/** 表格里的思考档位单元格：按协议分行；两种协议都没有收录时显示「—」（MODEL-30）。 */
+function EffortsCell({ efforts }: { efforts: ModelPriceEntry['efforts'] }) {
+  const specs = effortSpecs(efforts)
+  if (specs.length === 0) return <span className="text-muted">—</span>
+  return (
+    <div className="space-y-0.5" data-effort-cell>
+      {specs.map(([protocol, spec]) => (
+        <EffortSpecLine key={protocol} protocol={protocol} spec={spec} />
+      ))}
+    </div>
+  )
+}
+
+/** 预览里的档位文字：协议 + 档位，默认档写在括号里；没有收录时为「—」。 */
+function effortsText(efforts: ModelPriceEntry['efforts']): string {
+  const parts = effortSpecs(efforts).map(([protocol, spec]) => {
+    const levels = spec.levels.join('/')
+    return `${EFFORT_PROTOCOL_LABEL[protocol]} ${levels}${spec.defaultEffort ? `（默认 ${spec.defaultEffort}）` : ''}`
+  })
+  return parts.length > 0 ? parts.join(' · ') : '—'
+}
+
+/** 预览单元格：档位变化显示「旧 → 新」，未变化显示当前值并弱化。 */
+function EffortsDiff({
+  before,
+  after,
+  changed,
+  normal,
+}: {
+  before?: ModelPriceEntry['efforts']
+  after?: ModelPriceEntry['efforts']
+  changed: boolean
+  normal: boolean
+}) {
+  const beforeText = effortsText(before)
+  const afterText = effortsText(after)
+  // 移除的型号没有 after：与单价列一致，显示仍在的 before。
+  const shownText = effortsText(after ?? before)
+  if (!changed || beforeText === afterText) {
+    return <span className={normal ? 'text-text-soft' : 'text-muted'}>{shownText}</span>
+  }
+  if (beforeText === '—') return <span className="text-text-soft">{afterText}</span>
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-1 text-[11.5px]">
+      <s className="text-muted">{beforeText}</s>
+      <span className="text-muted">→</span>
+      <span className={afterText === '—' ? 'text-muted' : 'text-text-soft'}>{afterText}</span>
+    </span>
+  )
+}
+
 function changeLabel(change: ModelPriceChange): string {
   return change.status === 'added' ? '新增' : change.status === 'removed' ? '移除' : '调价'
 }
@@ -103,7 +191,7 @@ function ValueDiff({
 
 /**
  * 设置 →「模型价格」：顶部厂商标签切换，选中厂商以表格列出官方单价（输入/输出/缓存写/缓存读、
- * 分段价）与最大输出、来源链接、更新时间，每个厂商可配置定价页地址与解析规则；刷新先返回
+ * 分段价）、最大输出、上下文长度与思考档位（按协议、标注默认档），来源链接、更新时间，每个厂商可配置定价页地址与解析规则；刷新先返回
  * 差异表格与未解析的行，确认后才写入（MODEL-5/6）。
  */
 export function ModelPricesSection() {
@@ -383,10 +471,11 @@ export function ModelPricesSection() {
           </div>
 
           <div className="mt-1 overflow-x-auto" data-price-models>
-            <table className="w-full min-w-[640px] border-collapse text-[12.5px]">
+            <table className="w-full min-w-[760px] border-collapse text-[12.5px]">
               <thead>
                 <tr className="border-b border-border text-[12px] text-muted">
                   <th className="px-2 py-1.5 text-left font-medium">模型</th>
+                  <th className="px-2 py-1.5 text-left font-medium">思考档位</th>
                   <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
                   <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
                   {modelColumns.map((column) => (
@@ -409,6 +498,9 @@ export function ModelPricesSection() {
                           >
                             {entry.model}
                           </span>
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <EffortsCell efforts={entry.efforts} />
                         </td>
                         <td
                           {...(entry.maxOutputTokens === undefined
@@ -439,6 +531,7 @@ export function ModelPricesSection() {
                           <td className="py-1 pl-5 pr-2 text-[12px] text-muted">&gt; {threshold} 提示</td>
                           <td />
                           <td />
+                          <td />
                           {modelColumns.map((column) => (
                             <td key={column.key} className={rateCellClass('py-1 text-[12px] text-muted')}>
                               <RateValue label={column.label} value={entry.longPrompt?.rates[column.key]} muted />
@@ -461,7 +554,7 @@ export function ModelPricesSection() {
         ariaLabel="刷新预览"
         title="刷新预览（差异）"
         description="确认后写入价格表；页面上没出现的型号保留原价。"
-        className="max-w-3xl"
+        className="max-w-4xl"
         footer={
           <>
             <Button variant="ghost" onClick={() => setPreview(null)}>
@@ -483,11 +576,12 @@ export function ModelPricesSection() {
             </div>
             {preview.changes.length > 0 ? (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px] border-collapse text-[12.5px]">
+                <table className="w-full min-w-[760px] border-collapse text-[12.5px]">
                 <thead>
                   <tr className="border-b border-border text-[12px] text-muted">
                     <th className="px-2 py-1.5 text-left font-medium">模型</th>
                     <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">变化</th>
+                    <th className="px-2 py-1.5 text-left font-medium">思考档位</th>
                     <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
                     <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
                     {previewColumns.map((column) => (
@@ -526,6 +620,14 @@ export function ModelPricesSection() {
                           >
                             {changeLabel(change)}
                           </td>
+                          <td className="px-2 py-1.5">
+                            <EffortsDiff
+                              before={before?.efforts}
+                              after={after?.efforts}
+                              changed={normal || change.fields.includes('efforts')}
+                              normal={normal}
+                            />
+                          </td>
                           <td className={rateCellClass()}>
                             <ValueDiff
                               before={before?.maxOutputTokens}
@@ -560,6 +662,7 @@ export function ModelPricesSection() {
                             <td className="py-1 pl-5 pr-2 text-[12px] text-muted">
                               &gt; {Math.round(longThreshold / 1000)}K 提示
                             </td>
+                            <td />
                             <td />
                             <td />
                             <td />
