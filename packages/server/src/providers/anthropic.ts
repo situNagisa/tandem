@@ -94,7 +94,9 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
 
   // 官方模型表收录了这个模型的 anthropic 档位：选中哪一档就按原名发在 output_config.effort，
   // 不发 thinking（含「关」）；不在档位里什么都不发（MODEL-31）。没有官方档位时走能力表。
-  const officialEfforts = officialEffortsFor(req.model, 'anthropic');
+  // 分组里为这个模型设置了档位时以它为准（MODEL-27）；没有设置才看官方模型表。
+  const hasOverride = overrideFor(req.profile.modelCapabilities, req.model)?.efforts !== undefined;
+  const officialEfforts = hasOverride ? undefined : officialEffortsFor(req.model, 'anthropic');
   const thinking = !officialEfforts && supportsThinking(req.model, req.profile, req.effort);
   const adaptive = thinking && claudeThinkingMode(req.model) === 'adaptive';
   // 输出上限与思考档位无关（MODEL-20）：直接用模型能力解析出的单次输出上限。

@@ -342,8 +342,11 @@ export function openaiReasoningEffort(
   overrides?: Record<string, ModelCapabilities>,
 ): string | undefined {
   if (!effort || effort === 'off') return undefined;
-  const official = officialEffortsFor(model, 'openai');
-  if (official) return official.levels.includes(effort) ? effort : undefined;
+  // 分组里为这个模型设置了档位时以它为准（MODEL-27）；没有设置才看官方模型表。
+  if (overrideFor(overrides, model)?.efforts === undefined) {
+    const official = officialEffortsFor(model, 'openai');
+    if (official) return official.levels.includes(effort) ? effort : undefined;
+  }
   const supported = resolveEfforts(kind, model, overrides);
   if (!supported || !supported.includes(effort)) return undefined;
   return effort === 'max' || effort === 'xhigh' ? 'high' : effort;
