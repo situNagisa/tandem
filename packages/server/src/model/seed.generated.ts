@@ -935,9 +935,33 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         },
         "variant": "PEAK",
         "nth": 1
+      },
+      {
+        "url": "https://api-docs.deepseek.com/guides/thinking_mode.md",
+        "type": "efforts",
+        "items": [
+          {
+            "protocol": "openai",
+            "models": [
+              "deepseek-*"
+            ],
+            "field": "reasoning_effort\": \"",
+            "levels": "reasoning_effort\": \"([a-z/]+)\"",
+            "default": "default effort being `([a-z]+)`"
+          },
+          {
+            "protocol": "anthropic",
+            "models": [
+              "deepseek-*"
+            ],
+            "field": "output_config\": [{]\"effort\":",
+            "levels": "output_config\": [{]\"effort\": \"([a-z/]+)\"",
+            "default": "default effort being `([a-z]+)`"
+          }
+        ]
       }
     ],
-    "updatedAt": "2026-12-01",
+    "updatedAt": "2026-12-11",
     "models": [
       {
         "model": "deepseek-flash",
@@ -945,7 +969,25 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 1.2,
         "cacheRead": 0.006,
         "maxOutputTokens": 384000,
-        "contextWindow": 1000000
+        "contextWindow": 1000000,
+        "efforts": {
+          "openai": {
+            "levels": [
+              "low",
+              "high",
+              "max"
+            ],
+            "defaultEffort": "high"
+          },
+          "anthropic": {
+            "levels": [
+              "low",
+              "high",
+              "max"
+            ],
+            "defaultEffort": "high"
+          }
+        }
       },
       {
         "model": "deepseek-v4-pro",
@@ -953,7 +995,25 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "output": 3.96,
         "cacheRead": 0.044,
         "maxOutputTokens": 384000,
-        "contextWindow": 1000000
+        "contextWindow": 1000000,
+        "efforts": {
+          "openai": {
+            "levels": [
+              "low",
+              "high",
+              "max"
+            ],
+            "defaultEffort": "high"
+          },
+          "anthropic": {
+            "levels": [
+              "low",
+              "high",
+              "max"
+            ],
+            "defaultEffort": "high"
+          }
+        }
       }
     ]
   },
@@ -1709,23 +1769,99 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
           "model": 0,
           "contextWindow": 1
         }
+      },
+      {
+        "url": "https://platform.minimax.io/docs/api-reference/text-anthropic-api.md",
+        "type": "efforts",
+        "items": [
+          {
+            "protocol": "anthropic",
+            "models": [
+              "minimax-m4",
+              "minimax-m3.1-flash"
+            ],
+            "field": "output_config\\.effort",
+            "levels": "[Tt]hinking depth; accepts ((?:`[a-z]+`(?:,\\s+(?:and\\s+)?)?)+)",
+            "default": "both default to `([a-z]+)` when omitted"
+          }
+        ]
+      },
+      {
+        "url": "https://platform.minimax.io/docs/api-reference/text-openai-api.md",
+        "type": "efforts",
+        "items": [
+          {
+            "protocol": "openai",
+            "models": [
+              "minimax-m4",
+              "minimax-m3.1-flash"
+            ],
+            "field": "reasoning_effort",
+            "levels": "[Tt]hinking depth; accepts ((?:`[a-z]+`(?:,\\s+(?:and\\s+)?)?)+)",
+            "default": "both default to `([a-z]+)` when omitted"
+          }
+        ]
       }
     ],
-    "updatedAt": "2026-12-09",
+    "updatedAt": "2026-12-11",
     "models": [
       {
         "model": "minimax-m4",
         "input": 0.8,
         "output": 3.1,
         "cacheRead": 0.05,
-        "contextWindow": 1000000
+        "contextWindow": 1000000,
+        "efforts": {
+          "anthropic": {
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultEffort": "max"
+          },
+          "openai": {
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultEffort": "max"
+          }
+        }
       },
       {
         "model": "minimax-m3.1-flash",
         "input": 0.15,
         "output": 0.6,
         "cacheRead": 0.015,
-        "contextWindow": 1000000
+        "contextWindow": 1000000,
+        "efforts": {
+          "anthropic": {
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultEffort": "max"
+          },
+          "openai": {
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultEffort": "max"
+          }
+        }
       },
       {
         "model": "minimax-m3",
