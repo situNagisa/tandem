@@ -1,6 +1,6 @@
 // 官方模型表：厂商解析规则、模型条目（单价、单次输出上限、上下文长度）与刷新预览。
 
-import type { UnitPrice } from './model.js'
+import type { ReasoningEffort, UnitPrice } from './model.js'
 
 /** 官方单价（每百万 token 美元）；缓存价逐型号收录，缺省时按协议倍率折算。 */
 export interface ModelPriceInfo {
@@ -110,7 +110,41 @@ export type ModelPriceRule = {
       type: 'text';
       items: ModelPriceTextItem[];
     }
+  | {
+      /**
+       * 思考档位：正文里的句子，套用到型号名匹配 models 通配的型号，每项对应一种协议。
+       * 各项的正则都跑在 url 的响应原文上。取不到时这条规则失败：field 匹配不到、levels 没有捕获组、
+       * 列出的档位名不认、default 不在档位里、models 里有通配没匹配到这次刷新产出的型号。
+       */
+      type: 'efforts';
+      items: ModelEffortTextItem[];
+    }
 );
+
+/** 思考档位的两种协议：Anthropic 兼容（档位发在 output_config.effort）与 OpenAI 兼容（档位发在 reasoning_effort）。 */
+export type EffortProtocol = 'anthropic' | 'openai';
+
+/** 官方模型表里一个模型在一种协议下的思考档位（MODEL-28）。 */
+export interface ModelEffortSpec {
+  /** 可选档位，按官方页面上列出的顺序；不含「关」。 */
+  levels: ReasoningEffort[];
+  /** 官方默认档；页面没写时没有。 */
+  defaultEffort?: ReasoningEffort;
+}
+
+/** 思考档位规则的一项：一种协议下，哪些型号有哪些档位。 */
+export interface ModelEffortTextItem {
+  /** 适用协议。 */
+  protocol: EffortProtocol;
+  /** 型号名通配（`*` 匹配任意字符）；每个通配都要匹配到这次刷新里其它规则产出的型号。 */
+  models: string[];
+  /** 页面必须写明档位发在这个协议的字段上：正则匹配不到即失败。 */
+  field: string;
+  /** 档位：第 1 个捕获组里列出的档位名，按出现顺序。 */
+  levels: string;
+  /** 默认档：第 1 个捕获组，必须在档位里。 */
+  default?: string;
+}
 
 /** 句子规则的一项：pattern 只在这次刷新里这个厂商的其它规则产出的、型号名匹配 models 的型号上套用。 */
 export interface ModelPriceTextItem {
@@ -130,6 +164,8 @@ export interface ModelPriceEntry extends UnitPrice {
   maxOutputTokens?: number;
   /** 官方的上下文长度（token）；官方页面取不到时没有这个字段。 */
   contextWindow?: number;
+  /** 官方页面上写明的思考档位，按协议分别收录（MODEL-28）；没有收录时没有这个字段。 */
+  efforts?: Partial<Record<EffortProtocol, ModelEffortSpec>>;
 }
 
 /** 一个厂商的官方数据获取方式与已收录的模型。 */
@@ -166,7 +202,7 @@ export interface ModelPriceChange {
   status: 'added' | 'changed' | 'removed' | 'same';
   before?: ModelPriceEntry;
   after?: ModelPriceEntry;
-  /** 发生变化的字段（input / output / cacheRead / cacheWrite5m / maxOutputTokens / contextWindow …）。 */
+  /** 发生变化的字段（input / output / cacheRead / cacheWrite5m / maxOutputTokens / contextWindow / efforts …）。 */
   fields: string[];
 }
 
