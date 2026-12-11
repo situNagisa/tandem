@@ -182,7 +182,7 @@ export interface ModelPriceVendor {
 }
 
 /** 官方模型表数据文件的格式版本：文件读写与版本校验都引用这一个值。 */
-export const MODEL_PRICE_TABLE_VERSION = 6;
+export const MODEL_PRICE_TABLE_VERSION = 7;
 
 export interface ModelPriceTable {
   /** 数据文件的格式版本，等于 MODEL_PRICE_TABLE_VERSION。 */
