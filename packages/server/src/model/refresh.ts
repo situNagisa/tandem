@@ -34,6 +34,7 @@ export async function fetchVendorModels(vendor: ModelPriceVendor): Promise<Combi
         textRules.push({ index, rule, text: await cachedRuleText(cache, rule) });
         continue;
       }
+      if (rule.type === 'efforts') throw new Error('思考档位规则还没有接入解析');
       if (rule.type === 'pages') {
         const indexText = await fetchIndexText(rule, cache);
         const parsed = rule.sections
@@ -183,7 +184,7 @@ async function fetchText(url: string, accept: string, timeout: number, until?: s
   return readFetched(res, until);
 }
 
-function parseRuleText(text: string, rule: Exclude<ModelPriceRule, { type: 'pages' } | { type: 'text' }>) {
+function parseRuleText(text: string, rule: Exclude<ModelPriceRule, { type: 'pages' } | { type: 'text' } | { type: 'efforts' }>) {
   if (rule.type === 'json') return parseJson(text, rule.path);
   if (rule.type === 'markdown-table') return parseMarkdownTable(text, rule);
   if (rule.type === 'script-table') return parseScriptTable(text, rule);

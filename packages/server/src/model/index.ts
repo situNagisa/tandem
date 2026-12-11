@@ -1,4 +1,4 @@
-// 模型资料（MODEL 领域）的唯一入口：官方模型表（单价、单次输出上限与上下文长度）及其查询、读写、刷新。
+// 模型资料（MODEL 领域）的唯一入口：官方模型表（单价、单次输出上限、思考档位与上下文长度）及其查询、读写、刷新。
 //
 // 官方数据存放在工作站数据目录的 model-prices.json（首启用 seed.generated.ts 的内置快照初始化），
 // 计价、输出上限与上下文长度只读这份表；设置里「模型价格」按厂商配置一条或多条解析规则，
@@ -10,6 +10,7 @@ import { DEFAULT_VENDORS } from './seed.generated.js';
 export { priceFileFor, loadModelPrices, modelPriceTable, updateVendorConfig, applyVendorPrices } from './store.js';
 export { normalizeModel, modelNameVariants } from './model-name.js';
 export { officialPriceFor, toPrice } from './lookup.js';
+export { officialEffortsFor, effortProtocolFor } from './efforts.js';
 export {
   DEFAULT_MAX_OUTPUT_TOKENS,
   outputLimitFor,
