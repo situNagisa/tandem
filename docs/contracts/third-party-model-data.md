@@ -47,7 +47,7 @@
 
 | 入口 | 改成 |
 |---|---|
-| `priceFor(model, customPrices?)`（`lookup.ts`，取代 `officialPriceFor`） | 返回 `{ source: 'custom' \| 'official' \| 'litellm'; vendor?: string; price: Price } \| undefined`。顺序：分组自定义单价（`customPrices` 的键按 `normalizeModel` 后命中 `modelNameVariants`，同 `usage.ts` 现状）→ 官方模型表条目 → LiteLLM 条目（有 `input` 与 `output` 才算）。`vendor`：官方是厂商 id，LiteLLM 是渠道名，自定义没有。 |
+| `priceFor(model, customPrices?)`（`lookup.ts`，取代 `officialPriceFor`） | 返回 `{ source: 'custom' \| 'official' \| 'litellm'; vendor?: string; price: Price } \| undefined`。顺序：分组自定义单价（`customPrices` 的键按 `normalizeModel` 后命中 `modelNameVariants`，同 `usage.ts` 现状；原样返回，不合并）→ 官方模型表条目 → LiteLLM 条目（有 `input` 与 `output` 才算）。单价按字段合并，不是整条替换：官方有条目时 `input`/`output` 用官方的（`source: 'official'`），`cacheRead`、`cacheWrite5m`、`longPrompt` 官方有就用官方的，官方没有而 LiteLLM 条目有时用 LiteLLM 的；官方没有这个型号时才整条用 LiteLLM 的（`source: 'litellm'`）。`vendor`：官方是厂商 id，LiteLLM 是渠道名，自定义没有。 |
 | `outputLimitFor` / `inheritedOutputLimitFor` | 分组 → 官方 `maxOutputTokens` → LiteLLM `maxOutputTokens` → 全局默认值（模型在官方或 LiteLLM 任一处有条目时；两处都没有 → `undefined`）。来源加 `'litellm'`。 |
 | `contextWindowFor` / `inheritedContextWindowFor` | 分组 → 官方 → LiteLLM；都没有 → `undefined`。 |
 | `missingPriceMessage(model)`（新） | `模型 ${model} 的单价未知，无法发送请求。请到「模型价格」页刷新该厂商的官方数据，或在分组里为这个模型设置单价。` |
