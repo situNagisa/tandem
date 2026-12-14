@@ -384,8 +384,6 @@ export function ModelPricesSection() {
     setVendorError((prev) => ({ ...prev, [item.id]: '' }))
     try {
       const result = await api.refreshPriceVendor(host, item.id)
-      // 刷新同时拉了 LiteLLM 数据（MODEL-36），重新取选中厂商的视图。
-      setLitellmReload((prev) => prev + 1)
       if (
         result.preview.changes.length === 0 &&
         unresolvedRows(result.preview).length === 0 &&
@@ -402,6 +400,8 @@ export function ModelPricesSection() {
       }))
     } finally {
       setRefreshing(null)
+      // 刷新先拉 LiteLLM 再抓官方页面（MODEL-36）：官方那一步失败时 LiteLLM 副本也可能已更新。
+      setLitellmReload((prev) => prev + 1)
     }
   }
 
