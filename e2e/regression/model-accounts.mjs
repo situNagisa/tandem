@@ -2769,13 +2769,15 @@ desktop('[MODEL-30] 模型价格页列出每个模型的思考档位：两种协
       await row.waitFor({ timeout: 10_000 })
       return row
     }
-    const effortsText = await (await rowOf('e2e-efforts-model')).innerText()
+    const effortsRow = await rowOf('e2e-efforts-model')
+    const effortsText = await effortsRow.innerText()
     for (const level of ['minimal', 'low', 'medium', 'high']) {
       assert.ok(effortsText.includes(level), `「思考档位」列没有列出档位 ${level}：${effortsText}`)
     }
     assert.match(effortsText, /Anthropic|output_config/i, `没有分别列出 anthropic 协议：${effortsText}`)
     assert.match(effortsText, /OpenAI|reasoning_effort/i, `没有分别列出 openai 协议：${effortsText}`)
-    assert.match(effortsText, /默认/, `没有标出默认档：${effortsText}`)
+    const effortDefaults = await effortsRow.locator('[data-effort-default="true"]').allInnerTexts()
+    assert.deepStrictEqual(effortDefaults, ['medium', 'high'], `没有标出两种协议各自的默认档：${effortsText}`)
 
     const noneText = await (await rowOf('e2e-no-efforts-model')).innerText()
     assert.match(noneText, /—/, `没有收录档位的模型没有显示「—」：${noneText}`)

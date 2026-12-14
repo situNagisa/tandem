@@ -139,44 +139,62 @@ function effortSpecs(efforts: ModelPriceEntry['efforts']): Array<[EffortProtocol
   })
 }
 
-/** 一行档位：协议名 + 档位名（默认档加粗）+「默认 X」。 */
-function EffortSpecLine({ protocol, spec }: { protocol: EffortProtocol; spec: ModelEffortSpec }) {
+/** 两种协议的档位与默认档都相同时只画一行。 */
+function sameEfforts(a: ModelEffortSpec, b: ModelEffortSpec): boolean {
+  return a.levels.join('/') === b.levels.join('/') && (a.defaultEffort ?? '') === (b.defaultEffort ?? '')
+}
+
+/** 一行档位：档位按顺序列出，默认档用底色标出；按协议分行时前面写协议名。 */
+function EffortSpecLine({ protocol, spec }: { protocol?: EffortProtocol; spec: ModelEffortSpec }) {
   return (
-    <div className="flex flex-wrap items-baseline gap-x-1 text-[11.5px] leading-4">
-      <span className="text-muted">{EFFORT_PROTOCOL_LABEL[protocol]}</span>
-      <span className="font-mono text-text-soft">
-        {spec.levels.map((level, index) => (
-          <Fragment key={level}>
-            {index > 0 ? <span className="text-border"> · </span> : null}
-            <span className={level === spec.defaultEffort ? 'font-semibold text-text' : undefined}>{level}</span>
-          </Fragment>
+    <div className="flex items-center gap-2 text-[11.5px] leading-5">
+      {protocol ? <span className="w-16 shrink-0 text-muted">{EFFORT_PROTOCOL_LABEL[protocol]}</span> : null}
+      <span className="flex flex-wrap items-center gap-x-1.5 font-mono">
+        {spec.levels.map((level) => (
+          <span
+            key={level}
+            data-effort-default={level === spec.defaultEffort ? 'true' : undefined}
+            className={level === spec.defaultEffort ? 'rounded bg-bg-active px-1.5 text-text' : 'text-text-soft'}
+          >
+            {level}
+          </span>
         ))}
       </span>
-      {spec.defaultEffort ? <span className="text-muted">默认 {spec.defaultEffort}</span> : null}
     </div>
   )
 }
 
-/** 表格里的思考档位单元格：按协议分行；两种协议都没有收录时显示「—」（MODEL-30）。 */
+/** 表格里的思考档位单元格：两种协议相同只画一行，不同时按协议分行；都没有收录时显示「—」（MODEL-30）。 */
 function EffortsCell({ efforts }: { efforts: ModelPriceEntry['efforts'] }) {
   const specs = effortSpecs(efforts)
   if (specs.length === 0) return <span className="text-muted">—</span>
+  const merged = specs.length === 2 && sameEfforts(specs[0][1], specs[1][1])
+  const lines: Array<[EffortProtocol | undefined, ModelEffortSpec]> = merged ? [[undefined, specs[0][1]]] : specs
+  const title = lines
+    .map(([protocol, spec]) => {
+      const by = protocol ? `${EFFORT_PROTOCOL_LABEL[protocol]}：` : merged ? '两种协议相同：' : ''
+      return `${by}${spec.levels.join(' / ')}${spec.defaultEffort ? `，默认 ${spec.defaultEffort}` : ''}`
+    })
+    .join('\n')
   return (
-    <div className="space-y-0.5" data-effort-cell>
-      {specs.map(([protocol, spec]) => (
-        <EffortSpecLine key={protocol} protocol={protocol} spec={spec} />
+    <div className="space-y-0.5" data-effort-cell title={title}>
+      {lines.map(([protocol, spec]) => (
+        <EffortSpecLine key={protocol ?? 'both'} protocol={protocol} spec={spec} />
       ))}
     </div>
   )
 }
 
-/** 预览里的档位文字：协议 + 档位，默认档写在括号里；没有收录时为「—」。 */
+/** 预览里的档位文字：两种协议相同时不写协议名；默认档写在括号里；没有收录时为「—」。 */
 function effortsText(efforts: ModelPriceEntry['efforts']): string {
-  const parts = effortSpecs(efforts).map(([protocol, spec]) => {
-    const levels = spec.levels.join('/')
-    return `${EFFORT_PROTOCOL_LABEL[protocol]} ${levels}${spec.defaultEffort ? `（默认 ${spec.defaultEffort}）` : ''}`
+  const specs = effortSpecs(efforts)
+  if (specs.length === 0) return '—'
+  const merged = specs.length === 2 && sameEfforts(specs[0][1], specs[1][1])
+  const parts = (merged ? [specs[0]] : specs).map(([protocol, spec]) => {
+    const by = merged ? '' : `${EFFORT_PROTOCOL_LABEL[protocol]} `
+    return `${by}${spec.levels.join('/')}${spec.defaultEffort ? `（默认 ${spec.defaultEffort}）` : ''}`
   })
-  return parts.length > 0 ? parts.join(' · ') : '—'
+  return parts.join(' · ')
 }
 
 /** 预览单元格：档位变化显示「旧 → 新」，未变化显示当前值并弱化。 */
