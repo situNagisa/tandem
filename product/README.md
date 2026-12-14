@@ -32,6 +32,7 @@ Tandem 是一个**工作站服务**：跑在一台服务器上；用户用客户
 | 输出上限 | [features/output-limit.md](features/output-limit.md) | MODEL、CONV | 已确认 |
 | 上下文长度 | [features/context-length.md](features/context-length.md) | MODEL、CONV | 已确认 |
 | 思考强度 | [features/thinking-effort.md](features/thinking-effort.md) | MODEL、CONV | 已确认 |
+| 第三方汇总数据（LiteLLM） | [features/third-party-model-data.md](features/third-party-model-data.md) | MODEL | 已确认 |
 | 引用回复 | [features/quote-reply.md](features/quote-reply.md) | CONV | 已确认 |
 | 运行中发送 | [features/send-while-running.md](features/send-while-running.md) | CONV | 已确认 |
 | 回复原样回传 | [features/history-replay.md](features/history-replay.md) | CONV、MODEL | 已确认 |
