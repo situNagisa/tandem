@@ -3,6 +3,7 @@
 // - 空闲时连续发送不产生插队 / 已插队标记；
 // - 重建 Host 后待送达的排队与插队消息依次发出；
 // - 「立即发送」取出的条目落盘，重建 Host 后仍优先发出。
+import { DEFAULT_CONTEXT_SETTINGS, MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -163,6 +164,15 @@ async function makeEnv(baseUrl: string, config?: Partial<HostConfig>): Promise<E
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-swr-extra-'));
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'tandem-swr-extra-cwd-'));
   writeFileSync(path.join(cwd, 'note.txt'), '内容\n');
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        { id: 'swr-vendor', label: '运行中发送验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: 'claude-swr', input: 1, output: 2 }] },
+      ],
+    }),
+  );
   const host = new HostClass(
     { hostId: 'swr-extra', token: 't', ...config } as HostConfig,
     home,

@@ -11,6 +11,7 @@
 // - WS message_start：这条消息开一轮时带 turn: SessionTurnMark（turn 号 = 该线已有轮数 + 1，
 //   preview 是首行）；助手消息、工具结果、插队消息不带 turn。
 // - 历史被替换（压缩、撤销、回退）时下发的快照里 turns 与 lines 是替换后的。
+import { DEFAULT_CONTEXT_SETTINGS, MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -254,6 +255,15 @@ async function makeEnv(baseUrl: string): Promise<Env> {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-turns-'));
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'tandem-turns-cwd-'));
   writeFileSync(path.join(cwd, 'note.txt'), '这一步读取到的文件内容\n');
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        { id: 'swr-vendor', label: '运行中发送验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: MODEL, input: 1, output: 2 }] },
+      ],
+    }),
+  );
   const host = new HostClass(undefined, home, { remote: true });
   const profile = host.profiles.create({
     name: '轮验收账号',

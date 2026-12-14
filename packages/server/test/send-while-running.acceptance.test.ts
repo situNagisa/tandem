@@ -28,6 +28,7 @@
 // 回退 / 重试按轮：这两个入口（Host.rewind / retry）把插队消息算在所在轮里；它们依赖界面上的轮次
 // 定义（isUserTurnMessage 对插队消息为 false 即自动满足），这里用快照里的 Session.turns 覆盖，
 // 不重复验证入口本身。
+import { DEFAULT_CONTEXT_SETTINGS, MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -342,6 +343,15 @@ async function makeEnv(baseUrl: string): Promise<Env> {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'tandem-swr-cwd-'));
   // Read 工具读这个文件：用于确认「这一步的工具照常执行」。
   writeFileSync(path.join(cwd, 'note.txt'), '这一步读取到的文件内容\n');
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        { id: 'swr-vendor', label: '运行中发送验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: 'claude-swr', input: 1, output: 2 }] },
+      ],
+    }),
+  );
   const host = new HostClass(undefined, home, { remote: true });
   const profile = host.profiles.create({
     name: '运行中发送账号',
