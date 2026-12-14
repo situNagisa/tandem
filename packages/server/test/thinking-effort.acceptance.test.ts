@@ -234,6 +234,7 @@ async function withCapabilities(
           apiKey: 'sk-effort-group',
           models: [options.model],
           defaultModel: options.model,
+          price: { [options.model]: { input: 1, output: 2 } },
           ...(options.groupCapabilities ? { modelCapabilities: options.groupCapabilities } : {}),
         },
       ],
