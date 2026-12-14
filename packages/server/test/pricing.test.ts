@@ -1,8 +1,40 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { after } from 'node:test';
 import { costOfUsage, priceForModel, priceInfoFor, resolvePriceForModel, type Price } from '../src/usage.js';
 import { effectiveProfile } from '../src/config.js';
+import { loadModelPrices } from '../src/model/index.js';
 import type { StoredProfile } from '../src/types.js';
+
+// 固定的 LiteLLM 副本（不含断言用到的型号）：避免内置快照给真实型号兜底，让本文件的
+// 「官方没有就未知」断言在实现前后都成立。
+const litellmHome = mkdtempSync(path.join(os.tmpdir(), 'tandem-pricing-litellm-'));
+writeFileSync(
+  path.join(litellmHome, 'model-prices-litellm.json'),
+  JSON.stringify({
+    url: 'https://example.test/litellm.json',
+    fetchedAt: '2026-12-14T00:00:00.000Z',
+    entries: [{ key: 'anthropic/e2e-litellm-placeholder', provider: 'anthropic', input: 1, output: 2 }],
+  }),
+);
+loadModelPrices(litellmHome);
+after(() => rmSync(litellmHome, { recursive: true, force: true }));
+
+/** 倍率不为 1 时未乘倍率的官方价：契约把 official 改名为 base，实现前先读旧字段。 */
+function baseRate(
+  resolved: ReturnType<typeof resolvePriceForModel>,
+  key: 'input' | 'output',
+): number | undefined {
+  const value = resolved as unknown as
+    | {
+        base?: Partial<Record<'input' | 'output', number>>;
+        official?: Partial<Record<'input' | 'output', number>>;
+      }
+    | undefined;
+  return value?.base?.[key] ?? value?.official?.[key];
+}
 
 /** 只比较输入/输出价，缓存价另有测试覆盖。 */
 function io(model: string) {
@@ -119,8 +151,8 @@ test('倍率只属于分组：实际价格 = 官方价 × 分组倍率（含缓�
   assert.equal(resolved?.price.cacheRead, 0.24);
   assert.equal(resolved?.price.cacheWrite5m, 3);
   assert.equal(resolved?.source, 'builtin');
-  assert.equal(resolved?.official?.input, 3);
-  assert.equal(resolved?.official?.output, 15);
+  assert.equal(baseRate(resolved, 'input'), 3);
+  assert.equal(baseRate(resolved, 'output'), 15);
   assert.equal(resolved?.groupMultiplier, 0.8);
   assert.equal((resolved as { accountMultiplier?: number }).accountMultiplier, undefined);
   assert.deepEqual(priceForModel(profile, 'gpt-5-mini'), { input: 0.2, output: 1.6, cacheRead: 0.02 });

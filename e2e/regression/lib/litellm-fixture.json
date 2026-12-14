@@ -1,0 +1,23 @@
+{
+  "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+  "raw": {
+    "anthropic/e2e-litellm-partial-model": {
+      "mode": "chat",
+      "litellm_provider": "anthropic",
+      "input_cost_per_token": 7e-06,
+      "output_cost_per_token": 1.4e-05,
+      "max_input_tokens": 333000,
+      "max_output_tokens": 55555,
+      "source": "https://example.test/litellm/partial"
+    },
+    "anthropic/e2e-litellm-only-model": {
+      "mode": "chat",
+      "litellm_provider": "anthropic",
+      "input_cost_per_token": 1.5e-06,
+      "output_cost_per_token": 3e-06,
+      "max_input_tokens": 250000,
+      "max_output_tokens": 32000,
+      "source": "https://example.test/litellm/only"
+    }
+  }
+}

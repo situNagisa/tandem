@@ -21,11 +21,13 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { chromium } from 'playwright'
 import { DESKTOP, MOBILE, ROOT, SMALL, listen, sleep } from './regression/lib/common.mjs'
 import { clearRetained, createRunDir, installSignalCleanup, removeTree, retain } from '../scripts/lib/tmp-run.mjs'
 import { createMockProvider } from './regression/lib/mock-provider.mjs'
+import litellmFixture from './regression/lib/litellm-fixture.json' with { type: 'json' }
 import {
   api,
   importSeededProfiles,
@@ -114,6 +116,22 @@ async function main() {
   // [MODEL-21] 用例断言「模型价格」页顶部显示这条说明。
   mkdirSync(wsHome, { recursive: true })
   writeFileSync(path.join(wsHome, 'model-prices.json'), '{ 这份价格表读不出来')
+  // MODEL-33/37：LiteLLM 汇总数据夹具（只用测试自己的 e2e-litellm-* 型号，不影响其它用例）。
+  // e2e-litellm-partial-model：官方表里有这一行、但官方没有最大输出与上下文长度，应由 LiteLLM 补上；
+  // e2e-litellm-only-model：官方表里没有，只在 LiteLLM 里，价格页另列。
+  // 原始文件形状在 lib/litellm-fixture.json：本地副本与 Host 子进程里的抓取应答（lib/litellm-stub.mjs）共用这一份。
+  const { parseLitellm } = await import(path.join(ROOT, 'packages/server/dist/model/litellm-parse.js'))
+  writeFileSync(
+    path.join(wsHome, 'model-prices-litellm.json'),
+    JSON.stringify(
+      { url: litellmFixture.url, fetchedAt: '2026-12-10T08:00:00.000Z', entries: parseLitellm(litellmFixture.raw) },
+      null,
+      2,
+    ),
+  )
+  // Host 子进程预加载 lib/litellm-stub.mjs：刷新时 LiteLLM 的抓取用夹具应答，不访问真实网络。
+  const litellmStub = `--import=${pathToFileURL(path.join(ROOT, 'e2e/regression/lib/litellm-stub.mjs')).href}`
+  const hostEnv = { NODE_OPTIONS: [process.env.NODE_OPTIONS, litellmStub].filter(Boolean).join(' ') }
   const seedToken = randomUUID()
   const hostId = randomUUID()
   let token = seedToken
@@ -402,7 +420,7 @@ async function main() {
     }
 
     // 先启动一次让调试账号与加密存储生成，再把造数用的模型账号导入，然后重启工作站。
-    const first = startHost({ home, token: seedToken, hostId })
+    const first = startHost({ home, token: seedToken, hostId, extraEnv: hostEnv })
     await first.session
     first.child.kill('SIGTERM')
     await Promise.race([
@@ -410,7 +428,7 @@ async function main() {
       sleep(5000).then(() => first.child.kill('SIGKILL')),
     ])
     await importSeededProfiles(wsHome, seeded.profiles)
-    host = startHost({ home, token: seedToken, hostId })
+    host = startHost({ home, token: seedToken, hostId, extraEnv: hostEnv })
     const sessionInfo = await host.session
     token = sessionInfo.token
     wsBase = sessionInfo.wsBase

@@ -3,11 +3,14 @@
 // UsageStore / effectiveProfile / sessionUsageBreakdown。
 //
 // 当前行为（product/features/pricing.md：MODEL-1…MODEL-7）：
+// - 单价有三个来源，按顺序取：分组自定义单价、官方价格表、第三方汇总数据 LiteLLM（MODEL-34）；
+//   本文件只覆盖前两个，LiteLLM 的条目映射与匹配在 third-party-model-data.acceptance.test.ts。
 // - StoredProfileGroup.price?: Record<string, PriceRates>（分组自定义单价），effectiveProfile
 //   把它合并进返回的 profile.price（分组优先于账号）。
 // - 本文件用 effectiveProfile + resolvePriceForModel 这条最自然的路径断言「分组自定义单价」；
 //   计价时官方价只乘分组倍率，不乘账号倍率（倍率只属于分组）。
-// 官方价由测试自己写入临时 TANDEM_HOME 的 model-prices.json（version 为 MODEL_PRICE_TABLE_VERSION），不依赖内置快照的内容。
+// 官方价由测试自己写入临时 TANDEM_HOME 的 model-prices.json（version 为 MODEL_PRICE_TABLE_VERSION），不依赖内置快照的内容；
+// 同一目录里放一份固定的 LiteLLM 副本（只含占位条目），避免内置快照给本文件的型号兜底。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -73,6 +76,14 @@ writeFileSync(
     2,
   ),
 );
+writeFileSync(
+  path.join(tableHome, 'model-prices-litellm.json'),
+  JSON.stringify({
+    url: 'https://example.test/litellm.json',
+    fetchedAt: '2026-12-14T00:00:00.000Z',
+    entries: [{ key: 'anthropic/e2e-litellm-placeholder', provider: 'anthropic', input: 1, output: 2 }],
+  }),
+);
 loadModelPrices(tableHome);
 after(() => rmSync(tableHome, { recursive: true, force: true }));
 
@@ -91,7 +102,21 @@ const profile = (overrides: Record<string, unknown> = {}): StoredProfile =>
 const io = (resolved: ReturnType<typeof resolvePriceForModel>) =>
   resolved ? { input: resolved.price.input, output: resolved.price.output } : undefined;
 
-test('[MODEL-1] 单价只有两个来源：官方价格表，或分组里为该模型设置的自定义单价', () => {
+/** 倍率不为 1 时未乘倍率的单价：契约把 official 改名为 base，实现前先读旧字段。 */
+function baseRate(
+  resolved: ReturnType<typeof resolvePriceForModel>,
+  key: 'input' | 'output',
+): number | undefined {
+  const value = resolved as unknown as
+    | {
+        base?: Partial<Record<'input' | 'output', number>>;
+        official?: Partial<Record<'input' | 'output', number>>;
+      }
+    | undefined;
+  return value?.base?.[key] ?? value?.official?.[key];
+}
+
+test('[MODEL-1] 单价按顺序取：分组自定义单价，或官方价格表（LiteLLM 在第三位，见 MODEL-34）', () => {
   // 来源一：官方价格表。
   const official = resolvePriceForModel(undefined, 'claude-sonnet-4-5');
   assert.equal(official?.source, 'builtin');
@@ -115,7 +140,7 @@ test('[MODEL-1] 单价只有两个来源：官方价格表，或分组里为该�
     output: 14,
   });
 
-  // 没有第三个来源：官方表没收录、分组也没有自定义单价的型号，不估算、不借用相近型号。
+  // 官方与 LiteLLM 都没有：不估算、不借用相近型号。
   assert.equal(priceForModel(undefined, 'claude-haiku-5'), undefined);
   assert.equal(priceForModel(undefined, 'future-model-x'), undefined);
 });
@@ -195,7 +220,7 @@ test('[MODEL-3] 倍率只属于分组：官方价 × 分组倍率，账号倍率
   const half = resolvePriceForModel(effectiveProfile(halfGroup, 'g-half'), 'claude-sonnet-4-5');
   assert.deepEqual(io(half), { input: 1.5, output: 7.5 }, '计费应为官方价 × 分组倍率');
   assert.equal(half?.price.cacheRead, 0.15, '缓存价同样乘分组倍率');
-  assert.equal(half?.official?.input, 3, '保留官方价供界面展示');
+  assert.equal(baseRate(half, 'input'), 3, '保留官方价供界面展示');
   assert.equal(half?.groupMultiplier, 0.5);
 
   // 分组自定义单价直接使用，不再乘倍率。

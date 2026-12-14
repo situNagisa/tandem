@@ -4,12 +4,13 @@
 // - 一个模型的单次输出上限按顺序取，先取到的生效，都按模型名查（MODEL-12）：分组里为它设置的值
 //   （ProfileGroupInput.modelCapabilities[模型名].maxOutputTokens，只认完全相同的模型名）；
 //   官方模型表里的 maxOutputTokens（<TANDEM_HOME>/model-prices.json，version 为 MODEL_PRICE_TABLE_VERSION）；
-//   全局默认值 1,048,576——只在官方模型表里有这个模型、而官方没有公布它的最大输出时使用。
-//   官方模型表里没有这个模型、分组也没设置 = 未知。解析入口在 packages/server/src/model/
+//   LiteLLM 汇总数据里的 maxOutputTokens（MODEL-34）；
+//   全局默认值 1,048,576——只在官方模型表或 LiteLLM 里有这个模型、而两处都没有公布它的最大输出时使用。
+//   官方模型表与 LiteLLM 里都没有这个模型、分组也没设置 = 未知。解析入口在 packages/server/src/model/
 //   （经 index.ts 导出），显示（GET /api/models/capabilities）与发送（agent 循环 → providers）都用它。
-// - ModelInfo.maxOutputTokensSource 取 'group' | 'official' | 'default'；
+// - ModelInfo.maxOutputTokensSource 取 'group' | 'official' | 'litellm' | 'default'；
 //   inheritedMaxOutputTokens / inheritedMaxOutputTokensSource 是不含分组设置时生效的值与来源
-//   （'official' | 'default'），表里没有这个模型时两者都不返回；未知的模型不返回 maxOutputTokens 与来源。
+//   （'official' | 'litellm' | 'default'），两处都没有这个模型时两者都不返回；未知的模型不返回 maxOutputTokens 与来源。
 // - 未知时这一轮在发出任何上游请求之前以出错结束，错误文字包含模型名与两种补法。
 // - 上游以更小的最大值拒绝时，只认 Anthropic / OpenAI / DeepSeek 三种明确写法，按给出的值重试
 //   一次；成功后把值写入该分组的 modelCapabilities[模型名].maxOutputTokens（落盘），本轮出一条

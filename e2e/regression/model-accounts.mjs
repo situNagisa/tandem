@@ -49,7 +49,7 @@ const { MODEL_PRICE_TABLE_VERSION } = await import(
 
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 260.5, 280, 281, 282, 320, 321, 322, 323, 324, 325, 326, 327]
+export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 260.5, 280, 281, 282, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -2376,7 +2376,7 @@ desktop('[MODEL-24] 分组编辑里每个模型有上下文长度输入：没填
       '/api/models/capabilities?profileId=p-limit&groupId=g-context-a&model=claude-sonnet-5-5',
     )
     assert.equal(
-      info.officialContextWindow,
+      info.inheritedContextWindow,
       official,
       `官方模型表里没有写入 claude-sonnet-5-5 的上下文长度：${JSON.stringify(info)}`,
     )
@@ -2838,6 +2838,147 @@ desktop('[MODEL-26] 有分段价的模型在「只用 200K」旁显示阈值', a
       method: 'POST',
       body: JSON.stringify({ models: targetVendor.models }),
     }).catch(() => undefined)
+  }
+})
+
+desktop('[MODEL-37] 模型价格页：官方缺的最大输出与上下文长度显示 LiteLLM 的值，标来源、条目键与取数日期；仅 LiteLLM 的型号另列', async (page) => {
+  const table = await api(base, token, '/api/model-prices')
+  const targetVendor =
+    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
+  try {
+    // 官方表里有这一行，但官方没有最大输出与上下文长度；值由 LiteLLM 夹具补上。
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({
+        models: [...targetVendor.models, { model: 'e2e-litellm-partial-model', input: 8, output: 8 }],
+      }),
+    })
+    const view = await api(
+      base,
+      token,
+      `/api/model-prices/litellm?vendorId=${encodeURIComponent(targetVendor.id)}`,
+    )
+    assert.ok(
+      view.matches?.['e2e-litellm-partial-model'],
+      `接口没有给出官方型号的 LiteLLM 条目：${JSON.stringify(view.matches)}`,
+    )
+
+    const dialog = await openModelPrices(page)
+    const content = dialog.locator('[data-settings-page-content]').first()
+    await content.waitFor({ state: 'visible', timeout: 10_000 })
+    // 「只在 LiteLLM 里有的型号」折叠列出：先把折叠区块展开（details 或 aria-expanded 按钮）。
+    for (const details of await content.locator('details').all()) {
+      await details.evaluate((el) => {
+        el.open = true
+      }).catch(() => undefined)
+    }
+    for (const button of await content.locator('[aria-expanded="false"]').all()) {
+      const label = (await button.innerText().catch(() => '')) || ''
+      if (/LiteLLM|只在|其它|其他|更多|型号/i.test(label)) await button.click().catch(() => undefined)
+    }
+
+    const row = content.locator('tr').filter({ hasText: 'e2e-litellm-partial-model' }).first()
+    await row.waitFor({ timeout: 10_000 })
+    const rowText = await row.innerText()
+    assert.match(rowText, /LiteLLM/, `LiteLLM 补上的值旁边没有标「LiteLLM」：${rowText}`)
+    assert.ok(showsTokens(rowText, 55555), `最大输出没有显示 LiteLLM 的值：${rowText}`)
+    assert.ok(showsTokens(rowText, 333000), `上下文长度没有显示 LiteLLM 的值：${rowText}`)
+
+    const text = await content.innerText()
+    assert.ok(text.includes('LiteLLM'), `「模型价格」页没有出现「LiteLLM」：${text.slice(0, 400)}`)
+    assert.ok(
+      text.includes('e2e-litellm-only-model'),
+      `只在 LiteLLM 里有的型号没有另列：${text.slice(0, 800)}`,
+    )
+    // 取数日期与文件地址以接口返回的为准（前面的刷新用例可能刚更新过副本）。
+    const fetched = new Date(view.fetchedAt)
+    const fetchedText = `${fetched.getFullYear()}-${String(fetched.getMonth() + 1).padStart(2, '0')}-${String(fetched.getDate()).padStart(2, '0')}`
+    assert.ok(text.includes(fetchedText), `页面没有写明 LiteLLM 数据的取数日期（${fetchedText}）：${text.slice(0, 400)}`)
+    assert.ok(text.includes(view.url), `页面没有写明 LiteLLM 数据文件地址（${view.url}）`)
+
+    const links = await content.locator('a[href]').evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('href') ?? ''),
+    )
+    assert.ok(
+      links.some((href) => href.includes('example.test/litellm/partial')),
+      `看不到 LiteLLM 条目的来源链接：${JSON.stringify(links.slice(0, 10))}`,
+    )
+    const hints = await content
+      .locator('[title], [data-tip], [aria-label]')
+      .evaluateAll((nodes) =>
+        nodes.map((node) =>
+          `${node.getAttribute('title') ?? ''} ${node.getAttribute('data-tip') ?? ''} ${node.getAttribute('aria-label') ?? ''}`,
+        ),
+      )
+    assert.ok(
+      `${text}\n${hints.join('\n')}`.includes('anthropic/e2e-litellm-partial-model'),
+      '看不到 LiteLLM 条目键',
+    )
+    await closeSettings(page)
+  } finally {
+    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ models: targetVendor.models }),
+    }).catch(() => undefined)
+  }
+})
+
+// ---------- MODEL-35：单价未知不能发送 ----------
+
+desktop('[MODEL-35] 单价未知的模型发送时报错：错误行写明模型名与两种补法，上游没有收到请求', async (page) => {
+  const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: '单价未知发送账号',
+      kind: 'openai-compatible',
+      baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+      apiKey: 'reg-key-price-unknown-send',
+      models: ['e2e-price-unknown-send'],
+      defaultModel: 'e2e-price-unknown-send',
+      // 输出上限与上下文长度显式给出：本轮只因单价未知而失败。
+      modelCapabilities: { 'e2e-price-unknown-send': { maxOutputTokens: 64000, contextWindow: 200000 } },
+    }),
+  })
+  try {
+    const created = await api(base, token, '/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        cwd: repo,
+        profileId: unknownProfile.id,
+        model: 'e2e-price-unknown-send',
+        title: '单价未知发送',
+      }),
+    })
+    await gotoSession(page, created.id)
+    await waitModelReady(page)
+    const seenBefore = provider.seenUserTexts.length
+    const box = page.locator('[aria-label="消息输入框"]').first()
+    await box.fill('[#unknown-price] 请回答')
+    await box.press('Enter')
+    const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
+    await capsule.waitFor({ state: 'visible', timeout: 30_000 })
+    await waitUntil(
+      '错误行写明模型名与两种补法',
+      async () => {
+        const text = await capsule.innerText().catch(() => '')
+        return text.includes('e2e-price-unknown-send') && /单价/.test(text) && /模型价格/.test(text) && /分组/.test(text)
+      },
+      15_000,
+    )
+    await waitUntil(
+      '回合结束',
+      async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
+      15_000,
+    )
+    assert.equal(
+      provider.seenUserTexts.slice(seenBefore).some((text) => text.includes('[#unknown-price]')),
+      false,
+      '单价未知时仍向上游发了请求',
+    )
+  } finally {
+    await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
+      () => undefined,
+    )
   }
 })
 

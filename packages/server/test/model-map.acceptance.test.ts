@@ -249,7 +249,8 @@ test('[MODEL-12] 计价与模型能力按模型名（deepseek-chat）判，不�
   const official = resolvePriceForModel(plain, DISPLAY);
   assert.equal(official?.price.input, 0.135, '输入价没有按模型名 × 分组倍率');
   assert.equal(official?.price.output, 0.55, '输出价没有按模型名 × 分组倍率');
-  assert.equal(official?.official?.input, 0.27, '官方价应取 deepseek-chat');
+  const base = official as unknown as { base?: { input?: number }; official?: { input?: number } } | undefined;
+  assert.equal(base?.base?.input ?? base?.official?.input, 0.27, '官方价应取 deepseek-chat');
   assert.equal(official?.groupMultiplier, 0.5);
   assert.notEqual(official?.price.input, 1, '计价错误地用了上游 Sonnet 5.5 的单价');
 

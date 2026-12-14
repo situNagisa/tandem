@@ -10,14 +10,33 @@ import {
   applyVendorPrices,
   loadModelPrices,
   modelPriceTable,
-  officialPriceFor,
   refreshVendorPrices,
   updateVendorConfig,
 } from '../src/model/index.js';
+import * as modelApi from '../src/model/index.js';
+
+// 契约把 officialPriceFor 换成 priceFor（结果仍是 { vendor, price }）：实现前先回落到旧入口，
+// 实现后走新入口，本文件在两边都能断言同一件事。
+function priceFor(model: string): { vendor: string; price: { input: number } } | undefined {
+  const lookup =
+    (modelApi as unknown as Record<string, unknown>).priceFor ??
+    (modelApi as unknown as Record<string, unknown>).officialPriceFor;
+  if (typeof lookup !== 'function') throw new Error('功能未实现：model/index.js 没有导出 priceFor');
+  return (lookup as (name: string) => { vendor: string; price: { input: number } } | undefined)(model);
+}
 
 async function withHome(fn: (home: string) => Promise<void> | void) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-model-prices-'));
   try {
+    // 一份固定的 LiteLLM 副本：只含一个不参与断言的条目，避免内置快照给真实型号兜底。
+    writeFileSync(
+      path.join(home, 'model-prices-litellm.json'),
+      JSON.stringify({
+        url: 'https://example.test/litellm.json',
+        fetchedAt: '2026-12-14T00:00:00.000Z',
+        entries: [{ key: 'anthropic/e2e-litellm-placeholder', provider: 'anthropic', input: 1, output: 2 }],
+      }),
+    );
     loadModelPrices(home);
     await fn(home);
   } finally {
@@ -30,11 +49,11 @@ const anthropicModel = (model: string) =>
 
 test('型号匹配：只接受同名、日期后缀与 -latest，不按前缀借价', () =>
   withHome(() => {
-    assert.equal(officialPriceFor('gpt-4.5'), undefined);
-    assert.equal(officialPriceFor('claude-opus-5-6'), undefined);
-    assert.equal(officialPriceFor('claude-opus-4-5-20251101')?.price.input, 5);
-    assert.equal(officialPriceFor('claude-opus-4-5@20251101')?.price.input, 5);
-    assert.equal(officialPriceFor('claude-opus-4-5-latest')?.price.input, 5);
+    assert.equal(priceFor('gpt-4.5'), undefined);
+    assert.equal(priceFor('claude-opus-5-6'), undefined);
+    assert.equal(priceFor('claude-opus-4-5-20251101')?.price.input, 5);
+    assert.equal(priceFor('claude-opus-4-5@20251101')?.price.input, 5);
+    assert.equal(priceFor('claude-opus-4-5-latest')?.price.input, 5);
   }));
 
 test('刷新写入合并：解析结果没覆盖的缓存价与分段价保留旧值', () =>

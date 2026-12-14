@@ -2,11 +2,11 @@
 // product/features/pricing.md：MODEL-5、MODEL-6；product/features/model-map.md：MODEL-12）。
 //
 // 当前行为（MODEL-23…26、MODEL-12）：
-// - 一个模型的上下文长度只有两个来源，都按模型名查：分组里为它设置的值
-//   （ProfileGroupInput.modelCapabilities[模型名].contextWindow，只认完全相同的模型名），
-//   或官方模型表里这个模型名的 contextWindow（<TANDEM_HOME>/model-prices.json，version 为 MODEL_PRICE_TABLE_VERSION）。
-//   两处都有用分组的；两处都没有 = 未知。
-// - ModelInfo.contextWindow / contextWindowSource（'group' | 'official'）/ officialContextWindow；
+// - 一个模型的上下文长度按顺序取，先取到的生效，都按模型名查：分组里为它设置的值
+//   （ProfileGroupInput.modelCapabilities[模型名].contextWindow，只认完全相同的模型名）；
+//   官方模型表里这个模型名的 contextWindow（<TANDEM_HOME>/model-prices.json，version 为 MODEL_PRICE_TABLE_VERSION）；
+//   LiteLLM 汇总数据（MODEL-34）。三处都没有 = 未知。
+// - ModelInfo.contextWindow / contextWindowSource（'group' | 'official' | 'litellm'）/ inheritedContextWindow；
 //   未知的模型不返回这三个字段。
 // - 未知时这一轮在发出任何上游请求之前以出错结束，错误文字包含模型名与两种补法。
 // - 同一个值用于：能力接口、GET /api/sessions/:id/context 的分母、自动压缩的触发点、
@@ -442,7 +442,7 @@ test('[MODEL-23] 官方模型表里有这个模型名：能力接口给出上下
       const info = await capabilities(fixture, 'ctx-official-model', 'g-ctx');
       assert.equal(info.contextWindow, 300_000, '能力接口没有用官方模型表的上下文长度');
       assert.equal(info.contextWindowSource, 'official');
-      assert.equal(info.officialContextWindow, 300_000);
+      assert.equal(info.inheritedContextWindow, 300_000);
 
       const { session, result } = await turn(fixture, { text: '[#official] 请回答', groupId: 'g-ctx' });
       assert.equal(result.reason, 'done', result.error);
@@ -485,7 +485,7 @@ test('[MODEL-23] 分组里设置了值就用分组的（来源 group，官方值
       const grouped = await capabilities(fixture, 'ctx-group-model', 'g-ctx');
       assert.equal(grouped.contextWindow, 123_456, '分组设置没有覆盖官方值');
       assert.equal(grouped.contextWindowSource, 'group');
-      assert.equal(grouped.officialContextWindow, 300_000, '分组设置时官方值仍应下发');
+      assert.equal(grouped.inheritedContextWindow, 300_000, '分组设置时官方值仍应下发');
       const { session, result } = await turn(fixture, { text: '[#group] 请回答', groupId: 'g-ctx' });
       assert.equal(result.reason, 'done', result.error);
       assert.equal((await contextOf(fixture, session.id)).contextWindow, 123_456);

@@ -40,6 +40,15 @@ before(() => {
       ],
     }),
   );
+  // 固定的 LiteLLM 副本（只含占位条目）：避免内置快照给「未收录」的型号兜底。
+  writeFileSync(
+    path.join(home, 'model-prices-litellm.json'),
+    JSON.stringify({
+      url: 'https://example.test/litellm.json',
+      fetchedAt: '2026-12-14T00:00:00.000Z',
+      entries: [{ key: 'anthropic/e2e-litellm-placeholder', provider: 'anthropic', input: 1, output: 2 }],
+    }),
+  );
   loadModelPrices(home);
 });
 after(() => rmSync(home, { recursive: true, force: true }));

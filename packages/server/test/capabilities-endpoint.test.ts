@@ -1,11 +1,11 @@
 // 能力接口（GET /api/models/capabilities）的来源：
 // - 思考档位：上游模型列表里有这个模型就用列表项（模型列表已按当前分组覆盖解析过），
 //   找不到或列表不可用时用内置能力表；分组的覆盖优先于两者。
-// - 上下文长度（contextWindow / contextWindowSource / officialContextWindow / longContext）：只来自分组
-//   设置或官方模型表（packages/server/src/model/ 的唯一入口），上游列表项里的上下文字段不影响。
+// - 上下文长度（contextWindow / contextWindowSource / inheritedContextWindow / longContext）：只来自分组
+//   设置、官方模型表或 LiteLLM（packages/server/src/model/ 的唯一入口），上游列表项里的上下文字段不影响。
 // - 单次输出上限（maxOutputTokens / maxOutputTokensSource / inheritedMaxOutputTokens /
-//   inheritedMaxOutputTokensSource）：同样只来自分组设置或官方模型表（官方没有公布时用全局默认值 1,048,576），
-//   上游列表项里的 max_tokens 不影响。
+//   inheritedMaxOutputTokensSource）：来自分组设置、官方模型表或 LiteLLM；官方与 LiteLLM 都没有公布时
+//   用全局默认值 1,048,576，两处都没有这个模型时不返回。上游列表项里的 max_tokens 不影响。
 //
 // 只通过公开入口断言：Host + REST（app.inject）、本地回环假上游、临时 TANDEM_HOME。
 import assert from 'node:assert/strict';
@@ -65,6 +65,11 @@ function tempDir(label: string): string {
 }
 
 const MODEL_LIST_MISSING = '{"error":"not found"}';
+
+/** 不含分组设置时的上下文长度：契约把 officialContextWindow 改名为 inheritedContextWindow。 */
+const inheritedContextWindow = (info: ModelInfo): number | undefined =>
+  (info as unknown as { inheritedContextWindow?: number; officialContextWindow?: number }).inheritedContextWindow ??
+  (info as unknown as { officialContextWindow?: number }).officialContextWindow;
 
 interface Fixture {
   home: string;
@@ -194,7 +199,7 @@ test('官方模型表里有这个模型：上下文长度与来源取官方值',
       const info = await capabilities(fixture, OPUS);
       assert.equal(info.contextWindow, 400_000);
       assert.equal(info.contextWindowSource, 'official');
-      assert.equal(info.officialContextWindow, 400_000);
+      assert.equal(inheritedContextWindow(info), 400_000);
       assert.deepEqual(info.longContext, {});
     },
   );
@@ -212,7 +217,7 @@ test('分组覆盖优先于官方模型表', async () => {
       const info = await capabilities(fixture, OPUS);
       assert.equal(info.contextWindow, 300_000, '分组设置没有覆盖官方值');
       assert.equal(info.contextWindowSource, 'group');
-      assert.equal(info.officialContextWindow, 400_000);
+      assert.equal(inheritedContextWindow(info), 400_000);
     },
   );
 });
