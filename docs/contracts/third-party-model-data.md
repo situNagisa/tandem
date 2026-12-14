@@ -68,7 +68,7 @@
 
 - `loadModelPrices(home)` 同时载入 LiteLLM 副本（`loadLitellm(home)`：本地副本 → 内置快照）。
 - `refreshLitellm(url = LITELLM_URL): Promise<{ url: string; fetchedAt: string; error?: string }>`：抓取（60 秒超时，走工作站同一套代理设置）→ `parseLitellm` → 写 `<数据目录>/model-prices-litellm.json` → 换成当前副本。抓取或解析失败时不抛，沿用已有副本，`error` 写原因；解析出 0 条按失败处理。
-- `refreshVendorPrices(id)`：先 `await refreshLitellm()`，再按规则抓官方页面（任何一条失败照旧整次失败）；预览的 `litellm` 写 `{ url, fetchedAt, error? }`。
+- 刷新路由 `POST /api/model-prices/vendors/:id/refresh`：先 `await refreshLitellm()`，再 `refreshVendorPrices(id)` 按规则抓官方页面（任何一条失败照旧整次失败），预览的 `litellm` 写 `{ url, fetchedAt, error? }`。`refreshVendorPrices` 只管官方规则，不拉 LiteLLM。
 - 新接口 `GET /api/model-prices/litellm?vendorId=<id>` → `LitellmVendorView`；厂商不存在返回 404。`matches`：官方表里这个厂商的每个型号名 → `litellmEntryFor(型号名)`，查不到的不出现。`others`：这个厂商的渠道里、官方表里没有同名型号（裸名忽略大小写）的条目，按裸名排序，同名只留渠道顺序靠前的一条。
 
 ## 8. 界面（`packages/web/src`）

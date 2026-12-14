@@ -5,6 +5,7 @@ import {
   applyVendorPrices,
   litellmVendorView,
   modelPriceTable,
+  refreshLitellm,
   refreshVendorPrices,
   updateVendorConfig,
 } from '../model/index.js';
@@ -45,7 +46,9 @@ export function registerModelPriceRoutes(app: FastifyInstance, _deps: RouteDeps)
   app.post('/api/model-prices/vendors/:id/refresh', async (req, reply) => {
     const id = (req.params as { id?: string }).id ?? '';
     try {
-      return { preview: await refreshVendorPrices(id) };
+      // 先拉 LiteLLM 汇总数据（拉不到沿用已有副本），再按规则抓官方页面（MODEL-36）。
+      const litellm = await refreshLitellm();
+      return { preview: { ...(await refreshVendorPrices(id)), litellm } };
     } catch (err) {
       const status = (err as Error).message === '厂商不存在' ? 404 : 400;
       return bad(reply, (err as Error).message || '刷新失败', status);

@@ -1,8 +1,7 @@
-// 刷新：先拉一遍 LiteLLM 汇总数据，再逐条规则抓取定价页、读文本、解析，按模型名合并后给出差异预览
-// （不写入）。官方规则任何一条失败都整次失败；LiteLLM 拉不到时沿用已有副本并在预览里写明原因。
+// 刷新：逐条规则抓取定价页、读文本、解析，按模型名合并后给出差异预览（不写入）。官方规则任何一条
+// 失败都整次失败。LiteLLM 汇总数据由刷新路由在调用这里之前先拉（routes/model-prices.ts）。
 import type { ModelPricePreview, ModelPriceRule, ModelPriceVendor } from '@tandem/protocol';
 import { describeRoute, routeForUrl } from '../net/proxy.js';
-import { refreshLitellm } from './litellm.js';
 import { combineRules, diffVendor, mergeVendorModels, type CombinedRows, type RuleOutcome } from './merge.js';
 import { parseEffortsRule } from './parse/efforts.js';
 import { parseHtmlTable } from './parse/html-table.js';
@@ -74,10 +73,9 @@ export async function fetchVendorModels(vendor: ModelPriceVendor): Promise<Combi
 }
 
 /** 刷新一个厂商：先拉 LiteLLM 汇总数据，再按厂商配置抓取定价页并解析出新价格（不写入）。 */
-export async function refreshVendorPrices(id: string): Promise<ModelPricePreview> {
+export async function refreshVendorPrices(id: string): Promise<Omit<ModelPricePreview, 'litellm'>> {
   const vendor = currentTable().vendors.find((item) => item.id === id);
   if (!vendor) throw new Error('厂商不存在');
-  const litellm = await refreshLitellm();
   const combined = await fetchVendorModels(vendor);
   // 预览按合并后的结果给差异：解析规则没覆盖的字段沿用旧值，确认后写入的就是这份结果。
   const merged = mergeVendorModels(vendor, combined.models);
@@ -88,7 +86,6 @@ export async function refreshVendorPrices(id: string): Promise<ModelPricePreview
     changes: diffVendor(vendor, merged),
     models: merged,
     skipped: combined.skipped,
-    litellm,
   };
 }
 

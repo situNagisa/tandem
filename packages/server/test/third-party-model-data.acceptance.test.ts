@@ -76,7 +76,6 @@ const litellmEntryFor = (model: string): LitellmEntry | undefined =>
 const missingPriceMessage = (model: string): string => need('missingPriceMessage')(model) as string;
 const refreshLitellm = (url?: string): Promise<RefreshResult> =>
   need('refreshLitellm')(url) as Promise<RefreshResult>;
-const refreshVendorPrices = (id: string) => need('refreshVendorPrices')(id);
 const updateVendorConfig = (id: string, config: Record<string, unknown>) =>
   need('updateVendorConfig')(id, config);
 const outputLimitFor = (
@@ -272,6 +271,25 @@ async function withLiteLLMStub(
     await run(seen);
   } finally {
     globalThis.fetch = original;
+  }
+}
+
+/** 刷新路由（POST /api/model-prices/vendors/:id/refresh）：先拉 LiteLLM，再按规则抓官方页面；返回预览。 */
+async function refreshViaRoute(home: string, id: string) {
+  const host = new HostClass(undefined, home, { remote: true });
+  const app = await createApp(host);
+  try {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/model-prices/vendors/${id}/refresh`,
+      headers: { authorization: `Bearer ${host.config.token}` },
+    });
+    const body = res.json() as { error?: string; preview: (typeof res.json) extends () => infer T ? T : never };
+    assert.equal(res.statusCode, 200, body.error ?? res.body);
+    return body.preview;
+  } finally {
+    await app.close();
+    host.accounts.close();
   }
 }
 
@@ -1087,7 +1105,7 @@ test('[MODEL-36] 刷新厂商时一起拉取 LiteLLM：写本地副本，官方�
           await withLiteLLMStub(
             () => ({ status: 200, body: JSON.stringify(LITELLM_RAW) }),
             async (seen) => {
-              const preview = await refreshVendorPrices('test-vendor');
+              const preview = await refreshViaRoute(home, 'test-vendor');
               assertLitellmFetched(seen);
               assert.ok(preview.litellm?.url.includes('model_prices_and_context_window.json'), '预览里没有 LiteLLM 的取数地址');
               assert.equal(typeof preview.litellm?.fetchedAt, 'string', '预览里没有 LiteLLM 副本的取数时间');
@@ -1161,7 +1179,7 @@ test('[MODEL-36] 拉不到或解析出 0 条：沿用已有副本，预览写明
           await withLiteLLMStub(
             () => ({ status: 500, body: 'boom' }),
             async (seen) => {
-              const preview = await refreshVendorPrices('test-vendor');
+              const preview = await refreshViaRoute(home, 'test-vendor');
               assertLitellmFetched(seen);
               assert.ok(preview.litellm?.error, '拉不到 LiteLLM 时预览没有写明原因');
               assert.equal(preview.litellm?.fetchedAt, oldFetchedAt, '预览没有写所用副本的日期');
@@ -1179,7 +1197,7 @@ test('[MODEL-36] 拉不到或解析出 0 条：沿用已有副本，预览写明
           await withLiteLLMStub(
             () => ({ status: 200, body: JSON.stringify({}) }),
             async (seen) => {
-              const preview = await refreshVendorPrices('test-vendor');
+              const preview = await refreshViaRoute(home, 'test-vendor');
               assertLitellmFetched(seen);
               assert.ok(preview.litellm?.error, '解析出 0 条时预览没有写明原因');
               assert.equal(preview.litellm?.fetchedAt, oldFetchedAt, '解析出 0 条时没有沿用已有副本的日期');
