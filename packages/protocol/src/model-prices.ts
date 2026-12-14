@@ -2,7 +2,7 @@
 
 import type { ReasoningEffort, UnitPrice } from './model.js'
 
-/** 官方单价（每百万 token 美元）；缓存价逐型号收录，缺省时按协议倍率折算。 */
+/** 每百万 token 的单价（美元）；缓存价逐型号收录，缺了就是没有。 */
 export interface ModelPriceInfo {
   input: number;
   output: number;
@@ -13,9 +13,9 @@ export interface ModelPriceInfo {
   cacheWrite1h?: number;
   /** 价格来源：分组自定义单价、官方模型表（菜单显示「参考价」），或第三方汇总数据 LiteLLM。 */
   source?: 'custom' | 'builtin' | 'litellm';
-  /** 官方价（未乘倍率），仅在倍率不为 1 时下发，用于 tooltip 说明。 */
-  officialInput?: number;
-  officialOutput?: number;
+  /** 未乘倍率的单价，仅在倍率不为 1 时下发，用于 tooltip 说明。 */
+  baseInput?: number;
+  baseOutput?: number;
   /** 实际生效的分组倍率；缺省视为 1。 */
   groupMultiplier?: number;
 }

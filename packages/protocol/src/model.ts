@@ -29,7 +29,7 @@ export interface ModelCapabilities {
   maxOutputTokens?: number;
 }
 
-/** 每百万 token 的单价（美元）。输入/输出必填；缓存读写缺省时按协议倍率折算。 */
+/** 每百万 token 的单价（美元）。输入/输出必填；缓存读写逐型号收录，缺了就是没有。 */
 export interface UnitPrice {
   input: number;
   output: number;

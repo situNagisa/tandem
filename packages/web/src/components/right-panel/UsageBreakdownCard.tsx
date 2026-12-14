@@ -12,7 +12,7 @@ const priceNumber = (value: number | undefined) =>
 
 /** 分组倍率；为 1 或未收录官方价时返回 undefined。金额已含倍率，这里只注明。 */
 function groupMultiplierOf(price: ModelPriceInfo): number | undefined {
-  if (price.officialInput === undefined) return undefined
+  if (price.baseInput === undefined) return undefined
   const factor = price.groupMultiplier ?? 1
   return factor === 1 ? undefined : factor
 }

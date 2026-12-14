@@ -312,8 +312,8 @@ export function modelPrices(host: Host, profileId: string,
         source: resolved.source,
         ...(group !== 1 && resolved.official
           ? {
-              officialInput: resolved.official.input,
-              officialOutput: resolved.official.output,
+              baseInput: resolved.official.input,
+              baseOutput: resolved.official.output,
               groupMultiplier: group,
             }
           : {}),
@@ -430,7 +430,7 @@ export function sessionUsageBreakdown(host: Host, rec: SessionRecord): SessionUs
     prices[row.model] = {
       ...priceInfoFor(resolved.price),
       source: resolved.source,
-      ...(resolved.official ? { officialInput: resolved.official.input, officialOutput: resolved.official.output } : {}),
+      ...(resolved.official ? { baseInput: resolved.official.input, baseOutput: resolved.official.output } : {}),
       ...(resolved.groupMultiplier ? { groupMultiplier: resolved.groupMultiplier } : {}),
     };
   }
