@@ -26,6 +26,8 @@ interface DemoStateFile {
 
 const PROFILE_NAME = '演示模型';
 const PROFILE_MODELS = ['demo-model', 'demo-backup'];
+/** 演示账号的分组 id：演示模型不在官方模型表与 LiteLLM 里，单价设在这个分组里（MODEL-1/35）。 */
+export const DEMO_GROUP_ID = 'demo-group';
 
 /** 演示工作区的账号：两个演示模型都在分组能力里显式写出输出上限（MODEL-17）。 */
 export function demoProfileInput() {
@@ -41,6 +43,17 @@ export function demoProfileInput() {
       'demo-model': { contextWindow: 32_000, efforts: [], maxOutputTokens: 8_192 },
       'demo-backup': { contextWindow: 32_000, efforts: [], maxOutputTokens: 8_192 },
     },
+    // 演示模型不在官方模型表与 LiteLLM 里：按免费给单价，否则发送前会因单价未知被拦下（MODEL-35）。
+    // 自定义单价只在分组里设置（MODEL-1），所以演示账号带一个分组。
+    groups: [
+      {
+        id: DEMO_GROUP_ID,
+        name: '演示分组',
+        models: PROFILE_MODELS,
+        defaultModel: PROFILE_MODELS[0]!,
+        price: { 'demo-model': { input: 0, output: 0 }, 'demo-backup': { input: 0, output: 0 } },
+      },
+    ],
   };
 }
 
@@ -155,19 +168,22 @@ export class DemoManager {
     if (!profile) {
       profile = this.host.profiles.create(demoProfileInput());
     }
-    if (!profile.apiKey) {
+    // 演示账号由 demoProfileInput() 维护：缺 Key 或没有演示分组时按它重写。
+    if (!profile.apiKey || !profile.groups?.some((group) => group.id === DEMO_GROUP_ID)) {
       profile = this.host.profiles.update(profile.id, demoProfileInput()) ?? profile;
     }
-    if (profile.id !== this.state.profileId) {
-      this.state.profileId = profile.id;
-      for (const rec of this.host.store.list()) {
-        if (!rec.demo) continue;
-        rec.profileId = profile.id;
-        this.host.store.markDirty(rec.id, false);
-        this.host.broadcastSummary(rec);
-      }
-      this.persist();
+    const moved = profile.id !== this.state.profileId;
+    if (moved) this.state.profileId = profile.id;
+    // 演示会话都走演示分组（单价在分组里）。
+    for (const rec of this.host.store.list()) {
+      if (!rec.demo) continue;
+      if (rec.profileId === profile.id && rec.groupId === DEMO_GROUP_ID) continue;
+      rec.profileId = profile.id;
+      rec.groupId = DEMO_GROUP_ID;
+      this.host.store.markDirty(rec.id, false);
+      this.host.broadcastSummary(rec);
     }
+    if (moved) this.persist();
   }
 
   private async startStaticServer(preferredPort?: number): Promise<number | undefined> {
@@ -319,6 +335,7 @@ export class DemoManager {
           scenario: scenario.id as DemoScenarioId,
           project: this.project,
           profileId: profile.id,
+          groupId: DEMO_GROUP_ID,
           commit,
           previewUrl: `http://127.0.0.1:${previewPort}/`,
         },
@@ -361,6 +378,7 @@ export class DemoManager {
         scenario: id as DemoScenarioId,
         project: this.project,
         profileId: this.state.profileId,
+        groupId: DEMO_GROUP_ID,
         commit,
         previewUrl: `http://127.0.0.1:${this.state.previewPort}/`,
       },

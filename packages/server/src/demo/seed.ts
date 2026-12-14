@@ -37,6 +37,7 @@ export interface DemoSeedContext {
   scenario: DemoScenarioId;
   project: string;
   profileId: string;
+  groupId: string;
   commit: string;
   /** 演示内置静态页面端口（预览场景用）。 */
   previewUrl: string;
@@ -132,6 +133,7 @@ function baseSession(
     title,
     cwd: ctx.project,
     profileId: ctx.profileId,
+    groupId: ctx.groupId,
     model: DEMO_MODEL,
     permissionMode: 'default',
     status: 'idle',
@@ -572,11 +574,13 @@ function seedHandoff(ctx: DemoSeedContext): DemoRefs {
     createdAt: tick(),
     from: {
       profileId: ctx.profileId,
+      groupId: ctx.groupId,
       model: DEMO_MODEL,
       label: '演示模型 › 主分组（demo-model）',
     },
     target: {
       profileId: ctx.profileId,
+      groupId: ctx.groupId,
       model: DEMO_BACKUP_MODEL,
       label: '演示模型 › 备用模型（demo-backup）',
     },
@@ -784,8 +788,8 @@ function seedBoard(ctx: DemoSeedContext): DemoRefs {
 function seedEvals(ctx: DemoSeedContext): DemoRefs {
   const runId = 'demo-eval-run';
   const configs = [
-    { id: 'demo-config-main', name: '演示模型', profileId: ctx.profileId, model: DEMO_MODEL },
-    { id: 'demo-config-backup', name: '演示备用模型', profileId: ctx.profileId, model: DEMO_BACKUP_MODEL },
+    { id: 'demo-config-main', name: '演示模型', profileId: ctx.profileId, groupId: ctx.groupId, model: DEMO_MODEL },
+    { id: 'demo-config-backup', name: '演示备用模型', profileId: ctx.profileId, groupId: ctx.groupId, model: DEMO_BACKUP_MODEL },
   ];
   const cases = [
     { name: 'price-boundary', title: '价格边界校验', prompt: '为 totalPrice 补三条边界测试' },

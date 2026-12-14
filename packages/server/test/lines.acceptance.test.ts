@@ -22,7 +22,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { DEFAULT_CONTEXT_SETTINGS } from '@tandem/protocol';
+import { DEFAULT_CONTEXT_SETTINGS, MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type {
   ContentBlock,
   ContextBreakdown,
@@ -269,6 +269,17 @@ async function makeEnv(
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-lines-'));
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'tandem-lines-cwd-'));
   // 回退只在本地 Host 上开放（远端主机拒绝 rewind），需要它的用例显式传 remote: false。
+  // 夹具型号要有单价才能发送（MODEL-35）：官方表里放一条只有单价的条目；
+  // 单次输出上限与上下文长度仍由下面账号里的显式设置决定。
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        { id: 'lines-vendor', label: '线验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: MODEL, input: 1, output: 2 }] },
+      ],
+    }),
+  );
   const host = new HostClass(undefined, home, { remote: options.remote ?? true });
   if (options.autoCompact === false) {
     host.config.context = { ...DEFAULT_CONTEXT_SETTINGS, autoCompact: false };

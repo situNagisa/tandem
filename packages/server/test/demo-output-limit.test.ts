@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { ProfileInput } from '@tandem/protocol';
 import { runTurn } from '../src/agent/loop.js';
-import { demoProfileInput } from '../src/demo/manager.js';
+import { DEMO_GROUP_ID, demoProfileInput } from '../src/demo/manager.js';
 import { Host as HostClass } from '../src/host.js';
 import { IS_DEBUG_FLAVOR } from '../src/flavor.js';
 
@@ -21,6 +21,7 @@ test('演示工作区：发一条消息不报「上限未知」', { skip: !IS_DE
     const session = await host.createSession({
       cwd,
       profileId: profile.id,
+      groupId: DEMO_GROUP_ID,
       model: 'demo-model',
       delegation: 'none',
       title: '演示上限',

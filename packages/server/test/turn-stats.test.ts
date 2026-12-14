@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { ContentBlock, Message, ProfileInput, ServerMsg, Usage } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
 import { turnMarks, type TurnSubagent } from '../src/conversation/index.js';
 import { estimateMessageTokens } from '../src/util/tokens.js';
@@ -220,6 +221,16 @@ async function makeHost(): Promise<Fixture> {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
+  // 夹具型号要有单价才能发送（MODEL-35）：官方表里放一条只有单价的条目，上限与上下文由账号里的显式设置决定。
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        { id: 'stats-vendor', label: '轮统计', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: 'claude-stats', input: 1, output: 2 }] },
+      ],
+    }),
+  );
   const host = new HostClass(undefined, home, { remote: true });
   const profile = host.profiles.create({
     name: '轮统计账号',
