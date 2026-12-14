@@ -36,7 +36,7 @@
 | `src/host/` | Host 实现按职责拆分（纯搬移）：`sessions.ts`（读取/转换/CRUD）、`turns.ts`（发送/回合/排队/中断/compact）、`commands.ts`（斜杠命令/本地消息）、`permissions.ts`（审批/plan/恢复）、`keys.ts`（账号/分组/Key 轮询）、`usage.ts`（上下文/预算/模型）、`subagents.ts`（子代理/委派/工具可见性）、`vcs.ts`（git 环境/worktree）、`rewind.ts`（检查点回退）、`hooks.ts`、`inbox.ts`、`external.ts`（外部会话通知/导入）、`compaction.ts`（压缩开新线与撤销）、`helpers.ts`（无状态纯函数） |
 | `src/conversation/` | 线与轮的家（已治理，入口 `index.ts`）：`turns.ts`（一条线的轮列表、轮号、预览、起止下标）、`stats.ts`（一轮的用量、耗时、上下文占用与子代理用量）、`lines.ts`（原线文件的文件头、读写、删除，加载时得出 `lines`）、`log.ts`（当前线与原线共用的日志行格式、原子写与分页读取）、`messages.ts`（一条消息是否开一轮、轮数）。需要轮或原线的地方只调用这里 |
 | `src/agent/` | agent 的家（已治理，入口 `index.ts`）：`loop.ts` 只编排一轮；每一步在 `turn/` 下（`context` 建上下文、`route` 选账号/模型与请求对象、`request-build`/`request` 构造与发送请求、`response` 落账与回填、`tool-step`/`tools` 执行工具、`division` 分工确认、`stop` 无工具收尾、`cheap` 便宜直做、`finish` 收尾、`step`/`steer`/`keys`/`notices`）；系统提示 `prompt.ts`、命令 `commands.ts`、续跑 `resume.ts`、重试 `retry.ts` |
-| `src/model/` | 官方模型表（单价、单次输出上限、思考档位、上下文长度）的唯一入口（已治理，入口 `index.ts`）：数据文件与内置快照、型号名归一、查价、刷新合并、输出上限、思考档位；调用方只经入口 |
+| `src/model/` | 官方模型表与 LiteLLM 汇总数据（单价、单次输出上限、思考档位、上下文长度）的唯一入口（已治理，入口 `index.ts`）：数据文件与内置快照、型号名归一、查价（分组自定义 → 官方 → LiteLLM）、刷新合并、输出上限、思考档位；调用方只经入口 |
 | `src/agent/prompt.ts` | 系统提示组装（含注入段落清单） |
 | `src/agent/commands.ts` | 斜杠命令解析与内置命令表 |
 | `src/agent/resume.ts` / `retry.ts` | Host 重启续跑、网络失败重试 |
@@ -205,7 +205,7 @@ sequenceDiagram
 | 改会话图的线段 | `web/src/components/sessionGraph/lines.ts`（原线段汇入摘要节点的连线）与 `layout.ts`（列复用、行序）；数据来自 `server/src/host/graph.ts` |
 | 改 provider | `server/src/providers/<kind>.ts` + `providers/index.ts`；上游转发/SSE/usage 共用部分在 `src/upstream/`；协议类型在 `providers/types.ts` |
 | 改模型能力/思考强度 | `server/src/providers/capabilities.ts`（档位按 分组覆盖 > 官方模型表 > 上游声明 > 内置表 取，MODEL-27）、`server/src/model/`（单次输出上限、官方档位 `officialEffortsFor`）；前端模型菜单 `components/composer/ModelMenu.tsx`、离线档位兜底 `lib/effort.ts` |
-| 改官方模型表 / 单价 / 输出上限 / 思考档位 / 上下文长度 | 只在 `packages/server/src/model/`（已治理目录，入口 `index.ts`）：表的读写与数据文件、解析规则、刷新与合并、按模型名查官方价、单次输出上限的唯一入口（`output-limit.ts`）、解析规则的形状：`json`、`html-table`、`markdown-table`、`script-table`、`pages`（从索引页收集逐个型号页、按标签取值）、`text`（正文句子按正则取值、按型号名通配套用）、`efforts`（思考档位：页面写明档位发在哪个协议的字段上、列出哪些档位与默认档，按型号名通配套用）；思考档位的唯一入口（`efforts.ts` 的 `officialEffortsFor`：按模型名与协议查官方模型表）；上下文长度的唯一入口（`context-window.ts`：只来自官方模型表或分组设置，会话选了「只用 200K」时按 200000；查不到就是未知，不能发送）。数据文件的格式版本只在 `packages/protocol/src/model-prices.ts` 的 `MODEL_PRICE_TABLE_VERSION` 定义，文件版本不符时改名保留并按内置快照重建。上下文长度未知的会话没有占用数据（`packages/server/src/host/usage.ts`）。内置快照 `seed.generated.ts` 由 `node scripts/model-table-snapshot.mjs` 按同一套规则从官方页面生成，不手改。调用方（`agent/loop.ts`、`host/usage.ts`、`providers/*`、`routes/model-prices.ts`）只调用入口；上游报错里的最大值解析在 `providers/output-limit.ts`。协议在 `packages/protocol/src/model-prices.ts`；界面在 `settings/ModelPricesSection.tsx`、`settings/profiles/GroupEditor.tsx` |
+| 改官方模型表 / 单价 / 输出上限 / 思考档位 / 上下文长度 | 只在 `packages/server/src/model/`（已治理目录，入口 `index.ts`）：表的读写与数据文件、解析规则、刷新与合并、按模型名查单价（`lookup.ts` 的 `priceFor`：分组自定义 → 官方模型表 → LiteLLM，按字段合并）、单次输出上限的唯一入口（`output-limit.ts`）、解析规则的形状：`json`、`html-table`、`markdown-table`、`script-table`、`pages`（从索引页收集逐个型号页、按标签取值）、`text`（正文句子按正则取值、按型号名通配套用）、`efforts`（思考档位：页面写明档位发在哪个协议的字段上、列出哪些档位与默认档，按型号名通配套用）；思考档位的唯一入口（`efforts.ts` 的 `officialEffortsFor`：按模型名与协议查官方模型表）；上下文长度的唯一入口（`context-window.ts`：分组设置 → 官方模型表 → LiteLLM，会话选了「只用 200K」时按 200000；查不到就是未知，不能发送）。数据文件的格式版本只在 `packages/protocol/src/model-prices.ts` 的 `MODEL_PRICE_TABLE_VERSION` 定义，文件版本不符时改名保留并按内置快照重建。上下文长度未知的会话没有占用数据（`packages/server/src/host/usage.ts`）。内置快照 `seed.generated.ts` 由 `node scripts/model-table-snapshot.mjs` 按同一套规则从官方页面生成，不手改。LiteLLM 汇总数据（MODEL-33…37）：`litellm-parse.ts` 把 LiteLLM 的文件映射成条目（只收自有渠道的对话模型）；`litellm.ts` 管副本（数据目录的 `model-prices-litellm.json`，没有或读不出来时用内置快照 `litellm.generated.ts`，由 `node scripts/model-table-snapshot.mjs --litellm` 生成）；匹配与按字段合并在 `lookup.ts`（`litellmEntryFor`、`litellmVendorView`）；刷新任一厂商时先拉 LiteLLM，拉不到沿用已有副本。调用方（`agent/loop.ts`、`host/usage.ts`、`providers/*`、`routes/model-prices.ts`）只调用入口；上游报错里的最大值解析在 `providers/output-limit.ts`。协议在 `packages/protocol/src/model-prices.ts`；界面在 `settings/ModelPricesSection.tsx`、`settings/profiles/GroupEditor.tsx` |
 | 改权限规则 | `server/src/permissions.ts`（匹配）+ `host.ts` 的 `authorize` + `PermissionCard.tsx` |
 | 改 diff/改动审阅 | `server/src/changes.ts` + `web/src/lib/useChanges.ts` + `ChangeReviewPanel.tsx` |
 | 改轮次大纲/用量着色 | 轮与统计来自 `server/src/conversation/turns.ts` / `stats.ts`；前端 `components/chat/TurnRail.tsx`、`turnRailScene.ts` 只显示，格式化与分档在 `lib/turnUsage.ts`；固定视图用 Alt/Option 或大纲下方提示行切换 |
@@ -247,7 +247,7 @@ node scripts/check.mjs             # 打包给用户前一次全量
 | 目录 | 概念 | 入口 |
 |---|---|---|
 | `packages/protocol/src/` | 客户端与 Host 的契约，按领域分文件 | `index.ts`、`wire.ts` |
-| `packages/server/src/model/` | 官方模型表、单价、单次输出上限、思考档位、上下文长度 | `index.ts` |
+| `packages/server/src/model/` | 官方模型表、LiteLLM 汇总数据、单价、单次输出上限、思考档位、上下文长度 | `index.ts` |
 | `packages/server/src/conversation/` | 线、轮、轮的统计、消息日志与原线文件 | `index.ts` |
 | `packages/web/src/conversation/` | 轮的列表、当前轮、窗口、跳转、滚动、正在看的线 | `index.ts` |
 | `packages/server/src/agent/` | 一轮的模型/工具循环 | `index.ts` |

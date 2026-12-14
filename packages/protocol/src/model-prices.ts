@@ -226,7 +226,7 @@ export interface ModelPricePreview {
   models: ModelPriceEntry[];
   skipped: ModelPriceSkippedRow[];
   /** 这次刷新用的 LiteLLM 数据（MODEL-36）；error 存在表示这次没拉到，沿用了已有副本。 */
-  litellm?: { url: string; fetchedAt: string; error?: string };
+  litellm: { url: string; fetchedAt: string; error?: string };
 }
 
 // GET /api/models/prices?profileId=&groupId= -> { prices: Record<model, ModelPriceInfo> }
@@ -262,7 +262,7 @@ export interface LitellmEntry {
   source?: string;
 }
 
-/** 工作站里的 LiteLLM 副本（数据目录下的 model-prices-litellm.json）。 */
+/** 工作站里的 LiteLLM 副本（工作站数据目录下的 JSON 文件）。 */
 export interface LitellmTable {
   /** 取数地址。 */
   url: string;

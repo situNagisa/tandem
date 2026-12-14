@@ -113,7 +113,7 @@
           "pattern": "contextWindow\\s*=\\s*\\d[\\d_]*"
         }
       ],
-      "note": "上下文长度只来自分组设置或官方模型表（MODEL-23），解析入口只有 packages/server/src/model/；占用、压缩、路由、交接与显示都调用它（MODEL-25）。",
+      "note": "上下文长度按分组设置、官方模型表、LiteLLM 的顺序取（MODEL-23/34），解析入口只有 packages/server/src/model/；占用、压缩、路由、交接与显示都调用它（MODEL-25）。",
       "enforced": true
     },
     {
@@ -144,7 +144,7 @@
     },
     {
       "id": "context-length",
-      "name": "上下文长度（分组设置与官方模型表两个来源）",
+      "name": "上下文长度（分组设置、官方模型表与 LiteLLM 三个来源）",
       "home": [
         "packages/server/src/model/"
       ],
@@ -162,7 +162,7 @@
           "pattern": "CONTEXT_(?:WINDOW|LENGTH)S"
         }
       ],
-      "note": "上下文长度只来自分组设置或官方模型表（MODEL-23），解析入口只有 packages/server/src/model/ 的 contextWindowFor；会话选只用 200K 的换算也在那里（MODEL-26）。",
+      "note": "上下文长度按分组设置、官方模型表、LiteLLM 的顺序取（MODEL-23/34），解析入口只有 packages/server/src/model/ 的 contextWindowFor；会话选只用 200K 的换算也在那里（MODEL-26）。",
       "enforced": true
     },
     {
@@ -183,7 +183,7 @@
     },
     {
       "id": "model-prices",
-      "name": "价格表（官方单价数据文件 + 按厂商刷新规则）",
+      "name": "单价（分组自定义、官方模型表与 LiteLLM）",
       "home": [
         "packages/server/src/model/"
       ],
@@ -195,14 +195,18 @@
         {
           "what": "读写价格数据文件 model-prices.json",
           "pattern": "model-prices\\.json"
+        },
+        {
+          "what": "读写 LiteLLM 副本文件 model-prices-litellm.json",
+          "pattern": "model-prices-litellm\\.json"
         }
       ],
-      "note": "官方单价只在 packages/server/src/model-prices.ts 维护（内置表 + 工作站数据目录的 model-prices.json）；计价用 usage.ts 的 resolvePriceForModel，设置页按厂商配置解析规则并刷新。",
+      "note": "单价按分组自定义、官方模型表、LiteLLM 的顺序取，解析入口是 packages/server/src/model/ 的 priceFor（按字段合并）；官方模型表是内置快照 + 工作站数据目录的 model-prices.json，LiteLLM 副本是 model-prices-litellm.json（没有时用内置快照）；设置页按厂商配置解析规则并刷新。",
       "enforced": false
     },
     {
       "id": "output-limit",
-      "name": "单次输出上限（分组设置、官方模型表与全局默认值）",
+      "name": "单次输出上限（分组设置、官方模型表、LiteLLM 与全局默认值）",
       "home": [
         "packages/server/src/model/"
       ],
@@ -220,7 +224,7 @@
           "pattern": "officialMaxOutputTokens\\s*\\(|maxOutputTokensFor\\s*\\("
         }
       ],
-      "note": "输出上限按分组设置、官方模型表、全局默认值（官方没有公布最大输出时）的顺序取，解析入口只有 packages/server/src/model/ 的 outputLimitFor；显示与发送都调用它（MODEL-17/19）。",
+      "note": "输出上限按分组设置、官方模型表、LiteLLM、全局默认值（两处都没有公布最大输出时）的顺序取，解析入口只有 packages/server/src/model/ 的 outputLimitFor；显示与发送都调用它（MODEL-17/19）。",
       "enforced": true
     },
     {
