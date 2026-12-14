@@ -5,7 +5,7 @@ import type { LitellmTable } from '@tandem/protocol';
 /** 安装包自带的一份：工作站没有本地副本时用它（MODEL-36）。 */
 export const LITELLM_SNAPSHOT: LitellmTable = {
   "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-  "fetchedAt": "2026-12-14T11:03:14.632Z",
+  "fetchedAt": "2026-12-14T11:13:48.252Z",
   "entries": [
     {
       "key": "claude-haiku-4-5-20251001",
@@ -3032,6 +3032,74 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "contextWindow": 272000,
       "maxOutputTokens": 128000,
       "source": "https://developers.openai.com/api/docs/pricing"
+    },
+    {
+      "key": "minimax/MiniMax-M2.1",
+      "provider": "minimax",
+      "input": 0.3,
+      "output": 1.2,
+      "cacheRead": 0.03,
+      "cacheWrite5m": 0.375,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 8192
+    },
+    {
+      "key": "minimax/MiniMax-M2.1-lightning",
+      "provider": "minimax",
+      "input": 0.3,
+      "output": 2.4,
+      "cacheRead": 0.03,
+      "cacheWrite5m": 0.375,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 8192
+    },
+    {
+      "key": "minimax/MiniMax-M2.5",
+      "provider": "minimax",
+      "input": 0.3,
+      "output": 1.2,
+      "cacheRead": 0.03,
+      "cacheWrite5m": 0.375,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 8192
+    },
+    {
+      "key": "minimax/MiniMax-M2.5-lightning",
+      "provider": "minimax",
+      "input": 0.3,
+      "output": 2.4,
+      "cacheRead": 0.03,
+      "cacheWrite5m": 0.375,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 8192
+    },
+    {
+      "key": "minimax/MiniMax-M2",
+      "provider": "minimax",
+      "input": 0.3,
+      "output": 1.2,
+      "cacheRead": 0.03,
+      "cacheWrite5m": 0.375,
+      "contextWindow": 200000,
+      "maxOutputTokens": 8192
+    },
+    {
+      "key": "minimax/MiniMax-M3",
+      "provider": "minimax",
+      "input": 0.3,
+      "output": 1.2,
+      "cacheRead": 0.06,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    },
+    {
+      "key": "minimax/MiniMax-M3.1-Flash",
+      "provider": "minimax",
+      "input": 0.15,
+      "output": 0.6,
+      "cacheRead": 0.015,
+      "contextWindow": 1000000,
+      "source": "https://platform.minimax.io/docs/guides/pricing-paygo"
     },
     {
       "key": "moonshot/kimi-k2.7-code",

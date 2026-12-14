@@ -1,7 +1,7 @@
 // LiteLLM 汇总数据的条目映射（MODEL-33）：只有自有渠道的对话模型条目，单价换算成美元每百万 token。
 // 纯数据、无读写：内置快照脚本与运行时的载入共用这一份。
 import type { LitellmEntry, UnitPrice } from '@tandem/protocol';
-import { isValidModelName } from './model-name.js';
+import { isValidModelName, normalizeModel } from './model-name.js';
 
 /** 取数地址：跟 LiteLLM 仓库的 main 分支。 */
 export const LITELLM_URL =
@@ -83,7 +83,7 @@ function isPositiveInteger(value: unknown): value is number {
 
 /**
  * LiteLLM 的 model_prices_and_context_window.json（已解析成对象）→ 条目列表。
- * 只保留 mode 为 chat、渠道属于自有渠道、键去掉渠道前缀后是合法模型名的条目，顺序按文件里的键顺序。
+ * 只保留 mode 为 chat、渠道属于自有渠道、键去掉渠道前缀并转小写后是合法模型名的条目，顺序按文件里的键顺序。
  */
 export function parseLitellm(raw: unknown): LitellmEntry[] {
   const table = asRecord(raw);
@@ -94,8 +94,8 @@ export function parseLitellm(raw: unknown): LitellmEntry[] {
     if (!item || item.mode !== 'chat') continue;
     const provider = typeof item.litellm_provider === 'string' ? item.litellm_provider : '';
     if (!LITELLM_CHANNELS.includes(provider)) continue;
-    const bare = key.slice(key.lastIndexOf('/') + 1);
-    if (!isValidModelName(bare)) continue;
+    // 键原样保留（LiteLLM 有 `minimax/MiniMax-M3` 这类大写键）；合法性按归一后的小写裸名判定。
+    if (!isValidModelName(normalizeModel(key))) continue;
 
     const entry: LitellmEntry = { key, provider };
     let pair = pricePair(item);
