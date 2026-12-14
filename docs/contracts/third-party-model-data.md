@@ -13,11 +13,11 @@
 
 ## 2. 条目映射（MODEL-33）
 
-`model/litellm.ts` 的 `parseLitellm(raw: unknown): LitellmEntry[]` 只保留同时满足以下条件的条目，其余丢弃：
+`model/litellm-parse.ts` 的 `parseLitellm(raw: unknown): LitellmEntry[]`（由 `model/litellm.ts` 再导出）只保留同时满足以下条件的条目，其余丢弃：
 
 - `mode === 'chat'`；
 - `litellm_provider` 属于自有渠道：`anthropic`、`openai`、`gemini`、`deepseek`、`zai`、`moonshot`、`qwencloud`、`dashscope`、`minimax`；
-- 键去掉渠道前缀（最后一个 `/` 之前）后是合法模型名（`isValidModelName`）。
+- 键去掉渠道前缀（最后一个 `/` 之前）并转小写后是合法模型名（`isValidModelName`）；键原样保留。
 
 字段（LiteLLM 的美元/token × 1e6）：
 
@@ -39,7 +39,7 @@
 
 1. 渠道范围：官方模型表里有这个型号（`findEntry`）时只限它所属厂商的渠道——`anthropic→anthropic`、`openai→openai`、`gemini→gemini`、`deepseek→deepseek`、`glm→zai`、`kimi→moonshot`、`qwen→qwencloud、dashscope`、`minimax→minimax`；表里没有这个型号时是全部自有渠道。
 2. 候选：条目的裸名（键去掉最后一个 `/` 之前的前缀，转小写）等于 `modelNameVariants(model)` 之一。
-3. 候选多于一条时取按下面顺序排第一的那条：① 键与模型名完全相同；② 裸名等于模型名本身（不是去日期或去 `-latest` 的变体）；③ 有日期后缀的在前，日期新的在前；④ 渠道顺序（`anthropic`、`openai`、`gemini`、`deepseek`、`zai`、`moonshot`、`qwencloud`、`dashscope`、`minimax`）；⑤ 键的字典序。
+3. 候选多于一条时取按下面顺序排第一的那条：① 键与模型名完全相同；② 裸名等于模型名本身（不是去日期或去 `-latest` 的变体）；③ 渠道顺序（`anthropic`、`openai`、`gemini`、`deepseek`、`zai`、`moonshot`、`qwencloud`、`dashscope`、`minimax`）；④ 键的字典序。
 
 候选为空就是没有：不按前缀借，不跨厂商借。
 

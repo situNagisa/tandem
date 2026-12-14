@@ -108,24 +108,12 @@ export function litellmEntryFor(model: string): LitellmEntry | undefined {
   return candidates.sort((left, right) => compareCandidates(left, right, model, itself))[0];
 }
 
-const DATE_SUFFIX = /[-@](\d{8})$/;
-
-function dateOf(key: string): number | undefined {
-  const match = DATE_SUFFIX.exec(normalizeModel(key));
-  return match ? Number(match[1]) : undefined;
-}
-
-/** MODEL-34 的候选顺序：键名完全相同 → 裸名是模型名本身 → 日期后缀新的在前 → 渠道顺序 → 键的字典序。 */
+/** MODEL-34 的候选顺序：键名完全相同 → 裸名是模型名本身 → 渠道顺序 → 键的字典序。 */
 function compareCandidates(left: LitellmEntry, right: LitellmEntry, model: string, itself: string): number {
   const rank = (entry: LitellmEntry): number =>
     (entry.key === model ? 0 : 1) * 2 + (normalizeModel(entry.key) === itself ? 0 : 1);
   const byRank = rank(left) - rank(right);
   if (byRank !== 0) return byRank;
-  const leftDate = dateOf(left.key);
-  const rightDate = dateOf(right.key);
-  if (leftDate !== undefined && rightDate === undefined) return -1;
-  if (leftDate === undefined && rightDate !== undefined) return 1;
-  if (leftDate !== undefined && rightDate !== undefined && leftDate !== rightDate) return rightDate - leftDate;
   const byChannel = LITELLM_CHANNELS.indexOf(left.provider) - LITELLM_CHANNELS.indexOf(right.provider);
   if (byChannel !== 0) return byChannel;
   return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
