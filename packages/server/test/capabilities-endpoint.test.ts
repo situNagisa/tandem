@@ -66,11 +66,6 @@ function tempDir(label: string): string {
 
 const MODEL_LIST_MISSING = '{"error":"not found"}';
 
-/** 不含分组设置时的上下文长度：契约把 officialContextWindow 改名为 inheritedContextWindow。 */
-const inheritedContextWindow = (info: ModelInfo): number | undefined =>
-  (info as unknown as { inheritedContextWindow?: number; officialContextWindow?: number }).inheritedContextWindow ??
-  (info as unknown as { officialContextWindow?: number }).officialContextWindow;
-
 interface Fixture {
   home: string;
   app: Awaited<ReturnType<typeof createApp>>;
@@ -163,16 +158,18 @@ const OPUS = 'claude-opus-5-5';
 // ---------- 上下文长度只来自官方模型表或分组设置 ----------
 
 test('模型列表里的上下文字段不影响上下文长度，显示名仍用列表项', async () => {
+  // 型号不在官方模型表与 LiteLLM 里：上下文长度只可能来自上游列表，断言它没有成为来源。
+  const LISTED = 'caps-listed-model';
   await withFixture(
     {
       label: 'listed',
-      model: OPUS,
+      model: LISTED,
       modelsList: {
         data: [
           {
-            id: OPUS,
+            id: LISTED,
             type: 'model',
-            display_name: 'Opus 5.5（上游声明）',
+            display_name: '列表里的型号（上游声明）',
             max_input_tokens: 500_000,
           },
         ],
@@ -180,8 +177,8 @@ test('模型列表里的上下文字段不影响上下文长度，显示名仍�
       },
     },
     async (fixture) => {
-      const info = await capabilities(fixture, OPUS);
-      assert.equal(info.displayName, 'Opus 5.5（上游声明）', '显示名没有用上游列表项的值');
+      const info = await capabilities(fixture, LISTED);
+      assert.equal(info.displayName, '列表里的型号（上游声明）', '显示名没有用上游列表项的值');
       assert.equal(Object.hasOwn(info, 'contextWindow'), false, '上游列表的上下文字段不应成为来源');
       assert.equal(Object.hasOwn(info, 'longContext'), false);
     },
@@ -199,7 +196,7 @@ test('官方模型表里有这个模型：上下文长度与来源取官方值',
       const info = await capabilities(fixture, OPUS);
       assert.equal(info.contextWindow, 400_000);
       assert.equal(info.contextWindowSource, 'official');
-      assert.equal(inheritedContextWindow(info), 400_000);
+      assert.equal(info.inheritedContextWindow, 400_000);
       assert.deepEqual(info.longContext, {});
     },
   );
@@ -217,7 +214,7 @@ test('分组覆盖优先于官方模型表', async () => {
       const info = await capabilities(fixture, OPUS);
       assert.equal(info.contextWindow, 300_000, '分组设置没有覆盖官方值');
       assert.equal(info.contextWindowSource, 'group');
-      assert.equal(inheritedContextWindow(info), 400_000);
+      assert.equal(info.inheritedContextWindow, 400_000);
     },
   );
 });

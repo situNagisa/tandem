@@ -206,6 +206,8 @@ type GroupInput = {
   models: string[];
   defaultModel: string;
   modelCapabilities?: Record<string, { contextWindow?: number; maxOutputTokens?: number }>;
+  /** 分组自定义单价（MODEL-35：表外型号没有单价不能发送）。 */
+  price?: Record<string, { input: number; output: number }>;
   modelMap?: Record<string, string>;
   fallbackGroupIds?: string[];
   longContext?: boolean;
@@ -832,6 +834,7 @@ test('[MODEL-25] 交接前装不装得下按目标模型的上下文长度：大
               models: ['ctx-hand-main'],
               defaultModel: 'ctx-hand-main',
               modelCapabilities: { 'ctx-hand-main': { contextWindow: 1_000_000, maxOutputTokens: 64_000 } },
+              price: { 'ctx-hand-main': { input: 1, output: 2 } },
               // 主分组的 Key 全部停用：这一轮在发出请求前触发交接。
               keys: [{ id: 'k-main', apiKey: 'sk-main', disabled: true }],
               fallbackGroupIds: ['g-backup'],
@@ -844,6 +847,7 @@ test('[MODEL-25] 交接前装不装得下按目标模型的上下文长度：大
               modelCapabilities: {
                 'ctx-hand-backup': { contextWindow: target.contextWindow, maxOutputTokens: 64_000 },
               },
+              price: { 'ctx-hand-backup': { input: 1, output: 2 } },
             },
           ],
         },
@@ -910,6 +914,7 @@ test('[MODEL-25] 模型路由把上下文长度未知的候选排除，决策说
             models: ['ctx-route-known'],
             defaultModel: 'ctx-route-known',
             modelCapabilities: { 'ctx-route-known': { contextWindow: 1_000_000, maxOutputTokens: 64_000 } },
+            price: { 'ctx-route-known': { input: 1, output: 2 } },
           },
         ],
       },

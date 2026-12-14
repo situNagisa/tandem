@@ -9,11 +9,6 @@ import {
   resolveEfforts,
 } from '../src/providers/capabilities.js';
 
-/** 不含分组设置时的上下文长度：契约把 officialContextWindow 改名为 inheritedContextWindow。 */
-const inheritedContextWindow = (info: ModelInfo): number | undefined =>
-  (info as unknown as { inheritedContextWindow?: number; officialContextWindow?: number }).inheritedContextWindow ??
-  (info as unknown as { officialContextWindow?: number }).officialContextWindow;
-
 test('OpenAI 推理模型按模型返回真实 reasoning_effort 档位', () => {
   const gpt5 = builtinCapabilities('openai', 'gpt-5.2');
   assert.deepEqual(gpt5.efforts, ['minimal', 'low', 'medium', 'high']);
@@ -115,7 +110,7 @@ test('上下文长度只来自官方模型表或分组设置，超过 200K 才�
   const native = applyModelCapabilities({ id: 'claude-sonnet-5-5' }, 'anthropic');
   assert.equal(native.contextWindow, 1_000_000);
   assert.equal(native.contextWindowSource, 'official');
-  assert.equal(inheritedContextWindow(native), 1_000_000);
+  assert.equal(native.inheritedContextWindow, 1_000_000);
   assert.deepEqual(native.longContext, {}, '超过 200K 但没有分段价');
 
   const small = applyModelCapabilities({ id: 'claude-sonnet-4-5' }, 'anthropic');
@@ -132,7 +127,7 @@ test('上下文长度只来自官方模型表或分组设置，超过 200K 才�
   );
   assert.equal(grouped.contextWindow, 500_000);
   assert.equal(grouped.contextWindowSource, 'group');
-  assert.equal(inheritedContextWindow(grouped), 200_000, '分组设置时官方值仍下发');
+  assert.equal(grouped.inheritedContextWindow, 200_000, '分组设置时官方值仍下发');
 
   const prefixed = applyModelCapabilities(
     { id: 'claude-sonnet-4-5' },
