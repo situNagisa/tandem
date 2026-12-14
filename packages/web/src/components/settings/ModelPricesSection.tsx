@@ -316,7 +316,7 @@ export function ModelPricesSection() {
     () =>
       rateColumns([
         ...(vendor?.models ?? []).flatMap((entry) => [entry, entry.longPrompt?.rates]),
-        ...Object.values(litellm?.matches ?? {}),
+        ...Object.values(litellm?.matches ?? {}).flatMap((entry) => [entry, entry.longPrompt?.rates]),
       ]),
     [vendor, litellm],
   )
@@ -456,7 +456,7 @@ export function ModelPricesSection() {
           </SettingNote>
         ) : null}
         <p className="text-[13px] leading-5 text-text-soft">
-          计价只认这张官方价格表，以及分组里为某个模型设置的自定义单价；调价不改已记账的花费。
+          计价按顺序取分组里为模型设置的自定义单价、这张官方价格表、LiteLLM；调价不改已记账的花费。
         </p>
         {table?.file ? <SettingNote>数据文件：{table.file}</SettingNote> : null}
       </Card>
@@ -594,8 +594,11 @@ export function ModelPricesSection() {
               </thead>
               <tbody>
                 {vendor.models.map((entry) => {
-                  const threshold = entry.longPrompt ? `${Math.round(entry.longPrompt.threshold / 1000)}K` : ''
                   const match = litellm?.matches[entry.model]
+                  // 分段价：官方有条目就用官方的阈值与单价；官方没有时用 LiteLLM 的（MODEL-34），两者的阈值不混。
+                  const longPrompt = entry.longPrompt ?? match?.longPrompt
+                  const longFromLitellm = !entry.longPrompt && match?.longPrompt !== undefined
+                  const threshold = longPrompt ? `${Math.round(longPrompt.threshold / 1000)}K` : ''
                   const maxOutput = resolveMaxOutput(entry, match)
                   const context = resolveContextWindow(entry, match)
                   return (
@@ -645,15 +648,18 @@ export function ModelPricesSection() {
                           )
                         })}
                       </tr>
-                      {entry.longPrompt ? (
+                      {longPrompt ? (
                         <tr className="border-b border-border/60 bg-bg/30 last:border-0">
-                          <td className="py-1 pl-5 pr-2 text-[12px] text-muted">&gt; {threshold} 提示</td>
+                          <td className="py-1 pl-5 pr-2 text-[12px] text-muted">
+                            &gt; {threshold} 提示
+                            {longFromLitellm && match ? <LitellmTag entry={match} /> : null}
+                          </td>
                           <td />
                           <td />
                           <td />
                           {modelColumns.map((column) => (
                             <td key={column.key} className={rateCellClass('py-1 text-[12px] text-muted')}>
-                              <RateValue label={column.label} value={entry.longPrompt?.rates[column.key]} muted />
+                              <RateValue label={column.label} value={longPrompt.rates[column.key]} muted />
                             </td>
                           ))}
                         </tr>
