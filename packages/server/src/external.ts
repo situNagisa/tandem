@@ -1015,8 +1015,8 @@ export class ExternalSessionStore {
     return titles;
   }
 
-  /** 轻量文件签名：只 stat，不解析内容，用于 30s 定时发现外部会话变动。 */
-  private fileSignature(): string {
+  /** 轻量文件签名：只 stat，不解析内容（会话文件与 Codex 标题索引），用于 30s 定时发现外部会话变动，以及判断全文索引是否需要重新同步。 */
+  fileSignature(): string {
     const parts: string[] = [];
     for (const source of ['claude-code', 'codex'] as ExternalSource[]) {
       for (const item of this.listFiles(source)) {
@@ -1024,6 +1024,8 @@ export class ExternalSessionStore {
         if (stat) parts.push(`${item.file}:${stat.mtimeMs}:${stat.size}`);
       }
     }
+    const titles = statSafe(CODEX_INDEX_FILE);
+    if (titles) parts.push(`${CODEX_INDEX_FILE}:${titles.mtimeMs}:${titles.size}`);
     return parts.sort().join('|');
   }
 

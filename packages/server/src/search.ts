@@ -13,7 +13,7 @@ import { readJson, writePrivateFile } from './config.js';
 import type { Host } from './host.js';
 import type { SessionRecord } from './types.js';
 
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 const FILE_NAME = 'search.json';
 const MAX_DOC_CHARS = 20_000;
 const MAX_TOOL_CHARS = 4_000;
@@ -42,10 +42,17 @@ interface IndexedDoc {
   text: string;
 }
 
+/** 已入索引的文档：分词结果随文档一起保存（内存与落盘），载入与删除时不再重新分词。 */
+interface StoredDoc extends IndexedDoc {
+  tokens: string[];
+}
+
 interface StoredIndex {
   version: number;
-  docs: IndexedDoc[];
+  docs: StoredDoc[];
   external?: Record<string, { mtimeMs: number; size: number }>;
+  /** 上次同步外部会话时的文件签名（路径:mtime:size）；启动时一致就无需逐个解析。 */
+  externalSignature?: string;
 }
 
 interface ScoredDoc {
@@ -210,12 +217,13 @@ function buildSnippet(
 }
 
 export class SearchIndex {
-  private docs: Array<IndexedDoc | undefined> = [];
+  private docs: Array<StoredDoc | undefined> = [];
   private docIndex = new Map<string, number>();
   private postings = new Map<string, Set<number>>();
   private pendingSessions = new Set<string>();
   private pendingExternal = false;
   private externalState = new Map<string, { mtimeMs: number; size: number }>();
+  private externalSignature = '';
   private externalSyncing = false;
   private flushTimer?: NodeJS.Timeout;
   private persistTimer?: NodeJS.Timeout;
@@ -242,7 +250,7 @@ export class SearchIndex {
     try {
       this.load();
       this.syncAllTandem();
-      await this.syncExternal(true);
+      await this.syncExternal();
     } catch (err) {
       console.warn('[tandem] 搜索索引初始化失败，将按需重建:', (err as Error).message);
     } finally {
@@ -254,18 +262,22 @@ export class SearchIndex {
   private load(): void {
     const stored = readJson<StoredIndex>(this.file);
     if (!stored || stored.version !== INDEX_VERSION || !Array.isArray(stored.docs)) return;
+    const docs: StoredDoc[] = [];
     for (const raw of stored.docs) {
-      if (!raw || typeof raw !== 'object') continue;
-      const doc = raw as IndexedDoc;
+      // 任何一条不完整就整体重建：否则 external 状态会认为这些会话已是最新，缺口不会再补。
+      if (!raw || typeof raw !== 'object') return;
+      const doc = raw as StoredDoc;
       if (
         typeof doc.key !== 'string' ||
         typeof doc.sessionId !== 'string' ||
         typeof doc.text !== 'string' ||
-        (doc.source !== 'tandem' && doc.source !== 'claude-code' && doc.source !== 'codex')
+        (doc.source !== 'tandem' && doc.source !== 'claude-code' && doc.source !== 'codex') ||
+        !Array.isArray(doc.tokens) ||
+        !doc.tokens.every((token) => typeof token === 'string')
       ) {
-        continue;
+        return;
       }
-      this.addDoc({
+      docs.push({
         key: doc.key,
         source: doc.source,
         sessionId: doc.sessionId,
@@ -277,8 +289,10 @@ export class SearchIndex {
         cwd: typeof doc.cwd === 'string' ? doc.cwd : '',
         updatedAt: Number.isFinite(doc.updatedAt) ? doc.updatedAt : 0,
         text: doc.text,
+        tokens: doc.tokens,
       });
     }
+    for (const doc of docs) this.addDoc(doc, doc.tokens);
     if (stored.external) {
       for (const [key, value] of Object.entries(stored.external)) {
         if (!value || typeof value !== 'object') continue;
@@ -287,14 +301,15 @@ export class SearchIndex {
         }
       }
     }
+    if (typeof stored.externalSignature === 'string') this.externalSignature = stored.externalSignature;
   }
 
-  private addDoc(doc: IndexedDoc): void {
+  private addDoc(doc: IndexedDoc, tokens = docTokens(doc)): void {
     if (this.docIndex.has(doc.key)) return;
     const slot = this.docs.length;
-    this.docs.push(doc);
+    this.docs.push({ ...doc, tokens });
     this.docIndex.set(doc.key, slot);
-    for (const token of docTokens(doc)) {
+    for (const token of tokens) {
       let slots = this.postings.get(token);
       if (!slots) {
         slots = new Set();
@@ -310,7 +325,7 @@ export class SearchIndex {
     this.docs[slot] = undefined;
     this.tombstoneCount += 1;
     this.docIndex.delete(doc.key);
-    for (const token of docTokens(doc)) {
+    for (const token of doc.tokens) {
       const slots = this.postings.get(token);
       if (!slots) continue;
       slots.delete(slot);
@@ -321,13 +336,13 @@ export class SearchIndex {
   private compactIfNeeded(): void {
     const active = this.docIndex.size;
     if (this.tombstoneCount < 500 && this.docs.length < active * 2) return;
-    const docs: IndexedDoc[] = [];
+    const docs: StoredDoc[] = [];
     for (const doc of this.docs) if (doc) docs.push(doc);
     this.docs = [];
     this.docIndex.clear();
     this.postings.clear();
     this.tombstoneCount = 0;
-    for (const doc of docs) this.addDoc(doc);
+    for (const doc of docs) this.addDoc(doc, doc.tokens);
   }
 
   private docsForSession(rec: SessionRecord): IndexedDoc[] {
@@ -470,7 +485,7 @@ export class SearchIndex {
     if (this.externalTimer) return;
     this.externalTimer = setTimeout(() => {
       this.externalTimer = undefined;
-      void this.syncExternal(false).then(() => this.schedulePersist());
+      void this.syncExternal().then(() => this.schedulePersist());
     }, 600);
   }
 
@@ -480,12 +495,14 @@ export class SearchIndex {
     for (const id of ids) this.syncSession(id);
     if (this.pendingExternal) {
       this.pendingExternal = false;
-      void this.syncExternal(false);
+      void this.syncExternal();
     }
   }
 
-  private async syncExternal(force: boolean): Promise<void> {
+  private async syncExternal(): Promise<void> {
     if (this.externalSyncing) return;
+    const signature = this.host.external.fileSignature();
+    if (signature === this.externalSignature) return;
     this.externalSyncing = true;
     try {
       const seen = new Set<string>();
@@ -494,7 +511,7 @@ export class SearchIndex {
         const key = `${entry.source}:${entry.id}`;
         seen.add(key);
         const prev = this.externalState.get(key);
-        if (!force && prev && prev.mtimeMs === entry.mtimeMs && prev.size === entry.size) continue;
+        if (prev && prev.mtimeMs === entry.mtimeMs && prev.size === entry.size) continue;
         const parsed = this.host.external.preview(entry.source, entry.id);
         if (!parsed) {
           this.removeSessionDocs(entry.source, entry.id);
@@ -513,6 +530,7 @@ export class SearchIndex {
         this.externalState.delete(key);
       }
       this.compactIfNeeded();
+      this.externalSignature = signature;
     } catch (err) {
       console.warn('[tandem] 更新外部会话搜索索引失败:', (err as Error).message);
     } finally {
@@ -530,12 +548,13 @@ export class SearchIndex {
 
   private persist(): void {
     try {
-      const docs: IndexedDoc[] = [];
+      const docs: StoredDoc[] = [];
       for (const doc of this.docs) if (doc) docs.push(doc);
       const data: StoredIndex = {
         version: INDEX_VERSION,
         docs,
         external: Object.fromEntries(this.externalState),
+        externalSignature: this.externalSignature,
       };
       writePrivateFile(this.file, JSON.stringify(data));
     } catch (err) {
