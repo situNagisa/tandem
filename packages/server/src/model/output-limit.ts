@@ -1,34 +1,39 @@
-// 单次输出上限的唯一入口：只来自分组里的设置（完全相同的模型名）、官方模型表里这个模型名的
-// 最大输出，或官方没有公布最大输出时的全局默认值；表里没有这个模型、分组也没设置就是未知
-// （MODEL-17）。显示与发送都调用它（MODEL-19）。
+// 单次输出上限的唯一入口：分组里的设置（完全相同的模型名）→ 官方模型表 → LiteLLM 汇总数据 →
+// 全局默认值（模型在官方或 LiteLLM 任一处有记录时）；都没有就是未知（MODEL-17）。
+// 显示与发送都调用它（MODEL-19）。
 import type { ModelCapabilities } from '@tandem/protocol';
 import { DEFAULT_MAX_OUTPUT_TOKENS } from './defaults.js';
-import { findEntry } from './lookup.js';
+import { findEntry, litellmEntryFor } from './lookup.js';
 
 export { DEFAULT_MAX_OUTPUT_TOKENS };
 
 export interface OutputLimit {
   maxOutputTokens: number;
-  source: 'group' | 'official' | 'default';
+  source: 'group' | 'official' | 'litellm' | 'default';
 }
 
-/** 不含分组设置时生效的上限与来源：官方模型表的值，或官方没有公布时的全局默认值。 */
+/** 不含分组设置时生效的上限与来源。 */
 export interface InheritedOutputLimit {
   maxOutputTokens: number;
-  source: 'official' | 'default';
+  source: 'official' | 'litellm' | 'default';
 }
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
-/** 官方模型表里这个模型名给出的上限与来源（与分组设置无关）；表里没有这个模型时为 undefined。 */
+/** 官方模型表与 LiteLLM 里这个模型名给出的上限与来源（与分组设置无关）。 */
 export function inheritedOutputLimitFor(model: string): InheritedOutputLimit | undefined {
-  const entry = findEntry(model);
-  if (!entry) return undefined;
-  const official = entry.entry.maxOutputTokens;
-  if (isPositiveInteger(official)) return { maxOutputTokens: official, source: 'official' };
-  return { maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS, source: 'default' };
+  const official = findEntry(model);
+  if (isPositiveInteger(official?.entry.maxOutputTokens)) {
+    return { maxOutputTokens: official.entry.maxOutputTokens, source: 'official' };
+  }
+  const litellm = litellmEntryFor(model);
+  if (isPositiveInteger(litellm?.maxOutputTokens)) {
+    return { maxOutputTokens: litellm.maxOutputTokens, source: 'litellm' };
+  }
+  if (official || litellm) return { maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS, source: 'default' };
+  return undefined;
 }
 
 /** 模型能力按模型名合并后的覆盖（effectiveProfile 的结果）与模型名 → 单次输出上限。 */

@@ -1,14 +1,19 @@
 #!/usr/bin/env node
 /**
- * 生成官方模型表的内置快照 packages/server/src/model/seed.generated.ts。
+ * 生成内置快照。
  *
- * 用刷新所用的同一套代码（model/refresh.ts 的 fetchVendorModels）逐条抓取厂商官方页面、解析、
- * 按模型名合并；抓取成功的厂商，快照里的模型就是各条规则合并后的结果。抓取或解析失败的厂商
- * 保留快照里的数据与日期，脚本以非零退出并列出原因；不手填任何数字。
+ * 官方模型表 packages/server/src/model/seed.generated.ts：用刷新所用的同一套代码
+ * （model/refresh.ts 的 fetchVendorModels）逐条抓取厂商官方页面、解析、按模型名合并；抓取成功的
+ * 厂商，快照里的模型就是各条规则合并后的结果。抓取或解析失败的厂商保留快照里的数据与日期，
+ * 脚本以非零退出并列出原因；不手填任何数字。
+ *
+ * LiteLLM 汇总数据 packages/server/src/model/litellm.generated.ts（--litellm）：抓取同一份地址，
+ * 用 model/litellm-parse.ts 的 parseLitellm 过滤，写出 LITELLM_SNAPSHOT。
  *
  * 用法：
  *   node scripts/model-table-snapshot.mjs                # 全部厂商
  *   node scripts/model-table-snapshot.mjs --vendor glm   # 只刷新一个厂商
+ *   node scripts/model-table-snapshot.mjs --litellm      # 只抓 LiteLLM 汇总数据
  */
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -26,20 +31,70 @@ if (!process.env.TANDEM_SNAPSHOT_TSX) {
   process.exit(result.status ?? 1)
 }
 
-// 抓厂商官方页面走工作站同一套代理设置（环境变量 HTTP_PROXY / HTTPS_PROXY / NO_PROXY）。
+// 抓取走工作站同一套代理设置（环境变量 HTTP_PROXY / HTTPS_PROXY / NO_PROXY）。
 const { configureProxy } = await import(path.join(ROOT, 'packages/server/src/net/proxy.ts'))
 configureProxy()
+
+const { writeFileSync } = await import('node:fs')
+
+const argv = process.argv.slice(2)
+
+// 只抓 LiteLLM：先于 model/index.ts 载入解析模块，首次生成快照时不会因缺少 litellm.generated.ts 失败。
+if (argv.includes('--litellm')) {
+  const { LITELLM_URL, parseLitellm } = await import(
+    path.join(ROOT, 'packages/server/src/model/litellm-parse.ts')
+  )
+  let res
+  try {
+    res = await fetch(LITELLM_URL, {
+      headers: { 'user-agent': 'tandem-price-refresh/1.0 (+https://localhost)', accept: 'application/json' },
+      signal: AbortSignal.timeout(60_000),
+    })
+  } catch (err) {
+    console.error(`抓取 ${LITELLM_URL} 失败：${err.message}`)
+    process.exit(1)
+  }
+  if (!res.ok) {
+    console.error(`抓取 ${LITELLM_URL} 失败：HTTP ${res.status}`)
+    process.exit(1)
+  }
+  let raw
+  try {
+    raw = await res.json()
+  } catch (err) {
+    console.error(`解析 ${LITELLM_URL} 失败：不是合法 JSON（${err.message}）`)
+    process.exit(1)
+  }
+  const entries = parseLitellm(raw)
+  if (!entries.length) {
+    console.error('LiteLLM 解析结果为空，未写入快照')
+    process.exit(1)
+  }
+  const table = { url: LITELLM_URL, fetchedAt: new Date().toISOString(), entries }
+  const file = path.join(ROOT, 'packages/server/src/model/litellm.generated.ts')
+  const body = [
+    '// LiteLLM 汇总数据的内置快照：由 scripts/model-table-snapshot.mjs --litellm 抓取并解析生成。',
+    '// 只用自有渠道的对话模型条目；字段含义见 model/litellm-parse.ts（MODEL-33）。',
+    "import type { LitellmTable } from '@tandem/protocol';",
+    '',
+    '/** 安装包自带的一份：工作站没有本地副本时用它（MODEL-36）。 */',
+    `export const LITELLM_SNAPSHOT: LitellmTable = ${JSON.stringify(table, null, 2)};`,
+    '',
+  ].join('\n')
+  writeFileSync(file, body, 'utf8')
+  console.log(`LiteLLM：${entries.length} 条（${LITELLM_URL}，${table.fetchedAt}）`)
+  console.log(`已写入 ${path.relative(ROOT, file)}（${Buffer.byteLength(body)} 字节）`)
+  process.exit(0)
+}
 
 const { fetchVendorModels, defaultVendors } = await import(
   path.join(ROOT, 'packages/server/src/model/index.ts')
 )
-const { writeFileSync } = await import('node:fs')
 
-const argv = process.argv.slice(2)
 const onlyIndex = argv.indexOf('--vendor')
 const only = onlyIndex >= 0 ? argv[onlyIndex + 1] : undefined
 if (onlyIndex >= 0 && !only) {
-  console.error('用法：node scripts/model-table-snapshot.mjs [--vendor <id>]')
+  console.error('用法：node scripts/model-table-snapshot.mjs [--vendor <id>] [--litellm]')
   process.exit(2)
 }
 

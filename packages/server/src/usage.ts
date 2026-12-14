@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import type { ProviderKind, Usage, UsageStatsRow } from '@tandem/protocol';
 import type { StoredProfile } from './types.js';
-import { modelNameVariants, normalizeModel, officialPriceFor, type Price, type PriceRates } from './model/index.js';
+import { modelNameVariants, normalizeModel, priceFor, type Price, type PriceRates } from './model/index.js';
 
 export type { Price, PriceRates };
 
@@ -41,7 +41,7 @@ export function resolvePriceForModel(
   );
   if (customKey) return { price: { ...overrides[customKey]! }, source: 'custom' };
 
-  const builtin = officialPriceFor(model);
+  const builtin = priceFor(model);
   if (!builtin) return undefined;
   const groupMultiplier = multiplierOf(profile?.groupMultiplier);
   if (groupMultiplier === 1) return { price: { ...builtin.price }, source: 'builtin' };

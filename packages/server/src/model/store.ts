@@ -1,10 +1,12 @@
 // 官方模型表的读写：模块内保存当前表，读写工作站数据目录下的 model-prices.json；
 // 文件缺失、读不出来或格式版本不符时，原文件改名保留并按内置快照重建（MODEL-21）。
+// 载入时同时载入 LiteLLM 汇总数据的副本（MODEL-36）。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type { ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
 import { DEFAULT_MAX_OUTPUT_TOKENS } from './defaults.js';
+import { loadLitellm } from './litellm.js';
 import { mergeVendorModels } from './merge.js';
 import { normalizeEntry, normalizeVendor } from './normalize.js';
 import { isValidModelName } from './model-name.js';
@@ -34,6 +36,7 @@ export function currentTable(): ModelPriceTable {
 /** 读价格表；文件不存在时用内置快照建立，读不出来或版本不符时改名保留后重建。 */
 export function loadModelPrices(home: string): void {
   currentHome = home;
+  loadLitellm(home);
   const file = priceFileFor(home);
   let notice: string | undefined;
   if (existsSync(file)) {

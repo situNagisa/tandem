@@ -13,7 +13,7 @@ import {
   inheritedOutputLimitFor,
   NARROW_CONTEXT_WINDOW,
   officialEffortsFor,
-  officialPriceFor,
+  priceFor,
   outputLimitFor,
 } from '../model/index.js';
 
@@ -285,7 +285,7 @@ export function applyModelCapabilities(
     info.contextWindowSource = contextWindow.source;
     // 来源值超过 200K 才能选只用 200K；有分段价时带上阈值（MODEL-26）。
     if (contextWindow.contextWindow > NARROW_CONTEXT_WINDOW) {
-      const threshold = officialPriceFor(info.id)?.price.longPrompt?.threshold;
+      const threshold = priceFor(info.id)?.price.longPrompt?.threshold;
       info.longContext = threshold !== undefined ? { threshold } : {};
     } else delete info.longContext;
   } else {
