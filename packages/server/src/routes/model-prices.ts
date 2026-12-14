@@ -1,7 +1,9 @@
-// 设置 →「模型价格」：官方模型表按厂商列出、配置来源与解析规则、一键刷新（先预览差异再写入）。
+// 设置 →「模型价格」：官方模型表按厂商列出、配置来源与解析规则、一键刷新（先预览差异再写入），
+// 以及某个厂商在 LiteLLM 汇总数据里的条目（MODEL-37）。
 import type { FastifyInstance } from 'fastify';
 import {
   applyVendorPrices,
+  litellmVendorView,
   modelPriceTable,
   refreshVendorPrices,
   updateVendorConfig,
@@ -10,6 +12,18 @@ import { bad, str, type RouteDeps } from './common.js';
 
 export function registerModelPriceRoutes(app: FastifyInstance, _deps: RouteDeps): void {
   app.get('/api/model-prices', async () => modelPriceTable());
+
+  app.get('/api/model-prices/litellm', async (req, reply) => {
+    const query = (req.query ?? {}) as { vendorId?: unknown };
+    const vendorId = str(query.vendorId);
+    if (!vendorId) return bad(reply, '缺少 vendorId');
+    try {
+      return litellmVendorView(vendorId);
+    } catch (err) {
+      if ((err as Error).message === '厂商不存在') return bad(reply, '厂商不存在', 404);
+      throw err;
+    }
+  });
 
   app.put('/api/model-prices/vendors/:id', async (req, reply) => {
     const id = (req.params as { id?: string }).id ?? '';

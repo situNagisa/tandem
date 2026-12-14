@@ -296,7 +296,7 @@ export function listModels(host: Host, input: ListModelsInput): Promise<ListMode
   return fetchModelList(input, profile);
 }
 
-/** 菜单参考单价：账号覆盖优先，其次内置表；每百万 token 美元。 */
+/** 菜单参考单价：分组自定义单价 → 官方模型表 → LiteLLM；每百万 token 美元。 */
 export function modelPrices(host: Host, profileId: string,
     groupId?: string): Record<string, ModelPriceInfo> {
   const profile = host.profileFor(profileId, groupId);
@@ -310,10 +310,10 @@ export function modelPrices(host: Host, profileId: string,
       out[model] = {
         ...priceInfoFor(resolved.price),
         source: resolved.source,
-        ...(group !== 1 && resolved.official
+        ...(group !== 1 && resolved.base
           ? {
-              baseInput: resolved.official.input,
-              baseOutput: resolved.official.output,
+              baseInput: resolved.base.input,
+              baseOutput: resolved.base.output,
               groupMultiplier: group,
             }
           : {}),
@@ -430,7 +430,7 @@ export function sessionUsageBreakdown(host: Host, rec: SessionRecord): SessionUs
     prices[row.model] = {
       ...priceInfoFor(resolved.price),
       source: resolved.source,
-      ...(resolved.official ? { baseInput: resolved.official.input, baseOutput: resolved.official.output } : {}),
+      ...(resolved.base ? { baseInput: resolved.base.input, baseOutput: resolved.base.output } : {}),
       ...(resolved.groupMultiplier ? { groupMultiplier: resolved.groupMultiplier } : {}),
     };
   }

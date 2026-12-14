@@ -1,5 +1,6 @@
 // 模型能力推断：思考强度按 分组覆盖 > 官方模型表 > provider 字段 > 内置表 取（MODEL-27）。
-// 思考强度的档位、厂商叫法与请求参数映射都集中在能力表里；上下文长度与单次输出上限只由 model/ 的入口解析（MODEL-17/23）。
+// 思考强度的档位、厂商叫法与请求参数映射都集中在能力表里；上下文长度与单次输出上限只由 model/ 的入口解析，
+// 来源依次是分组设置、官方模型表、LiteLLM（MODEL-17/23/34）。
 import type {
   ModelCapabilities,
   ModelInfo,
@@ -257,8 +258,8 @@ function officialCapabilities(kind: ProviderKind, model: string): ModelCapabilit
 /**
  * 把能力写进 ModelInfo：思考档位按 分组覆盖 > 官方模型表 > provider 字段 > 内置表（MODEL-27）。
  * 官方档位不带 effortLabels；efforts 为空数组表示明确不支持思考，缺省表示未知。
- * 单次输出上限与上下文长度只来自分组设置或官方模型表（输出上限还有官方没有公布时的全局默认值），
- * 与思考档位无关（MODEL-17/20/23）。
+ * 单次输出上限与上下文长度只来自分组设置、官方模型表或 LiteLLM（输出上限还有两处都没有公布时的全局默认值），
+ * 与思考档位无关（MODEL-17/20/23/34）。
  */
 export function applyModelCapabilities(
   info: ModelInfo,
@@ -278,12 +279,12 @@ export function applyModelCapabilities(
   if (defaultEffort !== undefined) info.defaultEffort = defaultEffort;
   const effortNote = override?.effortNote ?? provider?.effortNote ?? builtin.effortNote;
   if (effortNote !== undefined) info.effortNote = effortNote;
-  // 上下文长度：分组设置（完全相同的模型名）> 官方模型表；两处都没有时不返回，界面显示「未知」（MODEL-23）。
+  // 上下文长度：分组设置（完全相同的模型名）> 官方模型表 > LiteLLM；都没有时不返回，界面显示「未知」（MODEL-23）。
   const contextWindow = contextWindowFor(info.id, overrides);
   if (contextWindow) {
     info.contextWindow = contextWindow.contextWindow;
     info.contextWindowSource = contextWindow.source;
-    // 来源值超过 200K 才能选只用 200K；有分段价时带上阈值（MODEL-26）。
+    // 来源值超过 200K 才能选只用 200K；有分段价（官方或 LiteLLM）时带上阈值（MODEL-26）。
     if (contextWindow.contextWindow > NARROW_CONTEXT_WINDOW) {
       const threshold = priceFor(info.id)?.price.longPrompt?.threshold;
       info.longContext = threshold !== undefined ? { threshold } : {};
@@ -301,7 +302,7 @@ export function applyModelCapabilities(
     delete info.inheritedContextWindow;
     delete info.inheritedContextWindowSource;
   }
-  // 单次输出上限：分组设置 > 官方模型表 > 全局默认值；表里没有这个模型、分组也没设置就不返回（MODEL-17/19）。
+  // 单次输出上限：分组设置 > 官方模型表 > LiteLLM > 全局默认值；官方与 LiteLLM 里都没有这个模型、分组也没设置就不返回（MODEL-17/19）。
   const limit = outputLimitFor(info.id, overrides);
   if (limit) {
     info.maxOutputTokens = limit.maxOutputTokens;
@@ -310,7 +311,7 @@ export function applyModelCapabilities(
     delete info.maxOutputTokens;
     delete info.maxOutputTokensSource;
   }
-  // 继承值：不含分组设置时生效的上限与来源（分组编辑的占位符用它）；表里没有这个模型时不返回（MODEL-19）。
+  // 继承值：不含分组设置时生效的上限与来源（分组编辑的占位符用它）；官方与 LiteLLM 里都没有这个模型时不返回（MODEL-19）。
   const inherited = inheritedOutputLimitFor(info.id);
   if (inherited) {
     info.inheritedMaxOutputTokens = inherited.maxOutputTokens;

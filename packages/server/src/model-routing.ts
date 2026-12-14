@@ -280,15 +280,22 @@ export function pickRoute(input: {
   const baseTier = TIERS[baseIndex]!;
   const metaEligible = input.metas.filter((meta) => {
     if (!meta.available || meta.budgetBlocked) return false;
-    // 上下文长度未知的候选不能发请求（MODEL-23），不参与选择。
+    // 上下文长度或单价未知的候选不能发请求（MODEL-23/35），不参与选择。
     if (meta.contextWindow === undefined) return false;
+    if (meta.price === undefined) return false;
     if (signals.contextTokens > 0 && signals.contextTokens > meta.contextWindow * 0.9) return false;
     return true;
   });
   const selected = nearestTier(metaEligible, targetIndex, preference);
   if (!selected.meta || !selected.tier) return undefined;
-  const unknownContext = input.metas
-    .filter((meta) => meta.available && !meta.budgetBlocked && meta.contextWindow === undefined)
+  // 上下文长度或单价未知的候选不参与选择；决策说明里列出它们的型号（MODEL-23/35）。
+  const unknownLimits = input.metas
+    .filter(
+      (meta) =>
+        meta.available &&
+        !meta.budgetBlocked &&
+        (meta.contextWindow === undefined || meta.price === undefined),
+    )
     .map((meta) => meta.candidate.model);
   if (state?.lastTrigger === 'failure') scores.escalated = true;
   if (state?.lastTrigger === 'simple-success') scores.downgraded = true;
@@ -298,8 +305,8 @@ export function pickRoute(input: {
     ...(selected.meta.candidate.groupId ? { groupId: selected.meta.candidate.groupId } : {}),
     model: selected.meta.candidate.model,
     tier: selected.tier,
-    reason: unknownContext.length
-      ? `${reason}；上下文长度未知，未参与：${unknownContext.join('、')}`
+    reason: unknownLimits.length
+      ? `${reason}；上下文长度或单价未知，未参与：${unknownLimits.join('、')}`
       : reason,
     scores,
     at: Date.now(),
@@ -520,8 +527,9 @@ function metaForAssignment(
 
 function usableMeta(meta: RouteCandidateMeta | undefined, contextTokens: number): RouteCandidateMeta | undefined {
   if (!meta || !meta.available || meta.budgetBlocked) return undefined;
-  // 上下文长度未知的候选不能发请求（MODEL-23），不参与分工分配。
+  // 上下文长度或单价未知的候选不能发请求（MODEL-23/35），不参与分工分配。
   if (meta.contextWindow === undefined) return undefined;
+  if (meta.price === undefined) return undefined;
   if (contextTokens > 0 && contextTokens > meta.contextWindow * 0.9) return undefined;
   return meta;
 }

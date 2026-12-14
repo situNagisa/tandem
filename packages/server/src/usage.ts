@@ -1,25 +1,25 @@
 // 用量统计：每轮模型调用后按 day/host/profile/model 累加到 ~/.tandem/usage.json。
-// 单价只有两个来源：分组自定义单价，或价格表里的官方价（唯一实现在 model/）；
-// 未收录的型号视为未知单价。倍率只属于分组。
+// 单价有三个来源：分组自定义单价、官方模型表、第三方汇总数据 LiteLLM（取法与按字段合并的唯一实现在 model/）；
+// 三处都没有的型号视为未知单价。倍率只属于分组。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ProviderKind, Usage, UsageStatsRow } from '@tandem/protocol';
 import type { StoredProfile } from './types.js';
-import { modelNameVariants, normalizeModel, priceFor, type Price, type PriceRates } from './model/index.js';
+import { priceFor, type Price, type PriceRates } from './model/index.js';
 
 export type { Price, PriceRates };
 
 /**
- * 取模型单价：分组自定义单价（同名或日期/latest 后缀）→ 官方价格表。
- * 返回 undefined 表示未收录官方价，仍统计 token，花费显示为「未知单价」。
+ * 取模型单价：分组自定义单价 → 官方模型表 → LiteLLM（查找与按字段合并都在 model/lookup.ts）。
+ * 返回 undefined 表示三处都没有这个型号的输入与输出单价，仍统计 token，花费显示为「未知单价」。
  */
 export interface ResolvedPrice {
-  /** 实际生效单价（官方价已乘分组倍率；自定义单价原样使用）。 */
+  /** 实际生效单价（官方与 LiteLLM 的单价已乘分组倍率；自定义单价原样使用）。 */
   price: Price;
-  /** 分组自定义单价（custom）或价格表官方价（builtin）。 */
-  source: 'custom' | 'builtin';
-  /** 官方价（未乘倍率），仅在分组倍率不为 1 时返回，供界面展示说明。 */
-  official?: PriceRates;
+  /** 分组自定义单价（custom）、官方模型表（builtin）或第三方汇总数据（litellm）。 */
+  source: 'custom' | 'builtin' | 'litellm';
+  /** 未乘倍率的单价，仅在分组倍率不为 1 时返回，供界面展示说明。 */
+  base?: PriceRates;
   /** 实际生效的分组倍率；为 1 时不返回。 */
   groupMultiplier?: number;
 }
@@ -27,28 +27,22 @@ export interface ResolvedPrice {
 /**
  * 取模型的实际单价：
  * - 分组自定义 `price` 优先，覆盖后不再乘倍率；
- * - 否则官方价格表 × 分组倍率（缺省 1）；倍率只属于分组（MODEL-3）。
+ * - 否则官方模型表或 LiteLLM 的单价 × 分组倍率（缺省 1）；倍率只属于分组（MODEL-3）。
  */
 export function resolvePriceForModel(
   profile: StoredProfile | undefined,
   model: string,
 ): ResolvedPrice | undefined {
-  const variants = modelNameVariants(model);
-  if (!variants.length) return undefined;
-  const overrides = profile?.price ?? {};
-  const customKey = Object.keys(overrides).find((key) =>
-    variants.includes(normalizeModel(key)),
-  );
-  if (customKey) return { price: { ...overrides[customKey]! }, source: 'custom' };
-
-  const builtin = priceFor(model);
-  if (!builtin) return undefined;
+  const hit = priceFor(model, profile?.price);
+  if (!hit) return undefined;
+  if (hit.source === 'custom') return { price: { ...hit.price }, source: 'custom' };
+  const source = hit.source === 'official' ? 'builtin' : 'litellm';
   const groupMultiplier = multiplierOf(profile?.groupMultiplier);
-  if (groupMultiplier === 1) return { price: { ...builtin.price }, source: 'builtin' };
+  if (groupMultiplier === 1) return { price: { ...hit.price }, source };
   return {
-    price: scalePrice(builtin.price, groupMultiplier),
-    source: 'builtin',
-    official: { ...builtin.price },
+    price: scalePrice(hit.price, groupMultiplier),
+    source,
+    base: { ...hit.price },
     groupMultiplier,
   };
 }
