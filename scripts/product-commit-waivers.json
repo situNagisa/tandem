@@ -1,6 +1,7 @@
 {
   "description": "提交规则检查的已知违规豁免。历史提交不改写（不 force push），在此逐条登记提交号与原因。只用于已发生、且经协调者确认的情况；实现者不得自行添加。",
   "waivers": {
+    "96f1fda": "协调者裁决：刷新时拉 LiteLLM 的职责从 refreshVendorPrices 挪到刷新路由（这个函数不再访问第三方地址，现有模型表测试不再卡在真实抓取上）；验收测试作者写的 [MODEL-36] 前两条用例相应改为经 HTTP 路由断言，行为断言不变。",
     "90c9f53": "协调者裁决：MODEL-35 生效后单价未知不能发送；lines.acceptance 的夹具型号改由自备的官方表条目给单价（单次输出上限与上下文长度仍由显式设置决定，断言未动）。",
     "47628c8": "规格 MODEL-1/2/23/24 经产品所有者确认后变更（单价、最大输出、上下文长度在官方之后落到 LiteLLM；协议把 officialContextWindow 换成 inheritedContextWindow、ResolvedPrice.official 改名 base）：验收测试作者据此更新 context-length.acceptance、model-map.acceptance、model-pricing.acceptance、output-limit.acceptance 的头部注释与回归 [MODEL-24]，并新建 third-party-model-data.acceptance；协调者核对。",
     "0e7f1c4": "协调者裁决：MODEL-35 生效后表外型号没有单价不能发送，context-length.acceptance 的 [MODEL-25] 两处夹具给分组补自定义单价（断言未动）；能力测试里对旧字段的回退删除。",
