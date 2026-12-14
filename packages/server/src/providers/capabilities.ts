@@ -9,9 +9,9 @@ import type {
 import {
   contextWindowFor,
   effortProtocolFor,
+  inheritedContextWindowFor,
   inheritedOutputLimitFor,
   NARROW_CONTEXT_WINDOW,
-  officialContextWindowFor,
   officialEffortsFor,
   officialPriceFor,
   outputLimitFor,
@@ -293,9 +293,14 @@ export function applyModelCapabilities(
     delete info.contextWindowSource;
     delete info.longContext;
   }
-  const officialContext = officialContextWindowFor(info.id);
-  if (officialContext !== undefined) info.officialContextWindow = officialContext;
-  else delete info.officialContextWindow;
+  const inheritedContext = inheritedContextWindowFor(info.id);
+  if (inheritedContext) {
+    info.inheritedContextWindow = inheritedContext.contextWindow;
+    info.inheritedContextWindowSource = inheritedContext.source;
+  } else {
+    delete info.inheritedContextWindow;
+    delete info.inheritedContextWindowSource;
+  }
   // 单次输出上限：分组设置 > 官方模型表 > 全局默认值；表里没有这个模型、分组也没设置就不返回（MODEL-17/19）。
   const limit = outputLimitFor(info.id, overrides);
   if (limit) {

@@ -77,7 +77,7 @@ export function useContextBreakdown() {
   }, [profiles, profileId, groupId])
   const [outputLimit, setOutputLimit] = useState<ModelOutputLimit | undefined>(undefined)
   const [contextLimit, setContextLimit] = useState<
-    { contextWindow: number; source: 'group' | 'official' } | undefined
+    { contextWindow: number; source: 'group' | 'official' | 'litellm' } | undefined
   >(undefined)
   // 能力接口返回（成功或失败）之前不把「没有上下文长度」当成未知：右栏上下文卡据此决定是否显示。
   const [limitsSettled, setLimitsSettled] = useState(false)

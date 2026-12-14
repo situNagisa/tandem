@@ -11,8 +11,8 @@ export interface ModelPriceInfo {
   cacheWrite?: number;
   /** 缓存写（1 小时 TTL），仅官方表逐型号收录时下发。 */
   cacheWrite1h?: number;
-  /** 价格来源：分组自定义单价，或内置官方价（菜单显示「参考价」）。 */
-  source?: 'custom' | 'builtin';
+  /** 价格来源：分组自定义单价、官方模型表（菜单显示「参考价」），或第三方汇总数据 LiteLLM。 */
+  source?: 'custom' | 'builtin' | 'litellm';
   /** 官方价（未乘倍率），仅在倍率不为 1 时下发，用于 tooltip 说明。 */
   officialInput?: number;
   officialOutput?: number;
@@ -225,6 +225,8 @@ export interface ModelPricePreview {
   /** 解析出的完整模型列表，确认时原样写回。 */
   models: ModelPriceEntry[];
   skipped: ModelPriceSkippedRow[];
+  /** 这次刷新用的 LiteLLM 数据（MODEL-36）；error 存在表示这次没拉到，沿用了已有副本。 */
+  litellm?: { url: string; fetchedAt: string; error?: string };
 }
 
 // GET /api/models/prices?profileId=&groupId= -> { prices: Record<model, ModelPriceInfo> }
@@ -235,3 +237,46 @@ export interface ModelPricePreview {
 // POST /api/sessions/:id/handoff { action: 'continue' | 'switch' | 'wait' | 'pause' } -> SessionSummary
 //        额度将尽时选择继续方式：继续使用当前分组（到真正耗尽为止，本会话同类提醒只提示、不拦截）/ 切换备用分组 /
 //        等待重置后自动继续 / 暂停。
+
+/** LiteLLM 汇总数据里的一条（MODEL-33）：只保留厂商自有渠道的对话模型条目。 */
+export interface LitellmEntry {
+  /** LiteLLM 文件里的键，如 `zai/glm-4.6`、`claude-sonnet-4-5`。 */
+  key: string;
+  /** 渠道（LiteLLM 的 litellm_provider）。 */
+  provider: string;
+  /** 输入单价（美元每百万 token）；与 output 成对出现，只有一半时两者都没有。 */
+  input?: number;
+  /** 输出单价（美元每百万 token）。 */
+  output?: number;
+  /** 缓存读单价。 */
+  cacheRead?: number;
+  /** 缓存写单价（5 分钟 TTL）。 */
+  cacheWrite5m?: number;
+  /** 分段价：单次请求提示 token 超过 threshold 时整条按 rates 计。 */
+  longPrompt?: { threshold: number; rates: UnitPrice };
+  /** 上下文长度（LiteLLM 的 max_input_tokens）。 */
+  contextWindow?: number;
+  /** 单次最大输出（LiteLLM 的 max_output_tokens）。 */
+  maxOutputTokens?: number;
+  /** 条目引用的来源链接。 */
+  source?: string;
+}
+
+/** 工作站里的 LiteLLM 副本（数据目录下的 model-prices-litellm.json）。 */
+export interface LitellmTable {
+  /** 取数地址。 */
+  url: string;
+  /** 取数时间（ISO 8601）。 */
+  fetchedAt: string;
+  entries: LitellmEntry[];
+}
+
+/** 「模型价格」页用：某个厂商在 LiteLLM 里的数据（GET /api/model-prices/litellm?vendorId=）。 */
+export interface LitellmVendorView {
+  url: string;
+  fetchedAt: string;
+  /** 官方模型表里这个厂商的每个型号查到的条目；查不到的不出现。 */
+  matches: Record<string, LitellmEntry>;
+  /** 这个厂商只在 LiteLLM 里有的型号（官方模型表里没有）。 */
+  others: LitellmEntry[];
+}

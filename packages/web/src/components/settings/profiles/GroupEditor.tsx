@@ -249,7 +249,7 @@ export function GroupEditor({
         if (!row) continue
         const [name, info] = row
         if (info.inheritedMaxOutputTokens !== undefined) limits[name] = info.inheritedMaxOutputTokens
-        if (info.officialContextWindow !== undefined) contexts[name] = info.officialContextWindow
+        if (info.inheritedContextWindow !== undefined) contexts[name] = info.inheritedContextWindow
       }
       setInheritedLimits(limits)
       setOfficialContexts(contexts)

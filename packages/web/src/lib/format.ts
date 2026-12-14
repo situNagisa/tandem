@@ -18,10 +18,11 @@ export function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(2)}m`
 }
 
-/** 能力来源的界面文字：分组里的设置、官方模型表，或官方没有公布时的全局默认值（MODEL-19/23）。 */
-export function limitSourceLabel(source: 'group' | 'official' | 'default'): string {
+/** 能力来源的界面文字：分组里的设置、官方模型表、LiteLLM，或两处都没有公布时的全局默认值（MODEL-19/23/37）。 */
+export function limitSourceLabel(source: 'group' | 'official' | 'litellm' | 'default'): string {
   if (source === 'group') return '分组'
   if (source === 'official') return '官方'
+  if (source === 'litellm') return 'LiteLLM'
   return '默认'
 }
 

@@ -91,7 +91,7 @@ export function useComposerModelControls({
     Partial<Record<ReasoningEffort, string>> | undefined
   >(undefined)
   const [modelContextWindow, setModelContextWindow] = useState<number | undefined>(undefined)
-  const [modelContextWindowSource, setModelContextWindowSource] = useState<'group' | 'official' | undefined>(undefined)
+  const [modelContextWindowSource, setModelContextWindowSource] = useState<'group' | 'official' | 'litellm' | undefined>(undefined)
   const [modelDefaultEffort, setModelDefaultEffort] = useState<ReasoningEffort | undefined>(undefined)
   const [modelEffortNote, setModelEffortNote] = useState<string | undefined>(undefined)
   const [modelLongContext, setModelLongContext] = useState<LongContextChoice | undefined>(undefined)

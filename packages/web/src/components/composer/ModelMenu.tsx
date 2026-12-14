@@ -69,7 +69,7 @@ interface ModelPanelProps {
   longContext?: boolean
   /** 当前模型的上下文长度与来源（MODEL-23）；没有返回时显示「未知」。 */
   contextWindow?: number
-  contextWindowSource?: 'group' | 'official'
+  contextWindowSource?: 'group' | 'official' | 'litellm'
   /** 上下文长度超过 200K 时才有：可以选只用 200K（MODEL-26）。 */
   longContextInfo?: LongContextChoice
   /** 当前模型的单次输出上限与来源（MODEL-19）；没有返回时显示「未知」。 */

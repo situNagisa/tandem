@@ -60,7 +60,7 @@ interface ComposerFooterProps {
   effortNote: string | undefined
   longContext: boolean | undefined
   contextWindow: number | undefined
-  contextWindowSource: 'group' | 'official' | undefined
+  contextWindowSource: 'group' | 'official' | 'litellm' | undefined
   longContextInfo: LongContextChoice | undefined
   outputLimit: ModelOutputLimit | undefined
   profilesLoading: boolean

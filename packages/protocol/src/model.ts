@@ -174,24 +174,26 @@ export interface ListModelsInput { kind: ProviderKind; baseUrl?: string; apiKey?
 
 export interface ModelInfo {
   id: string; displayName?: string;
-  /** 上下文长度；分组没有设置、官方模型表里也没有时不返回。 */
+  /** 上下文长度；分组没有设置、官方模型表与 LiteLLM 里也没有时不返回。 */
   contextWindow?: number;
-  /** 上下文长度的来源：分组里的设置，或官方模型表。 */
-  contextWindowSource?: 'group' | 'official';
-  /** 官方模型表里这个模型名的上下文长度，与分组是否设置无关；表里没有时不返回。 */
-  officialContextWindow?: number;
+  /** 上下文长度的来源：分组里的设置、官方模型表，或 LiteLLM。 */
+  contextWindowSource?: 'group' | 'official' | 'litellm';
+  /** 不含分组设置时这个模型的上下文长度：官方模型表或 LiteLLM 里的值；两处都没有时不返回。 */
+  inheritedContextWindow?: number;
+  /** inheritedContextWindow 的来源。 */
+  inheritedContextWindowSource?: 'official' | 'litellm';
   efforts?: ReasoningEffort[]; // 该模型支持的思考强度档位；缺省表示未知（客户端按 provider 默认显示）；[] 表示不支持思考
   effortLabels?: Partial<Record<ReasoningEffort, string>>; // 各档位的厂商叫法（中文 + 原名）
   defaultEffort?: ReasoningEffort; // 未显式选择时的官方默认档位
   effortNote?: string; // 该协议下的生效说明（如中转是否透传）
   /** 上下文长度超过 200K 时才有：会话可以选只用 200K。 */
   longContext?: LongContextChoice;
-  /** 单次输出上限（思考与回答合计）；分组没有设置、官方模型表里也没有这个模型时不返回。 */
+  /** 单次输出上限（思考与回答合计）；分组没有设置、官方模型表与 LiteLLM 里也没有这个模型时不返回。 */
   maxOutputTokens?: number;
-  /** 输出上限的来源：分组里的设置、官方模型表，或全局默认值（MODEL-17）。 */
-  maxOutputTokensSource?: 'group' | 'official' | 'default';
-  /** 不含分组设置时这个模型的单次输出上限：官方模型表里的值，或官方没有公布时的全局默认值；表里没有这个模型时不返回。 */
+  /** 输出上限的来源：分组里的设置、官方模型表、LiteLLM，或全局默认值（MODEL-17）。 */
+  maxOutputTokensSource?: 'group' | 'official' | 'litellm' | 'default';
+  /** 不含分组设置时这个模型的单次输出上限：官方模型表或 LiteLLM 里的值，或两处都没有公布时的全局默认值；两处都没有这个模型时不返回。 */
   inheritedMaxOutputTokens?: number;
   /** inheritedMaxOutputTokens 的来源。 */
-  inheritedMaxOutputTokensSource?: 'official' | 'default';
+  inheritedMaxOutputTokensSource?: 'official' | 'litellm' | 'default';
 }

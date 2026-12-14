@@ -21,10 +21,11 @@ export {
 export {
   contextWindowFor,
   effectiveContextWindowFor,
-  officialContextWindowFor,
+  inheritedContextWindowFor,
   missingContextWindowMessage,
   NARROW_CONTEXT_WINDOW,
   type ContextWindow,
+  type InheritedContextWindow,
 } from './context-window.js';
 export { refreshVendorPrices, fetchVendorModels } from './refresh.js';
 export type { Price, PriceRates } from './types.js';

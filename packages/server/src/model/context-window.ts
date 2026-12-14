@@ -7,7 +7,13 @@ import { findEntry } from './lookup.js';
 
 export interface ContextWindow {
   contextWindow: number;
-  source: 'group' | 'official';
+  source: 'group' | 'official' | 'litellm';
+}
+
+/** 不含分组设置时生效的上下文长度与来源。 */
+export interface InheritedContextWindow {
+  contextWindow: number;
+  source: 'official' | 'litellm';
 }
 
 /** 会话可以选择只用 200K 的上下文长度门槛（MODEL-26）。 */
@@ -22,17 +28,16 @@ export function contextWindowFor(
   if (typeof group === 'number' && Number.isInteger(group) && group > 0) {
     return { contextWindow: group, source: 'group' };
   }
+  return inheritedContextWindowFor(model);
+}
+
+/** 不含分组设置时生效的上下文长度与来源；官方模型表里没有这个模型时为 undefined。 */
+export function inheritedContextWindowFor(model: string): InheritedContextWindow | undefined {
   const official = findEntry(model)?.entry.contextWindow;
   if (typeof official === 'number' && Number.isInteger(official) && official > 0) {
     return { contextWindow: official, source: 'official' };
   }
   return undefined;
-}
-
-/** 官方模型表里这个模型名的上下文长度（与分组设置无关）；表里没有时为 undefined。 */
-export function officialContextWindowFor(model: string): number | undefined {
-  const official = findEntry(model)?.entry.contextWindow;
-  return typeof official === 'number' && Number.isInteger(official) && official > 0 ? official : undefined;
 }
 
 /**

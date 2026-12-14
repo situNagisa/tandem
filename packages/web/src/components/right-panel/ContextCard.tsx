@@ -26,7 +26,7 @@ function LimitRow({
   attr,
 }: {
   label: string
-  value?: { contextWindow?: number; maxOutputTokens?: number; source: 'group' | 'official' | 'default' }
+  value?: { contextWindow?: number; maxOutputTokens?: number; source: 'group' | 'official' | 'litellm' | 'default' }
   attr?: 'data-output-limit' | 'data-context-limit'
 }) {
   const amount = value?.contextWindow ?? value?.maxOutputTokens
