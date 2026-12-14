@@ -39,12 +39,15 @@ function priceText(price: ModelPriceInfo): string {
     price.cacheWrite !== undefined && price.cacheWrite > 0
       ? ` · 缓存写 $${fmt(price.cacheWrite)}（5m）`
       : ''
-  // 倍率只属于分组（MODEL-3）：只展示官方价与分组倍率，不展示乘出来的单价。
+  // 倍率只属于分组（MODEL-3）：只展示单价与分组倍率，不展示乘出来的单价。
+  const sourceLabel = price.source === 'litellm' ? 'LiteLLM' : '官方'
   const group = price.groupMultiplier ?? 1
   if (price.baseInput !== undefined && group !== 1) {
-    return `官方 $${fmt(price.baseInput)} · 输出 $${fmt(price.baseOutput ?? 0)} / 百万 tok × 分组 ${fmt(group)}`
+    return `${sourceLabel} $${fmt(price.baseInput)} · 输出 $${fmt(price.baseOutput ?? 0)} / 百万 tok × 分组 ${fmt(group)}`
   }
-  const prefix = price.source === 'builtin' ? '参考价 · ' : ''
+  // 官方模型表标「参考价」，LiteLLM 标「LiteLLM 参考价」，分组自定义单价不加前缀。
+  const prefix =
+    price.source === 'litellm' ? 'LiteLLM 参考价 · ' : price.source === 'builtin' ? '参考价 · ' : ''
   return `${prefix}输入 $${fmt(price.input)} · 输出 $${fmt(price.output)} / 百万 tok${cache}${write}`
 }
 
@@ -223,7 +226,7 @@ function useModelPanel({
             : undefined
         const contextText = current
           ? contextWindow !== undefined
-            ? `上下文 ${formatTokens(contextWindow)}（${contextWindowSource === 'group' ? '分组' : '官方'}）`
+            ? `上下文 ${formatTokens(contextWindow)}（${limitSourceLabel(contextWindowSource ?? 'official')}）`
             : '上下文 未知'
           : undefined
         const baseHint = price

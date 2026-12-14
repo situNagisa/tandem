@@ -2,6 +2,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
 import type {
   EffortProtocol,
+  LitellmEntry,
+  LitellmVendorView,
   ModelEffortSpec,
   ModelPriceChange,
   ModelPriceEntry,
@@ -12,8 +14,14 @@ import type {
 } from '@tandem/protocol'
 import { cn } from '../../lib/cn'
 import { api } from '../../lib/api'
-import { formatTokens } from '../../lib/format'
-import { parseRulesText, rulesText } from '../../lib/modelPrices'
+import { formatIsoDate, formatTokens } from '../../lib/format'
+import {
+  parseRulesText,
+  resolveContextWindow,
+  resolveMaxOutput,
+  resolveRate,
+  rulesText,
+} from '../../lib/modelPrices'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
 import { Badge } from '../ui/Badge'
@@ -43,8 +51,8 @@ const RATE_COLUMNS: Array<{ key: RateKey; label: string }> = [
   { key: 'cacheRead', label: '缓存读' },
 ]
 
-/** 输入、输出必有；缓存列在整张表都没有收录时省掉。 */
-function rateColumns(entries: Array<UnitPrice | undefined>) {
+/** 输入、输出必有；缓存列在整张表（官方或 LiteLLM）都没有收录时省掉。 */
+function rateColumns(entries: Array<Partial<UnitPrice> | undefined>) {
   return RATE_COLUMNS.filter(
     (column) =>
       column.key === 'input' ||
@@ -53,12 +61,55 @@ function rateColumns(entries: Array<UnitPrice | undefined>) {
   )
 }
 
+/**
+ * 来自 LiteLLM 的值的标记：悬停显示条目键，点击打开条目引用的来源链接（MODEL-37）。
+ * 没有来源链接时只显示标记与条目键。
+ */
+function LitellmTag({ entry }: { entry: LitellmEntry }) {
+  const tip = `LiteLLM 条目 ${entry.key}${entry.source ? '（点击打开来源）' : ''}`
+  const badge = (
+    <Badge className="ml-1 align-middle font-sans" data-litellm="true">
+      LiteLLM
+    </Badge>
+  )
+  if (!entry.source) {
+    return (
+      <span data-tip={tip} className="inline-flex align-middle">
+        {badge}
+      </span>
+    )
+  }
+  return (
+    <a
+      href={entry.source}
+      target="_blank"
+      rel="noreferrer"
+      data-tip={tip}
+      aria-label={`LiteLLM 条目 ${entry.key} 的来源`}
+      className="inline-flex align-middle"
+    >
+      {badge}
+    </a>
+  )
+}
+
 /** 只给读屏保留的列名，保证单价单元格在表格外被读出时也知道是哪一项。 */
-function RateValue({ label, value, muted }: { label: string; value?: number; muted?: boolean }) {
+function RateValue({
+  label,
+  value,
+  muted,
+  entry,
+}: {
+  label: string
+  value?: number
+  muted?: boolean
+  entry?: LitellmEntry
+}) {
   return (
     <>
       <span className="sr-only">{label} </span>
       <span className={muted ? 'text-muted' : undefined}>{money(value)}</span>
+      {entry ? <LitellmTag entry={entry} /> : null}
     </>
   )
 }
@@ -212,6 +263,9 @@ export function ModelPricesSection() {
   const [vendorError, setVendorError] = useState<Record<string, string>>({})
   const [preview, setPreview] = useState<ModelPricePreview | null>(null)
   const [applying, setApplying] = useState(false)
+  const [litellm, setLitellm] = useState<LitellmVendorView | null>(null)
+  const [litellmFailed, setLitellmFailed] = useState(false)
+  const [litellmReload, setLitellmReload] = useState(0)
 
   useEffect(() => {
     if (!host) return
@@ -236,9 +290,34 @@ export function ModelPricesSection() {
 
   const vendors = useMemo(() => table?.vendors ?? [], [table])
   const vendor = vendors.find((item) => item.id === activeVendorId) ?? vendors[0]
+
+  // 选中厂商的 LiteLLM 数据（MODEL-37）：官方没有的单价、最大输出、上下文长度用它补上。
+  // 刷新时 LiteLLM 副本可能一起更新，用 litellmReload 重新取。
+  useEffect(() => {
+    setLitellm(null)
+    setLitellmFailed(false)
+    if (!host || !vendor?.id) return
+    let alive = true
+    api
+      .litellmPriceVendor(host, vendor.id)
+      .then((value) => {
+        if (alive) setLitellm(value)
+      })
+      .catch(() => {
+        if (alive) setLitellmFailed(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [host?.id, vendor?.id, litellmReload])
+
   const modelColumns = useMemo(
-    () => rateColumns((vendor?.models ?? []).flatMap((entry) => [entry, entry.longPrompt?.rates])),
-    [vendor],
+    () =>
+      rateColumns([
+        ...(vendor?.models ?? []).flatMap((entry) => [entry, entry.longPrompt?.rates]),
+        ...Object.values(litellm?.matches ?? {}),
+      ]),
+    [vendor, litellm],
   )
   const previewColumns = useMemo(
     () =>
@@ -304,7 +383,13 @@ export function ModelPricesSection() {
     setVendorError((prev) => ({ ...prev, [item.id]: '' }))
     try {
       const result = await api.refreshPriceVendor(host, item.id)
-      if (result.preview.changes.length === 0 && unresolvedRows(result.preview).length === 0) {
+      // 刷新同时拉了 LiteLLM 数据（MODEL-36），重新取选中厂商的视图。
+      setLitellmReload((prev) => prev + 1)
+      if (
+        result.preview.changes.length === 0 &&
+        unresolvedRows(result.preview).length === 0 &&
+        !result.preview.litellm?.error
+      ) {
         toast('与当前数据一致，没有需要写入的变更', 'success')
         return
       }
@@ -418,6 +503,27 @@ export function ModelPricesSection() {
             </Button>
           </div>
 
+          {litellm ? (
+            <div
+              className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] text-muted"
+              data-litellm-source
+            >
+              <span>LiteLLM 数据：更新于 {formatIsoDate(litellm.fetchedAt)}</span>
+              <a
+                href={litellm.url}
+                target="_blank"
+                rel="noreferrer"
+                className="min-w-0 truncate text-text-tertiary underline decoration-border underline-offset-2 hover:text-text"
+              >
+                {litellm.url}
+              </a>
+            </div>
+          ) : litellmFailed ? (
+            <p className="mt-1 text-[12px] leading-4 text-muted" data-litellm-unavailable>
+              LiteLLM 数据暂不可用。
+            </p>
+          ) : null}
+
           {editing === vendor.id && (
             <div className="mt-2 rounded-lg border border-border bg-bg/40 p-2.5" data-price-editor>
               <SettingRow label="定价页地址" htmlFor={`price-source-${vendor.id}`} stacked wide>
@@ -488,6 +594,9 @@ export function ModelPricesSection() {
               <tbody>
                 {vendor.models.map((entry) => {
                   const threshold = entry.longPrompt ? `${Math.round(entry.longPrompt.threshold / 1000)}K` : ''
+                  const match = litellm?.matches[entry.model]
+                  const maxOutput = resolveMaxOutput(entry, match)
+                  const context = resolveContextWindow(entry, match)
                   return (
                     <Fragment key={entry.model}>
                       <tr className="border-b border-border/60 last:border-0">
@@ -503,28 +612,37 @@ export function ModelPricesSection() {
                           <EffortsCell efforts={entry.efforts} />
                         </td>
                         <td
-                          {...(entry.maxOutputTokens === undefined
-                            ? { 'data-max-output-default': 'true' }
-                            : {})}
-                          className={rateCellClass(entry.maxOutputTokens === undefined ? 'text-muted' : 'text-text-soft')}
+                          {...(maxOutput.value === undefined ? { 'data-max-output-default': 'true' } : {})}
+                          className={rateCellClass(maxOutput.value === undefined ? 'text-muted' : 'text-text-soft')}
                         >
-                          {entry.maxOutputTokens === undefined ? (
+                          {maxOutput.value === undefined ? (
                             <>
                               {formatTokens(table.defaultMaxOutputTokens)}
                               <Badge className="ml-1 align-middle font-sans">默认</Badge>
                             </>
                           ) : (
-                            tokenText(entry.maxOutputTokens)
+                            <>
+                              {tokenText(maxOutput.value)}
+                              {maxOutput.source === 'litellm' && match ? <LitellmTag entry={match} /> : null}
+                            </>
                           )}
                         </td>
-                        <td className={rateCellClass(entry.contextWindow === undefined ? 'text-muted' : 'text-text-soft')}>
-                          {tokenText(entry.contextWindow)}
+                        <td className={rateCellClass(context.value === undefined ? 'text-muted' : 'text-text-soft')}>
+                          {tokenText(context.value)}
+                          {context.source === 'litellm' && match ? <LitellmTag entry={match} /> : null}
                         </td>
-                        {modelColumns.map((column) => (
-                          <td key={column.key} className={rateCellClass('text-text-soft')}>
-                            <RateValue label={column.label} value={entry[column.key]} />
-                          </td>
-                        ))}
+                        {modelColumns.map((column) => {
+                          const rate = resolveRate(entry, match, column.key)
+                          return (
+                            <td key={column.key} className={rateCellClass('text-text-soft')}>
+                              <RateValue
+                                label={column.label}
+                                value={rate.value}
+                                entry={rate.source === 'litellm' ? match : undefined}
+                              />
+                            </td>
+                          )
+                        })}
                       </tr>
                       {entry.longPrompt ? (
                         <tr className="border-b border-border/60 bg-bg/30 last:border-0">
@@ -545,6 +663,69 @@ export function ModelPricesSection() {
               </tbody>
             </table>
           </div>
+
+          {litellm && litellm.others.length > 0 ? (
+            <details
+              className="mt-2 rounded-lg border border-border bg-bg/30 px-2.5 py-2"
+              data-litellm-others
+            >
+              <summary className="cursor-pointer text-[12px] leading-4 text-text-soft">
+                只在 LiteLLM 里有的型号（{litellm.others.length}）
+              </summary>
+              <div className="mt-1 overflow-x-auto">
+                <table className="w-full min-w-[560px] border-collapse text-[12.5px]">
+                  <thead>
+                    <tr className="border-b border-border text-[12px] text-muted">
+                      <th className="px-2 py-1.5 text-left font-medium">型号</th>
+                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">输入</th>
+                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">输出</th>
+                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
+                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
+                      <th className="px-2 py-1.5 text-left font-medium">条目</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {litellm.others.map((entry) => {
+                      const bareName = entry.key.slice(entry.key.lastIndexOf('/') + 1)
+                      return (
+                        <tr key={entry.key} className="border-b border-border/60 last:border-0">
+                          <td className="px-2 py-1.5">
+                            <span
+                              className="block max-w-[240px] truncate font-mono text-[12.5px] text-text"
+                              data-tip={entry.key}
+                            >
+                              {bareName}
+                            </span>
+                          </td>
+                          <td className={rateCellClass('text-text-soft')}>{money(entry.input)}</td>
+                          <td className={rateCellClass('text-text-soft')}>{money(entry.output)}</td>
+                          <td className={rateCellClass('text-text-soft')}>{tokenText(entry.contextWindow)}</td>
+                          <td className={rateCellClass('text-text-soft')}>{tokenText(entry.maxOutputTokens)}</td>
+                          <td className="px-2 py-1.5">
+                            {entry.source ? (
+                              <a
+                                href={entry.source}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block max-w-[220px] truncate font-mono text-[12px] text-text-tertiary underline decoration-border underline-offset-2 hover:text-text"
+                                data-tip={entry.key}
+                              >
+                                {entry.key}
+                              </a>
+                            ) : (
+                              <span className="block max-w-[220px] truncate font-mono text-[12px] text-muted" data-tip={entry.key}>
+                                {entry.key}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          ) : null}
         </Card>
       ) : null}
 
@@ -574,6 +755,25 @@ export function ModelPricesSection() {
               <span className="flex-1" />
               <span className="whitespace-nowrap">{preview.changes.length} 项变化</span>
             </div>
+            {preview.litellm ? (
+              <div className="rounded-lg border border-border bg-bg/40 p-2.5 text-[12px] leading-4">
+                <p className="text-muted">
+                  LiteLLM 数据：更新于 {formatIsoDate(preview.litellm.fetchedAt)}（{preview.litellm.url}）
+                </p>
+                {preview.litellm.error ? (
+                  <p
+                    className="mt-1 flex items-start gap-1.5 text-warning"
+                    data-litellm-preview-error
+                  >
+                    <TriangleAlert size={12} className="mt-0.5 shrink-0" />
+                    <span>
+                      这次没有拉到 LiteLLM 数据：{preview.litellm.error}；沿用{' '}
+                      {formatIsoDate(preview.litellm.fetchedAt)} 的副本。
+                    </span>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
             {preview.changes.length > 0 ? (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] border-collapse text-[12.5px]">

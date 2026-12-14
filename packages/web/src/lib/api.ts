@@ -69,6 +69,7 @@ import type {
   HostSettings,
   InjectionSnapshot,
   ListModelsInput,
+  LitellmVendorView,
   McpServerConfig,
   McpServerStatus,
   ModelInfo,
@@ -787,6 +788,8 @@ export const api = {
     request<SessionUsageBreakdown>(h, `/api/sessions/${sessionId}/usage`),
 
   priceTable: (h: HostConfig) => request<ModelPriceTable>(h, '/api/model-prices'),
+  litellmPriceVendor: (h: HostConfig, vendorId: string) =>
+    request<LitellmVendorView>(h, `/api/model-prices/litellm${qs({ vendorId })}`),
   savePriceVendor: (h: HostConfig, id: string, input: { source: string; rules: ModelPriceRule[] }) =>
     request<{ vendor: ModelPriceVendor }>(h, `/api/model-prices/vendors/${encodeURIComponent(id)}`, {
       method: 'PUT',

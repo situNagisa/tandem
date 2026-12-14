@@ -26,6 +26,13 @@ export function limitSourceLabel(source: 'group' | 'official' | 'litellm' | 'def
   return '默认'
 }
 
+/** ISO 时间 → 本地日期 YYYY-MM-DD（LiteLLM 副本的取数日期）；读不出来时原样返回。 */
+export function formatIsoDate(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
 export function formatCost(usd?: number): string {
   if (usd === undefined || !Number.isFinite(usd)) return '—'
   // 不足 0.0001 的金额按最小显示单位取整，四舍五入会变成 $0.0000，看起来像没算出来（反馈1601#03）。
