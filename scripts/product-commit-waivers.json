@@ -1,6 +1,8 @@
 {
   "description": "提交规则检查的已知违规豁免。历史提交不改写（不 force push），在此逐条登记提交号与原因。只用于已发生、且经协调者确认的情况；实现者不得自行添加。",
   "waivers": {
+    "47628c8": "规格 MODEL-1/2/23/24 经产品所有者确认后变更（单价、最大输出、上下文长度在官方之后落到 LiteLLM；协议把 officialContextWindow 换成 inheritedContextWindow、ResolvedPrice.official 改名 base）：验收测试作者据此更新 context-length.acceptance、model-map.acceptance、model-pricing.acceptance、output-limit.acceptance 的头部注释与回归 [MODEL-24]，并新建 third-party-model-data.acceptance；协调者核对。",
+    "0e7f1c4": "协调者裁决：MODEL-35 生效后表外型号没有单价不能发送，context-length.acceptance 的 [MODEL-25] 两处夹具给分组补自定义单价（断言未动）；能力测试里对旧字段的回退删除。",
     "2803f75": "协调者 spec 提交误带了另一子代理 git rm 的 toolcard/SubagentStream.tsx；该删除属于反馈1920#02，见 5501c2f。",
     "1eabcb4": "验收测试作者修正自己的用例：[MODEL-11] 末行断言芯片固定为种子模型，与同轮 [MODEL-10]（把会话模型切成 deepseek-chat）互斥，任何实现都无法同时满足；改为按会话当前模型断言，仍保留\"退出设置后不得出现上游 id\"。由协调者确认后提交。",
     "f0324e2": "规格 MODEL-11 经产品所有者确认后变更（拉取后逐行填对应的模型名，取代独立映射表区域），验收测试作者据此改写 [MODEL-11] 及其夹具；由协调者确认后提交。",
