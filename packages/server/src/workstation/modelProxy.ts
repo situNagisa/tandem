@@ -305,6 +305,10 @@ export async function streamAccountModel(
   if (result.ok) return;
   if (result.rethrown && result.last) throw result.last.error;
   if (result.fatal) throw result.fatal.error;
+  // 非 Key 级失败（如上游拒绝了请求体）说明问题不在 Key 或分组上，原样抛上游错误，
+  // 避免主机把它当成 Key 耗尽去走额度交接。
+  const upstreamFailure = result.failures.filter((failure) => classifyKeyFailure(failure.error).kind === 'none').pop();
+  if (upstreamFailure) throw upstreamFailure.error;
   const final = new Error(
     group
       ? groupUnavailableError(group, errors) || '所有 Key 都不可用'
