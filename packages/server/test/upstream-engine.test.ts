@@ -7,8 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { FastifyReply } from 'fastify';
-import type { GatewayLogEntry, Usage, WorkspaceModelProxyEvent } from '@tandem/protocol';
+import type { GatewayLogEntry, Usage, WorkspaceModelProxyEvent, WorkspaceModelProxyInput } from '@tandem/protocol';
 import type { Host } from '../src/host.js';
+import { KeysExhaustedError } from '../src/key-rotation.js';
+import { streamChat } from '../src/providers/index.js';
 import type { StoredProfile, StoredProfileGroup } from '../src/types.js';
 import { UsageStore } from '../src/usage.js';
 import { AccountProfileStore } from '../src/workstation/profiles.js';
@@ -677,6 +679,218 @@ test('工作站代理：所有 Key 都失败时抛出分组不可用', async () 
       /所有 Key 都不可用/,
     );
     assert.equal(usage.rowsFor('acct-1').length, 0);
+  } finally {
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// ---------- 账号级模型账号整条链：主机 streamChat（proxied）→ 工作站 streamAccountModel → 假上游 ----------
+
+function proxiedGroup(
+  home: string,
+  port: number,
+  apiKeys: Array<{ label: string; apiKey: string }>,
+): { profiles: AccountProfileStore; profileId: string; group: StoredProfileGroup } {
+  const profiles = new AccountProfileStore(home);
+  const created = profiles.create('acct-1', {
+    name: '公司中转',
+    kind: 'openai-compatible',
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    apiKey: 'sk-account',
+    models: ['m1'],
+    defaultModel: 'm1',
+    groups: [
+      {
+        name: '默认分组',
+        apiKeys,
+        keyStrategy: 'failover',
+        models: ['m1'],
+        defaultModel: 'm1',
+      },
+    ],
+  });
+  return { profiles, profileId: created.id, group: profiles.get('acct-1', created.id)!.groups![0]! };
+}
+
+/** 整条链跑一次：返回抛出的错误（成功返回 undefined），events 收集工作站发出的事件。 */
+async function runProxiedChain(
+  profiles: AccountProfileStore,
+  usage: WorkstationUsageStore,
+  profileId: string,
+  groupId: string | undefined,
+  events: WorkspaceModelProxyEvent[],
+): Promise<unknown> {
+  const hostProfile: StoredProfile = {
+    id: profileId,
+    name: '账号级（经工作站）',
+    kind: 'openai-compatible',
+    apiKey: '',
+    models: ['m1'],
+    defaultModel: 'm1',
+    createdAt: 1,
+    proxied: true,
+  };
+  return streamChat({
+    profile: hostProfile,
+    ...(groupId ? { groupId } : {}),
+    proxy: {
+      run: (body, emit, signal) =>
+        streamAccountModel(
+          { profiles, usage, accountId: 'acct-1', hostId: 'h1' },
+          { ...body, accountId: 'acct-1' } as unknown as WorkspaceModelProxyInput,
+          (event) => {
+            events.push(event);
+            emit(event);
+          },
+          signal,
+        ),
+    },
+    model: 'm1',
+    system: '',
+    messages: [],
+    tools: [],
+    blocks: [],
+    signal: new AbortController().signal,
+    idleTimeoutSec: 30,
+    maxOutputTokens: 64,
+    onBlockStart: () => {},
+    onText: () => {},
+    onToolInput: () => {},
+  }).then(
+    () => undefined,
+    (err: unknown) => err,
+  );
+}
+
+test('工作站代理整条链：上游 400 原样透出，不报 Key 不可用、不当作 Key 耗尽', async () => {
+  const home = temp();
+  const server = http.createServer((_req, res) => {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end('{"error":{"message":"The request is invalid"}}');
+  });
+  const port = await listen(server);
+  try {
+    const { profiles, profileId, group } = proxiedGroup(home, port, [{ label: '一号', apiKey: 'sk-one' }]);
+    const usage = new WorkstationUsageStore(home);
+    const events: WorkspaceModelProxyEvent[] = [];
+    const err = await runProxiedChain(profiles, usage, profileId, group.id, events);
+    assert.ok(err instanceof Error);
+    assert.equal((err as { status?: unknown }).status, 400);
+    assert.match(err.message, /The request is invalid/);
+    assert.doesNotMatch(err.message, /所有 Key 都不可用|没有可用的 API Key/);
+    assert.equal(err instanceof KeysExhaustedError, false);
+    assert.equal((err as { keysExhausted?: unknown }).keysExhausted, undefined);
+    assert.equal(events.length, 0);
+    const key = profiles.get('acct-1', profileId)!.groups![0]!.keys![0]!;
+    assert.equal(key.disabled, undefined);
+    assert.equal(key.cooldownUntil, undefined);
+    assert.equal(key.lastError, undefined);
+    assert.equal(usage.rowsFor('acct-1').length, 0);
+  } finally {
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('工作站代理整条链：多 Key 里只要有一次非 Key 级失败，就报那次上游错误', async () => {
+  const home = temp();
+  const seen: string[] = [];
+  const server = http.createServer((req, res) => {
+    const auth = req.headers.authorization ?? '';
+    seen.push(auth.replace('Bearer ', ''));
+    if (auth.includes('sk-one')) {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end('{"error":{"message":"The request is invalid"}}');
+      return;
+    }
+    res.writeHead(429, { 'content-type': 'application/json' });
+    res.end('{"error":{"message":"too many requests"}}');
+  });
+  const port = await listen(server);
+  try {
+    const { profiles, profileId, group } = proxiedGroup(home, port, [
+      { label: '一号', apiKey: 'sk-one' },
+      { label: '二号', apiKey: 'sk-two' },
+    ]);
+    const usage = new WorkstationUsageStore(home);
+    const events: WorkspaceModelProxyEvent[] = [];
+    const err = await runProxiedChain(profiles, usage, profileId, group.id, events);
+    assert.deepEqual(seen, ['sk-one', 'sk-two'], '任何错误都换下一个 Key');
+    assert.ok(err instanceof Error);
+    assert.equal((err as { status?: unknown }).status, 400);
+    assert.match(err.message, /The request is invalid/);
+    assert.doesNotMatch(err.message, /所有 Key 都不可用/);
+    assert.equal(err instanceof KeysExhaustedError, false);
+    const keys = profiles.get('acct-1', profileId)!.groups![0]!.keys!;
+    assert.equal(keys[0]?.cooldownUntil, undefined, '400 的 Key 不进冷却');
+    assert.equal(keys[0]?.disabled, undefined);
+    assert.ok((keys[1]?.cooldownUntil ?? 0) > Date.now(), '429 的 Key 进冷却');
+    assert.equal(events.length, 0);
+  } finally {
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('工作站代理整条链：Key 级失败仍报所有 Key 都不可用并当作 Key 耗尽', async () => {
+  const home = temp();
+  const server = http.createServer((_req, res) => {
+    res.writeHead(429, { 'content-type': 'application/json' });
+    res.end('{"error":{"message":"too many requests"}}');
+  });
+  const port = await listen(server);
+  try {
+    const { profiles, profileId, group } = proxiedGroup(home, port, [{ label: '一号', apiKey: 'sk-one' }]);
+    const usage = new WorkstationUsageStore(home);
+    const err = await runProxiedChain(profiles, usage, profileId, group.id, []);
+    assert.ok(err instanceof KeysExhaustedError);
+    assert.match(err.message, /分组「默认分组」的所有 Key 都不可用/);
+  } finally {
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('工作站代理：没有分组时上游 400 原样透出，不报没有可用的 API Key', async () => {
+  const home = temp();
+  const server = http.createServer((_req, res) => {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end('{"error":{"message":"The request is invalid"}}');
+  });
+  const port = await listen(server);
+  try {
+    const profiles = new AccountProfileStore(home);
+    const created = profiles.create('acct-1', {
+      name: '公司中转',
+      kind: 'openai-compatible',
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      apiKey: 'sk-account',
+      models: ['m1'],
+      defaultModel: 'm1',
+    });
+    const usage = new WorkstationUsageStore(home);
+    const err = await streamAccountModel(
+      { profiles, usage, accountId: 'acct-1', hostId: 'h1' },
+      {
+        accountId: 'acct-1',
+        profileId: created.id,
+        model: 'm1',
+        system: '',
+        messages: [],
+        tools: [],
+        maxTokens: 64,
+      },
+      () => undefined,
+      new AbortController().signal,
+    ).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof Error);
+    assert.equal((err as { status?: unknown }).status, 400);
+    assert.match(err.message, /The request is invalid/);
+    assert.doesNotMatch(err.message, /没有可用的 API Key/);
   } finally {
     server.close();
     rmSync(home, { recursive: true, force: true });
