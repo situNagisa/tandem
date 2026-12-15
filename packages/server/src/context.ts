@@ -8,11 +8,10 @@ import type {
   ContextTopItem,
   ContextTurnItem,
   Message,
-  ModelCapabilities,
 } from '@tandem/protocol';
 import { isSystemInjectionText } from '@tandem/protocol';
 import type { ToolDefinition } from './types.js';
-import { effectiveContextWindowFor, missingContextWindowMessage } from './model/index.js';
+import { effectiveContextWindowFor, findEntry, missingContextWindowMessage } from './model/index.js';
 import { subagentListing } from './agent/index.js';
 import { turnsOf } from './conversation/index.js';
 import { estimateMessagesTokens, estimateTokens } from './util/tokens.js';
@@ -45,10 +44,9 @@ export interface EstimateInput {
   messages: Message[];
   cwd: string;
   cacheHitRate?: number;
-  capabilityOverrides?: Record<string, ModelCapabilities>;
   /** 自动压缩触发配置；只用于面板提示，不参与估算。 */
   autoCompact?: { enabled: boolean; threshold: number };
-  /** 会话选了只用 200K 时为 false；缺省或 true 按来源值（MODEL-26）。 */
+  /** 会话选了 200K 时为 false；缺省或 true 按来源值（MODEL-26）。 */
   longContext?: boolean;
   /** 子代理预设（Task 工具说明里的列表）；从系统提示里拆出来单列「自定义 agents」。 */
   agents?: Array<{ name: string; description?: string }>;
@@ -246,12 +244,10 @@ export function estimateBreakdown(input: EstimateInput): ContextBreakdown {
 
   const parts = toParts({ system, tools, mcp, agents, memory, messages, tool_results: toolResults });
   const usedTokens = sumParts(parts);
-  const contextWindow = effectiveContextWindowFor(
-    input.model,
-    input.capabilityOverrides,
-    input.longContext,
-  );
-  if (contextWindow === undefined) throw new Error(missingContextWindowMessage(input.model));
+  const contextWindow = effectiveContextWindowFor(input.model, input.longContext);
+  if (contextWindow === undefined) {
+    throw new Error(missingContextWindowMessage(input.model, findEntry(input.model) !== undefined));
+  }
   return finish(
     parts,
     usedTokens,

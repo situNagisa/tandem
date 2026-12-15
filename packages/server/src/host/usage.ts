@@ -4,7 +4,6 @@ import type {
   InjectionSnapshot,
   InjectionSegment,
   ListModelsInput,
-  ModelCapabilities,
   ModelInfo,
   ModelPriceInfo,
   SessionUsageBreakdown,
@@ -21,6 +20,7 @@ import {
 import { listModels as fetchModelList } from '../providers/index.js';
 import type { ListModelsResult } from '../providers/index.js';
 import { applyModelCapabilities } from '../providers/capabilities.js';
+import { valueRevision } from '../model/index.js';
 import { costOfUsage, priceForModel, priceInfoFor, resolvePriceForModel } from '../usage.js';
 import type { SessionRecord } from '../types.js';
 import type { Host } from '../host.js';
@@ -206,7 +206,6 @@ export function estimateContext(host: Host, rec: SessionRecord): ContextBreakdow
       messages,
       cwd: rec.cwd,
       cacheHitRate: cacheHitRateOf(rec.usage),
-      capabilityOverrides: profile?.modelCapabilities,
       longContext: rec.longContext,
       autoCompact,
       ...(allowTask
@@ -328,9 +327,8 @@ export async function modelCapabilities(host: Host, profileId: string,
     model: string): Promise<ModelInfo | undefined> {
   const profile = host.profileFor(profileId, groupId);
   if (!profile || !model) return undefined;
-  // 覆盖变化时换 key：保存分组后模型菜单与会话信息立刻读到新的输出上限（MODEL-19）。
-  const overrideSig = JSON.stringify(profile.modelCapabilities ?? null);
-  const key = `${profileId}:${groupId ?? ''}:${model}:${overrideSig}`;
+  // 手填值或预设写盘后换 key：模型菜单与会话信息立刻读到新的取值（MODEL-19/27）。
+  const key = `${profileId}:${groupId ?? ''}:${model}:${valueRevision()}`;
   const cached = host.capabilityCache.get(key);
   if (cached && Date.now() - cached.at < 5 * 60_000) return { ...cached.info };
 
@@ -349,18 +347,14 @@ export async function modelCapabilities(host: Host, profileId: string,
   } catch {
     // provider 列表不可用：用内置能力
   }
-  // 覆盖 > 官方模型表 > 列表项已解析的能力 > 内置表（MODEL-27/32）；单次输出上限只由唯一入口给出（MODEL-17），两条路都在这里填。
-  const declared: ModelCapabilities = {};
+  // 官方模型表与手填（预设 / 新增档位 / 默认档）> 上游模型列表声明的（MODEL-27/32）；
+  // 单次输出上限与上下文长度只由唯一入口给出（MODEL-17/23），两条路都在这里填。
+  const declared: import('@tandem/protocol').ModelCapabilities = {};
   if (base.efforts !== undefined) declared.efforts = base.efforts;
   if (base.effortLabels !== undefined) declared.effortLabels = base.effortLabels;
   if (base.defaultEffort !== undefined) declared.defaultEffort = base.defaultEffort;
   if (base.effortNote !== undefined) declared.effortNote = base.effortNote;
-  const info = applyModelCapabilities(
-    base,
-    profile.kind,
-    profile.modelCapabilities,
-    Object.keys(declared).length ? declared : undefined,
-  );
+  const info = applyModelCapabilities(base, profile.kind, Object.keys(declared).length ? declared : undefined);
   host.capabilityCache.set(key, { at: Date.now(), info: { ...info } });
   return info;
 }
@@ -422,11 +416,7 @@ export function sessionUsageBreakdown(host: Host, rec: SessionRecord): SessionUs
     const resolved = resolvePriceForModel(profile, row.model);
     if (!resolved) continue;
     // 该行的 token 组合里有单价缺失的种类：金额按「未知单价」显示，不下发单价、不自行折算（MODEL-2）。
-    if (
-      costOfUsage(resolved.price, row, profile?.kind ?? 'openai-compatible') === undefined
-    ) {
-      continue;
-    }
+    if (costOfUsage(resolved.price, row, Date.now()) === undefined) continue;
     prices[row.model] = {
       ...priceInfoFor(resolved.price),
       source: resolved.source,

@@ -183,7 +183,6 @@ function measureRequest(
     messages,
     cwd: rec.cwd,
     cacheHitRate: cacheHitRateOf(rec.usage),
-    capabilityOverrides: target.profile.modelCapabilities,
     longContext: rec.longContext,
     autoCompact: autoCompactMeta,
     ...(ctx.allowTask

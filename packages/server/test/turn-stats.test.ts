@@ -221,13 +221,13 @@ async function makeHost(): Promise<Fixture> {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
-  // 夹具型号要有单价才能发送（MODEL-35）：官方表里放一条只有单价的条目，上限与上下文由账号里的显式设置决定。
+  // 夹具型号要有单价、上限与上下文长度才能发送（MODEL-35）：都放在官方模型表里。
   writeFileSync(
     path.join(home, 'model-prices.json'),
     JSON.stringify({
       version: MODEL_PRICE_TABLE_VERSION,
       vendors: [
-        { id: 'stats-vendor', label: '轮统计', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: 'claude-stats', input: 1, output: 2 }] },
+        { id: 'stats-vendor', label: '轮统计', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: 'claude-stats', input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 }] },
       ],
     }),
   );
@@ -239,7 +239,6 @@ async function makeHost(): Promise<Fixture> {
     apiKey: 'sk-stats',
     models: ['claude-stats'],
     defaultModel: 'claude-stats',
-    modelCapabilities: { 'claude-stats': { maxOutputTokens: 64_000, contextWindow: 200_000 } },
   } as ProfileInput);
   const session = await host.createSession({
     cwd,

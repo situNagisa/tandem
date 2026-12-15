@@ -1,4 +1,5 @@
-// 账号/分组数据变化时向所有连接广播 profiles_changed：上游纠正输出上限、账号保存与删除。
+// 账号/分组数据变化时向所有连接广播 profiles_changed：账号保存与删除。
+// 上游纠正输出上限不再改账号数据（MODEL-20）：不广播，只在本轮出一条提示，值不落盘。
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -71,7 +72,7 @@ function writeTable(home: string): void {
   );
 }
 
-test('上游纠正输出上限后广播 profiles_changed', async () => {
+test('上游纠正输出上限：只提示去价格页手填，不落盘、不广播 profiles_changed', async () => {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-profile-event-'));
   writeTable(home);
   const events: ServerWsMessage[] = [];
@@ -121,10 +122,21 @@ test('上游纠正输出上限后广播 profiles_changed', async () => {
           });
           const result = await runTurn(host, session);
           assert.equal(result.reason, 'done', result.error);
-          assert.ok(
+          assert.equal(
             events.some((event) => event.type === 'profiles_changed'),
-            '纠正后没有广播 profiles_changed',
+            false,
+            '纠正上限不应再广播 profiles_changed',
           );
+          const notices = session.messages
+            .filter((message) => message.notice)
+            .map((message) => message.content.map((block) => (block.type === 'text' ? block.text : '')).join(''));
+          assert.equal(
+            notices.find((text) => text.includes('当前请求最大输出')),
+            '当前请求最大输出为：50000，上游最大输出值为：32000，请到"模型价格"页调整该值',
+            `没有按契约给出提示：${JSON.stringify(notices)}`,
+          );
+          const group = host.profiles.get(profile.id)?.groups?.[0] as unknown as Record<string, unknown>;
+          assert.equal('modelCapabilities' in group, false, '纠正值不应写进分组');
         } finally {
           await host.shutdown().catch(() => {});
         }

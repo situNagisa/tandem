@@ -56,8 +56,9 @@ export interface TurnRun {
   loopCompleted: boolean;
   effortDropped?: string;
   effortNoticeShown: boolean;
-  /** 上游按最大值纠正过输出上限：本轮出一条提示，写明实际使用的值（同进程后续请求直接用该值）。 */
+  /** 上游按最大值纠正过输出上限：本轮出一条提示，写明请求用的值与上游给出的值；不落盘。 */
   limitCorrected?: number;
+  limitNoticeShown: boolean;
   /** 单轮内最多自动压缩两次，避免在极端历史下反复请求压缩模型 */
   autoCompacts: number;
   /** 单轮内最多交接三次，避免备用分组也不可用时无限切换 */
@@ -112,6 +113,7 @@ export function startTurn(host: Host, rec: SessionRecord, options: TurnOptions):
     effortDropped: undefined,
     effortNoticeShown: false,
     limitCorrected: undefined,
+    limitNoticeShown: false,
     autoCompacts: 0,
     handoffs: 0,
     turnHadToolFailure: false,

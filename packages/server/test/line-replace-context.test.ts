@@ -5,11 +5,12 @@
 // 只通过公开入口断言：Host 的 createSession / send / updateSession / rewind、REST（createApp + inject）、
 // 会话快照与会话摘要。不发上游请求，不需要假上游。
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { ContentBlock, Message, ProfileInput, Session } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
 import { createApp } from '../src/server.js';
 
@@ -36,9 +37,9 @@ function assistantMessage(id: string, body: string): Message {
 
 // ---------- Host 夹具 ----------
 
-/** 官方模型表里没有这个名字；分组为它设了上下文长度（用来构造有占用的会话）。 */
+/** 官方模型表里有这个名字：上下文长度 200,000（用来构造有占用的会话）。 */
 const MODEL = 'tandem-line-ctx-model';
-/** 官方模型表里没有、分组也没设上下文长度：上下文长度未知（MODEL-23）。 */
+/** 官方模型表、LiteLLM 与演示表里都没有：上下文长度未知（MODEL-23）。 */
 const UNKNOWN_MODEL = 'tandem-line-ctx-unknown';
 
 interface Env {
@@ -53,6 +54,21 @@ interface Env {
 async function makeEnv(): Promise<Env> {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-line-ctx-'));
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'tandem-line-ctx-cwd-'));
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        {
+          id: 'line-ctx-vendor',
+          label: '当前线占用',
+          source: 'https://example.test/pricing',
+          rules: [],
+          models: [{ model: MODEL, input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 }],
+        },
+      ],
+    }),
+  );
   // 回退只在本地 Host 上开放（远端主机拒绝 rewind）。
   const host = new HostClass(undefined, home, { remote: false });
   const profile = host.profiles.create({
@@ -62,10 +78,6 @@ async function makeEnv(): Promise<Env> {
     apiKey: 'sk-line-ctx',
     models: [MODEL, UNKNOWN_MODEL],
     defaultModel: MODEL,
-    // 表外模型名：上下文长度只在分组设置里给出（MODEL-23）。
-    modelCapabilities: {
-      [MODEL]: { maxOutputTokens: 64_000, contextWindow: 200_000 },
-    },
   } as ProfileInput);
   const session = await host.createSession({
     cwd,
@@ -237,6 +249,7 @@ test('[TREE-30] 上下文长度已知的会话：GET /context 仍按当前线给
 // ---------- 分母随模型资料变化 ----------
 
 test('[MODEL-25] 模型的上下文长度变了：会话摘要里的分母跟着变，会话的更新时间不变', { timeout: 120_000 }, async () => {
+  // 手填值全局生效（MODEL-38）：这里用价格页的手填格子改大上下文长度。
   const env = await makeEnv();
   try {
     seed(env, threeTurns());
@@ -248,10 +261,13 @@ test('[MODEL-25] 模型的上下文长度变了：会话摘要里的分母跟着
     assert.ok(before, '会话列表里没有这个会话');
     assert.equal(before!.context?.contextWindow, 200_000, '夹具不对：改之前的分母不是 200000');
 
-    // 分组里把这个模型的上下文长度改大（相当于官方模型表的值变了）。
-    env.host.profiles.update(env.profileId, {
-      modelCapabilities: { [MODEL]: { maxOutputTokens: 64_000, contextWindow: 500_000 } },
-    } as Partial<ProfileInput>);
+    const written = await env.app.inject({
+      method: 'PUT',
+      url: '/api/model-prices/custom/cell',
+      headers: authorise(env),
+      payload: { model: MODEL, cell: { field: 'contextWindow' }, value: 500_000 },
+    });
+    assert.equal(written.status, 200, `手填上下文长度失败：${written.body}`);
 
     const second = await getJson(env, '/api/sessions');
     const after = (second.body as Array<{ id: string; updatedAt: number; context?: { contextWindow: number } }>).find(

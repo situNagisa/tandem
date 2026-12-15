@@ -26,10 +26,10 @@ interface DemoStateFile {
 
 const PROFILE_NAME = '演示模型';
 const PROFILE_MODELS = ['demo-model', 'demo-backup'];
-/** 演示账号的分组 id：演示模型不在官方模型表与 LiteLLM 里，单价设在这个分组里（MODEL-1/35）。 */
+/** 演示账号的分组 id：演示会话都挂在它下面。 */
 export const DEMO_GROUP_ID = 'demo-group';
 
-/** 演示工作区的账号：两个演示模型都在分组能力里显式写出输出上限（MODEL-17）。 */
+/** 演示工作区的账号：单价、最大输出与上下文长度都来自内置演示模型表，账号与分组不写任何模型数值。 */
 export function demoProfileInput() {
   return {
     name: PROFILE_NAME,
@@ -39,19 +39,12 @@ export function demoProfileInput() {
     apiKey: 'demo-key',
     models: PROFILE_MODELS,
     defaultModel: PROFILE_MODELS[0]!,
-    modelCapabilities: {
-      'demo-model': { contextWindow: 32_000, efforts: [], maxOutputTokens: 8_192 },
-      'demo-backup': { contextWindow: 32_000, efforts: [], maxOutputTokens: 8_192 },
-    },
-    // 演示模型不在官方模型表与 LiteLLM 里：按免费给单价，否则发送前会因单价未知被拦下（MODEL-35）。
-    // 自定义单价只在分组里设置（MODEL-1），所以演示账号带一个分组。
     groups: [
       {
         id: DEMO_GROUP_ID,
         name: '演示分组',
         models: PROFILE_MODELS,
         defaultModel: PROFILE_MODELS[0]!,
-        price: { 'demo-model': { input: 0, output: 0 }, 'demo-backup': { input: 0, output: 0 } },
       },
     ],
   };

@@ -7,6 +7,7 @@ import type { TurnContext } from './context.js';
 import { chooseAutoRoute, judgeDifficulty, routeSignalsOf } from '../../model-routing.js';
 import {
   contextWindowFor,
+  findEntry,
   missingContextWindowMessage,
   missingOutputLimitMessage,
   missingPriceMessage,
@@ -50,20 +51,22 @@ export async function resolveRequestTarget(ctx: TurnContext): Promise<ResolveOut
   if (!profile) throw new Error('当前会话的账号不存在，请在界面上重新选择账号');
   const model = modelForTurn(rec, profile, routed);
   // 单次输出上限、上下文长度或单价未知（MODEL-17/23/35）：发出任何上游请求之前让这一轮以出错结束。
-  const outputLimit = outputLimitFor(model, profile.modelCapabilities);
+  // 补法分两种：模型在官方模型表里就手填这一格，不在就刷新对应厂商的官方数据。
+  const inTable = findEntry(model) !== undefined;
+  const outputLimit = outputLimitFor(model);
   if (!outputLimit) {
     ctx.reason = 'error';
-    ctx.errorText = missingOutputLimitMessage(model);
+    ctx.errorText = missingOutputLimitMessage(model, inTable);
     return { kind: 'break' };
   }
-  if (!contextWindowFor(model, profile.modelCapabilities)) {
+  if (!contextWindowFor(model)) {
     ctx.reason = 'error';
-    ctx.errorText = missingContextWindowMessage(model);
+    ctx.errorText = missingContextWindowMessage(model, inTable);
     return { kind: 'break' };
   }
-  if (!priceFor(model, profile.price)) {
+  if (!priceFor(model)) {
     ctx.reason = 'error';
-    ctx.errorText = missingPriceMessage(model);
+    ctx.errorText = missingPriceMessage(model, inTable);
     return { kind: 'break' };
   }
   // 分组 Key 全部冷却/停用：交给交接流程（切换备用分组或等待重置），而不是直接失败

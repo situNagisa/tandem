@@ -4,12 +4,12 @@ import type {
   ContentBlock,
   PermissionDecision,
   PermissionMode,
-  ReasoningEffort,
   SlashCommand,
   VoiceSettings,
 } from '@tandem/protocol';
 import { providerDefaultBaseUrl } from '../config.js';
 import { cacheHitRateOf } from '../context.js';
+import { isEffortLevelName } from '../model/index.js';
 import { normalizeFactLines } from '../memory.js';
 import type { SessionRecord, StoredProfile } from '../types.js';
 
@@ -33,7 +33,8 @@ export const PERMISSION_MODES = new Set<PermissionMode>([
   'bypassPermissions',
 ]);
 
-export const EFFORTS = new Set<ReasoningEffort>(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+/** 思考档位名是否合法：任意符合档位名规则的名字都算，不只是七个官方名字（MODEL-30/46）。 */
+export const EFFORTS = { has: isEffortLevelName };
 
 export interface PermissionEntry {
   sessionId: string;

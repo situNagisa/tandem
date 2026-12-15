@@ -75,7 +75,7 @@ function writeModelTable(home: string): void {
                 columns: { model: 0, input: 1, output: 2, maxOutputTokens: 3 },
               },
             ],
-            models: [{ model: MODEL, input: 1, output: 2, maxOutputTokens: 64_000 }],
+            models: [{ model: MODEL, input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 }],
           },
         ],
       },
@@ -123,7 +123,6 @@ async function withFixture(
       apiKey: 'sk-account',
       models: [MODEL],
       defaultModel: MODEL,
-      modelCapabilities: { [MODEL]: { contextWindow: 200_000 } },
     } as unknown as ProfileInput);
     await run(host, baseUrl, captured, cwd);
   } finally {

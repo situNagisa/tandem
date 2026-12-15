@@ -36,7 +36,7 @@ import { projectInfoOf } from './memory.js';
 import { effectiveProfile } from './config.js';
 import { walkFiles } from './util/fs-walk.js';
 import { toPosix } from './util/path.js';
-import { costOfUsage, priceForModel } from './usage.js';
+import { costOf, costOfUsage, priceForModel } from './usage.js';
 import { candidateMetas, routingSettingsOf } from './model-routing.js';
 import { runTurn } from './agent/index.js';
 import { broadcastMessageEnd, broadcastMessageStart } from './host/commands.js';
@@ -584,9 +584,7 @@ export class WikiManager {
     const outputTokens = Math.max(800, pages * 1_400);
     const profile = resolved.profileId ? this.host.profileFor(resolved.profileId, resolved.groupId) : undefined;
     const price = priceForModel(profile, resolved.model);
-    const cost = price
-      ? Math.round(((inputTokens * price.input + outputTokens * price.output) / 1_000_000) * 1e4) / 1e4
-      : undefined;
+    const cost = price ? costOf(price, inputTokens, outputTokens) : undefined;
     return {
       project,
       mode,
@@ -913,7 +911,8 @@ export class WikiManager {
     const profile = job.profileId ? this.host.profileFor(job.profileId, job.groupId) : undefined;
     const price = priceForModel(profile, job.model ?? '');
     if (!price) return 0;
-    return costOfUsage(price, rec.usage, profile?.kind ?? 'openai-compatible') ?? 0;
+    // 整个任务跨多轮请求：按任务开始（第一条请求发出之前）的时刻计价。
+    return costOfUsage(price, rec.usage, job.startedAt) ?? 0;
   }
 
   cancel(id: string): boolean {

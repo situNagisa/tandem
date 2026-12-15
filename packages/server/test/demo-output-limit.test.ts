@@ -1,4 +1,4 @@
-// 演示工作区：内置演示模型不在官方模型表里，输出上限来自演示账号的模型能力，
+// 演示工作区：内置演示模型不在官方模型表里，输出上限来自内置演示模型表，
 // 发一条消息不应报「上限未知」（MODEL-17 的夹具要求）。
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';

@@ -1,8 +1,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_CONTEXT_SETTINGS } from '@tandem/protocol';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DEFAULT_CONTEXT_SETTINGS, MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { autoCompactDue, autoCompactTriggerTokens } from '../src/context.js';
 import { subagentListing } from '../src/agent/prompt.js';
+import { loadModelPrices } from '../src/model/index.js';
+
+// 上下文长度只来自 model/ 的唯一入口：测试载入一份只含夹具型号的官方模型表，不依赖内置快照。
+const tableHome = mkdtempSync(path.join(tmpdir(), 'tandem-context-table-'));
+writeFileSync(
+  path.join(tableHome, 'model-prices.json'),
+  JSON.stringify({
+    version: MODEL_PRICE_TABLE_VERSION,
+    vendors: [
+      {
+        id: 'test-vendor',
+        label: '测试厂商',
+        source: 'https://example.test/pricing',
+        rules: [],
+        models: [
+          { model: 'gpt-4o', input: 1, output: 2, maxOutputTokens: 16_384, contextWindow: 128_000 },
+          { model: 'claude-sonnet-5-5', input: 3, output: 15, maxOutputTokens: 64_000, contextWindow: 1_000_000 },
+          { model: 'claude-sonnet-4-5', input: 3, output: 15, maxOutputTokens: 64_000, contextWindow: 200_000 },
+          {
+            model: 'claude-haiku-5-5',
+            maxOutputTokens: 64_000,
+            contextWindow: 1_000_000,
+            tiers: [
+              { kind: 'prompt', id: 'prompt:0', from: 0, to: 100_000, rates: { input: 1, output: 5 } },
+              { kind: 'prompt', id: 'prompt:100000', from: 100_000, rates: { input: 2, output: 10 } },
+            ],
+          },
+        ],
+      },
+    ],
+  }),
+);
+loadModelPrices(tableHome);
 
 test('上下文分类：自定义 agents 从系统提示里拆出，单独成项且不重复计数（反馈13#05）', async () => {
   const { estimateBreakdown } = await import('../src/context.js');
@@ -19,7 +55,6 @@ test('上下文分类：自定义 agents 从系统提示里拆出，单独成项
     tools: [],
     messages: [],
     cwd: '/tmp',
-    capabilityOverrides: { 'gpt-4o': { contextWindow: 128_000 } },
     agents,
   });
   const legacy = estimateBreakdown({
@@ -28,7 +63,6 @@ test('上下文分类：自定义 agents 从系统提示里拆出，单独成项
     tools: [],
     messages: [],
     cwd: '/tmp',
-    capabilityOverrides: { 'gpt-4o': { contextWindow: 128_000 } },
   });
   const agentPart = withAgents.parts.find((part) => part.kind === 'agents');
   assert.equal(agentPart?.tokens, estimateTokens(listing));
@@ -108,7 +142,6 @@ test('最占空间按用户轮次聚合：该轮总量 + 轮内最大项（反�
     tools: [],
     messages,
     cwd: '/tmp',
-    capabilityOverrides: { 'gpt-4o': { contextWindow: 128_000 } },
   });
   assert.equal(result.topTurns?.length, 2);
   const [first, second] = result.topTurns!;
@@ -177,14 +210,13 @@ test('「最占空间」不把外部会话注入当成用户轮（反馈16#05 / 
     tools: [],
     messages,
     cwd: '/tmp',
-    capabilityOverrides: { 'gpt-4o': { contextWindow: 128_000 } },
   });
   assert.equal(result.topTurns?.length, 2);
   assert.deepEqual(result.topTurns?.map((turn) => turn.messageId), ['u1', 'u2']);
   assert.equal(result.topTurns?.some((turn) => /You are Codex|multi_agent_role|AGENTS\.md/.test(turn.preview)), false);
 });
 
-test('上下文分母随来源值与会话的只用 200K 选择变化', async () => {
+test('上下文分母随来源值与会话的 200K 选择变化', async () => {
   const { estimateBreakdown } = await import('../src/context.js');
   const base = { model: 'claude-sonnet-5-5', system: 'sys', tools: [], messages: [], cwd: '/tmp' };
   const large = estimateBreakdown(base);

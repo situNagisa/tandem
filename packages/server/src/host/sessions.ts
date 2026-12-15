@@ -11,9 +11,9 @@ import type {
   HostInfo,
   HostSettings,
   MessagePage,
+  ModelEffortLevel,
   PermissionMode,
   PermissionRequest,
-  ReasoningEffort,
   Session,
   SessionLineView,
   SessionStatus,
@@ -91,7 +91,7 @@ function sanitizeAiReview(input: AiReviewSettings): AiReviewSettings {
   const profileId = typeof input.profileId === 'string' && input.profileId.trim() ? input.profileId.trim() : undefined;
   const groupId = typeof input.groupId === 'string' && input.groupId.trim() ? input.groupId.trim() : undefined;
   const model = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined;
-  const effort = EFFORTS.has(input.effort as ReasoningEffort) ? (input.effort as ReasoningEffort) : undefined;
+  const effort = EFFORTS.has(input.effort) ? input.effort : undefined;
   return {
     ...(profileId ? { profileId } : {}),
     ...(groupId ? { groupId } : {}),
@@ -600,10 +600,10 @@ export async function createSession(host: Host, input: {
   const permissionMode = PERMISSION_MODES.has(input.permissionMode as PermissionMode)
     ? (input.permissionMode as PermissionMode)
     : 'default';
-  if (input.effort !== undefined && !EFFORTS.has(input.effort as ReasoningEffort)) {
+  if (input.effort !== undefined && !EFFORTS.has(input.effort)) {
     throw new Error(`无效的 effort: ${String(input.effort)}`);
   }
-  const effort = input.effort as ReasoningEffort | undefined;
+  const effort = EFFORTS.has(input.effort) ? input.effort : undefined;
   if (input.delegation !== undefined && !normalizeDelegation(input.delegation)) {
     throw new Error(`无效的 delegation: ${String(input.delegation)}`);
   }
@@ -714,11 +714,8 @@ export function updateSession(host: Host, id: string,
     }
   }
   if (typeof patch.effort === 'string') {
-    const effort = patch.effort as SessionSummary['effort'];
-    if (!['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort ?? '')) {
-      throw new Error(`无效的 effort: ${patch.effort}`);
-    }
-    rec.effort = effort;
+    if (!EFFORTS.has(patch.effort)) throw new Error(`无效的 effort: ${patch.effort}`);
+    rec.effort = patch.effort;
   }
   if (typeof patch.delegation === 'string') {
     const delegation = normalizeDelegation(patch.delegation);
@@ -794,7 +791,7 @@ export function updateSession(host: Host, id: string,
     else delete rec.archived;
   }
 
-  // 换模型/分组或切换「只用 200K」后，已有上下文快照的分母与剩余按新值更新
+  // 换模型/分组或切换「200K」后，已有上下文快照的分母与剩余按新值更新
   if (rec.context) {
     rec.context = withLiveWindow(host, rec, rec.context);
     host.store.markDirty(rec.id, true);
@@ -803,15 +800,15 @@ export function updateSession(host: Host, id: string,
   return rec;
 }
 
-/** 当前型号与会话「只用 200K」选择下实际计算的上下文长度；来源未知时为 undefined（MODEL-23/26）。 */
+/** 当前型号与会话「200K」选择下实际计算的上下文长度；来源未知时为 undefined（MODEL-23/26）。 */
 export function contextWindowOf(host: Host, rec: SessionRecord): number | undefined {
   const profile = host.profileFor(rec.route?.profileId ?? rec.profileId, rec.route?.groupId ?? rec.groupId);
   const model = rec.route?.model || rec.model || profile?.defaultModel || '';
-  return effectiveContextWindowFor(model, profile?.modelCapabilities, rec.longContext);
+  return effectiveContextWindowFor(model, rec.longContext);
 }
 
 /**
- * 快照里的分母是上一次算出的值，换模型/切「只用 200K」/升级前落库后都会过期；
+ * 快照里的分母是上一次算出的值，换模型/切「200K」/升级前落库后都会过期；
  * 读取与下发时按当前来源重算分母与剩余，只改这两项，不重建其他部分。
  * 来源未知时保留原快照（界面按能力接口显示「未知」，MODEL-23）。
  */

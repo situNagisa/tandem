@@ -18,9 +18,9 @@ import type {
   RouteScores,
   TurnRouteMode,
 } from '@tandem/protocol';
-import { contextWindowFor } from './model/index.js';
+import { contextWindowFor, headlineRates } from './model/index.js';
 import { completeText } from './providers/index.js';
-import { costOfUsage, priceForModel, type Price } from './usage.js';
+import { costOf, costOfUsage, priceForModel, type Price } from './usage.js';
 import { effectiveBias, normalizeRoutingSettings } from './routing-settings.js';
 import type { SessionRecord, StoredProfile } from './types.js';
 import type { Host } from './host.js';
@@ -210,8 +210,7 @@ export function scoreRoute(input: RouteSignals, preference: RoutePreference, sta
 }
 
 function metaPriceScore(meta: RouteCandidateMeta): number {
-  if (!meta.price) return 20;
-  return meta.price.input + meta.price.output;
+  return priceScoreOf(meta.price);
 }
 
 function pickInTier(metas: RouteCandidateMeta[], tier: ModelTier, preference: RoutePreference): RouteCandidateMeta | undefined {
@@ -333,7 +332,7 @@ export function candidateMetas(host: Host, settings: ModelRoutingSettings): Rout
     if (!profile) continue;
     const models = profile.models.length ? profile.models : [profile.defaultModel].filter(Boolean);
     if (!models.includes(candidate.model)) continue;
-    const contextWindow = contextWindowFor(candidate.model, profile.modelCapabilities)?.contextWindow;
+    const contextWindow = contextWindowFor(candidate.model)?.contextWindow;
     const available = candidateAvailable(host, candidate, profile);
     const blocked = !!host.budgets.blockingRule({
       profileId: candidate.profileId,
@@ -478,7 +477,7 @@ export function recentToolInputs(rec: SessionRecord, limit = 12): string[] {
 }
 
 function priceScoreOf(price: Price | undefined): number {
-  return price ? price.input + price.output : 20;
+  return price ? headlineRates(price)?.input ?? 20 : 20;
 }
 
 function inferTierFor(settings: ModelRoutingSettings, assignment: RouteAssignment): ModelTier {
@@ -505,7 +504,7 @@ function metaForAssignment(
   if (!profile) return undefined;
   const models = profile.models.length ? profile.models : [profile.defaultModel].filter(Boolean);
   if (!models.includes(assignment.model)) return undefined;
-  const contextWindow = contextWindowFor(assignment.model, profile.modelCapabilities)?.contextWindow;
+  const contextWindow = contextWindowFor(assignment.model)?.contextWindow;
   const price = priceForModel(profile, assignment.model);
   const candidate: RouteCandidate = {
     ...assignment,
@@ -817,7 +816,7 @@ export function estimateDivisionPlanCost(host: Host, plan: RoutePlan, prompts: s
   if (!price) return 0;
   const inputTokens = prompts.reduce((sum, prompt) => sum + Math.ceil(prompt.length / 3), 0);
   const outputTokens = 800 * Math.max(1, prompts.length);
-  return Math.round(((inputTokens * price.input + outputTokens * price.output) / 1_000_000) * 1e6) / 1e6;
+  return costOf(price, inputTokens, outputTokens);
 }
 
 export function routePlanText(plan: RoutePlan): string {
@@ -975,7 +974,7 @@ export function recordRouteSavings(
   const profile = host.profileFor(baseline.profileId, baseline.groupId);
   const price = profile ? priceForModel(profile, baseline.model) : undefined;
   if (!profile || !price) return undefined;
-  const baselineCost = costOfUsage(price, usage, profile.kind);
+  const baselineCost = costOfUsage(price, usage, Date.now());
   if (baselineCost === undefined) return undefined;
   const saved = baselineCost - actualCost;
   const byRole = { ...(rec.routeSavings?.byRole ?? {}) };

@@ -231,6 +231,8 @@ export async function streamAccountModel(
         throw Object.assign(new Error('当前账号未配置 API Key'), { statusCode: 400, retryable: false });
       }
       const blocks: ContentBlock[] = [];
+      // 按时间段分档的模型按这次请求发给上游的时刻计价。
+      const requestedAt = Date.now();
       const send = (event: WorkspaceModelProxyEvent) => {
         emitted = true;
         emit(event);
@@ -272,12 +274,8 @@ export async function streamAccountModel(
         if (Object.keys(retained).length > 0) send({ type: 'block_final', index, ...retained });
       });
       if (key) updateKeySuccess(ctx.profiles, ctx.accountId, input.profileId, input.groupId, key.id);
-      // 上游限制更小的上限：写进拥有分组数据的存储，重启后仍用它（MODEL-20）。
-      if (response.limitCorrected !== undefined) {
-        store.recordOutputLimit(input.profileId, input.groupId, model, response.limitCorrected);
-      }
       const price = resolvePriceForModel(effective, model);
-      const costUsd = costOfUsage(price?.price, response.usage, callProfile.kind) ?? 0;
+      const costUsd = costOfUsage(price?.price, response.usage, requestedAt) ?? 0;
       ctx.usage.record({
         at: Date.now(),
         accountId: ctx.accountId,

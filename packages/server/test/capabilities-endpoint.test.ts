@@ -1,11 +1,8 @@
 // 能力接口（GET /api/models/capabilities）的来源：
-// - 思考档位：上游模型列表里有这个模型就用列表项（模型列表已按当前分组覆盖解析过），
-//   找不到或列表不可用时用内置能力表；分组的覆盖优先于两者。
-// - 上下文长度（contextWindow / contextWindowSource / inheritedContextWindow / longContext）：只来自分组
-//   设置、官方模型表或 LiteLLM（packages/server/src/model/ 的唯一入口），上游列表项里的上下文字段不影响。
-// - 单次输出上限（maxOutputTokens / maxOutputTokensSource / inheritedMaxOutputTokens /
-//   inheritedMaxOutputTokensSource）：来自分组设置、官方模型表或 LiteLLM；官方与 LiteLLM 都没有公布时
-//   用全局默认值 1,048,576，两处都没有这个模型时不返回。上游列表项里的 max_tokens 不影响。
+// - 思考档位：价格页选的预设 / 新增档位 → 官方模型表 → 上游模型列表声明的；三处都没有时不返回（MODEL-27/32/46）。
+// - 上下文长度（contextWindow / contextWindowSource / longContext）：只来自价格页手填、官方模型表、
+//   LiteLLM 或内置演示表（packages/server/src/model/ 的唯一入口），上游列表项里的上下文字段不影响。
+// - 单次输出上限（maxOutputTokens / maxOutputTokensSource）：同上；四处都没有时不返回。
 //
 // 只通过公开入口断言：Host + REST（app.inject）、本地回环假上游、临时 TANDEM_HOME。
 import assert from 'node:assert/strict';
@@ -17,7 +14,6 @@ import path from 'node:path';
 import test from 'node:test';
 import type { ModelInfo, ProfileInput } from '@tandem/protocol';
 import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
-import { builtinCapabilities } from '../src/providers/capabilities.js';
 import { Host as HostClass } from '../src/host.js';
 import { createApp } from '../src/server.js';
 
@@ -27,6 +23,7 @@ type FixtureModel = {
   output: number;
   maxOutputTokens?: number;
   contextWindow?: number;
+  efforts?: { anthropic?: { levels: string[]; defaultEffort?: string } };
 };
 
 /** 写一份当前格式版本（MODEL_PRICE_TABLE_VERSION）的官方模型表（单厂商），Host 构造时载入。 */
@@ -76,7 +73,7 @@ interface Fixture {
 
 /**
  * 建一份临时环境：写模型表 → 起假上游（只回模型列表）→ Host + REST → 建账号/分组 → 跑用例 → 清理。
- * modelsList 是 GET /v1/models 的响应体；缺省 404（能力接口回落到内置能力）。
+ * modelsList 是 GET /v1/models 的响应体；缺省 404（上游没有声明任何能力）。
  */
 async function withFixture(
   options: {
@@ -84,7 +81,6 @@ async function withFixture(
     models?: FixtureModel[];
     model: string;
     modelsList?: Record<string, unknown>;
-    groupCapabilities?: Record<string, { maxOutputTokens?: number; contextWindow?: number }>;
   },
   run: (fixture: Fixture) => Promise<void>,
 ): Promise<void> {
@@ -125,7 +121,6 @@ async function withFixture(
             apiKey: 'sk-group',
             models: [options.model],
             defaultModel: options.model,
-            ...(options.groupCapabilities ? { modelCapabilities: options.groupCapabilities } : {}),
           },
         ],
       } as unknown as ProfileInput);
@@ -153,9 +148,20 @@ async function capabilities(fixture: Fixture, model: string): Promise<ModelInfo>
   return res.json() as ModelInfo;
 }
 
+/** 价格页手填一个格子：PUT /api/model-prices/custom/cell。 */
+async function fillCell(fixture: Fixture, model: string, field: string, value: number): Promise<void> {
+  const res = await fixture.app.inject({
+    method: 'PUT',
+    url: '/api/model-prices/custom/cell',
+    headers: { authorization: `Bearer ${fixture.host.config.token}` },
+    payload: { model, cell: { field }, value },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+}
+
 const OPUS = 'claude-opus-5-5';
 
-// ---------- 上下文长度只来自官方模型表或分组设置 ----------
+// ---------- 上下文长度 ----------
 
 test('模型列表里的上下文字段不影响上下文长度，显示名仍用列表项', async () => {
   // 型号不在官方模型表与 LiteLLM 里：上下文长度只可能来自上游列表，断言它没有成为来源。
@@ -196,48 +202,73 @@ test('官方模型表里有这个模型：上下文长度与来源取官方值',
       const info = await capabilities(fixture, OPUS);
       assert.equal(info.contextWindow, 400_000);
       assert.equal(info.contextWindowSource, 'official');
-      assert.equal(info.inheritedContextWindow, 400_000);
       assert.deepEqual(info.longContext, {});
     },
   );
 });
 
-test('分组覆盖优先于官方模型表', async () => {
+test('手填值优先于官方模型表，写入后立刻生效（来源 custom）', async () => {
   await withFixture(
     {
-      label: 'override',
+      label: 'custom',
       model: OPUS,
-      models: [{ model: OPUS, input: 1, output: 2, contextWindow: 400_000 }],
-      groupCapabilities: { [OPUS]: { contextWindow: 300_000 } },
+      models: [{ model: OPUS, input: 1, output: 2, contextWindow: 400_000, maxOutputTokens: 8_192 }],
     },
     async (fixture) => {
+      const before = await capabilities(fixture, OPUS);
+      assert.equal(before.contextWindow, 400_000);
+      await fillCell(fixture, OPUS, 'contextWindow', 300_000);
+      await fillCell(fixture, OPUS, 'maxOutputTokens', 4_096);
       const info = await capabilities(fixture, OPUS);
-      assert.equal(info.contextWindow, 300_000, '分组设置没有覆盖官方值');
-      assert.equal(info.contextWindowSource, 'group');
-      assert.equal(info.inheritedContextWindow, 400_000);
+      assert.equal(info.contextWindow, 300_000, '手填的上下文长度没有生效');
+      assert.equal(info.contextWindowSource, 'custom');
+      assert.equal(info.maxOutputTokens, 4_096, '手填的输出上限没有生效');
+      assert.equal(info.maxOutputTokensSource, 'custom');
     },
   );
 });
 
-// ---------- 列表不可用：用官方模型表与内置思考档位 ----------
+// ---------- 思考档位 ----------
 
-test('模型列表不可用：上下文长度用官方模型表，思考档位用内置能力', async () => {
+test('模型列表不可用：思考档位与默认档取官方模型表', async () => {
   await withFixture(
-    { label: 'builtin', model: OPUS, models: [{ model: OPUS, input: 1, output: 2, contextWindow: 200_000 }] },
+    {
+      label: 'official-efforts',
+      model: OPUS,
+      models: [
+        {
+          model: OPUS,
+          input: 1,
+          output: 2,
+          contextWindow: 200_000,
+          efforts: { anthropic: { levels: ['low', 'high'], defaultEffort: 'high' } },
+        },
+      ],
+    },
     async (fixture) => {
-      const builtin = builtinCapabilities('anthropic', OPUS);
       const info = await capabilities(fixture, OPUS);
       assert.equal(info.contextWindow, 200_000, '列表不可用时没有用官方模型表的上下文长度');
-      assert.deepEqual(info.efforts, builtin.efforts, '列表不可用时没有用内置思考档位');
-      assert.equal(info.defaultEffort, builtin.defaultEffort);
+      assert.deepEqual(info.efforts, ['low', 'high']);
+      assert.equal(info.defaultEffort, 'high');
       assert.equal(info.displayName, undefined, '列表不可用时不应有列表项的显示名');
     },
   );
 });
 
-// ---------- 输出上限只来自分组设置或官方模型表 ----------
+test('官方模型表没有档位、列表也没有声明：不显示思考强度', async () => {
+  await withFixture(
+    { label: 'no-efforts', model: OPUS, models: [{ model: OPUS, input: 1, output: 2, contextWindow: 200_000 }] },
+    async (fixture) => {
+      const info = await capabilities(fixture, OPUS);
+      assert.equal(Object.hasOwn(info, 'efforts'), false);
+      assert.equal(Object.hasOwn(info, 'defaultEffort'), false);
+    },
+  );
+});
 
-test('列表项带 max_tokens：输出上限的四个字段都不返回（分组与官方表都没有这个模型）', async () => {
+// ---------- 输出上限 ----------
+
+test('列表项带 max_tokens：输出上限不返回（手填、官方表与 LiteLLM 都没有这个模型）', async () => {
   const model = 'limit-upstream-model';
   await withFixture(
     {
@@ -250,12 +281,7 @@ test('列表项带 max_tokens：输出上限的四个字段都不返回（分组
     },
     async (fixture) => {
       const info = await capabilities(fixture, model);
-      for (const field of [
-        'maxOutputTokens',
-        'maxOutputTokensSource',
-        'inheritedMaxOutputTokens',
-        'inheritedMaxOutputTokensSource',
-      ]) {
+      for (const field of ['maxOutputTokens', 'maxOutputTokensSource']) {
         assert.equal(
           Object.hasOwn(info, field),
           false,
@@ -263,29 +289,6 @@ test('列表项带 max_tokens：输出上限的四个字段都不返回（分组
         );
       }
       assert.equal(info.id, model);
-    },
-  );
-});
-
-test('列表项带 max_tokens：分组设置的值仍然生效（来源 group）', async () => {
-  const model = 'limit-upstream-model';
-  await withFixture(
-    {
-      label: 'upstream-limit-group',
-      model,
-      modelsList: {
-        data: [{ id: model, type: 'model', max_tokens: 7_777 }],
-        has_more: false,
-      },
-      groupCapabilities: { [model]: { maxOutputTokens: 4_096 } },
-    },
-    async (fixture) => {
-      const info = await capabilities(fixture, model);
-      assert.equal(info.maxOutputTokens, 4_096, '分组设置的值没有生效');
-      assert.equal(info.maxOutputTokensSource, 'group');
-      // 表里没有这个模型：继承值与其来源不返回。
-      assert.equal(Object.hasOwn(info, 'inheritedMaxOutputTokens'), false);
-      assert.equal(Object.hasOwn(info, 'inheritedMaxOutputTokensSource'), false);
     },
   );
 });
@@ -306,8 +309,6 @@ test('列表项带 max_tokens：官方模型表的值仍然生效（来源 offic
       const info = await capabilities(fixture, model);
       assert.equal(info.maxOutputTokens, 8_192, '官方模型表的值没有生效');
       assert.equal(info.maxOutputTokensSource, 'official');
-      assert.equal(info.inheritedMaxOutputTokens, 8_192, '继承值应是官方值');
-      assert.equal(info.inheritedMaxOutputTokensSource, 'official');
     },
   );
 });

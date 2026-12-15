@@ -100,7 +100,7 @@ function recordUsage(ctx: TurnContext, target: RequestTarget, state: RequestStat
   const cacheReadTokens = result.usage.cacheReadTokens || 0;
   const cacheWriteTokens = result.usage.cacheWriteTokens || 0;
   const reasoningTokens = result.usage.reasoningTokens || 0;
-  // 单价：账号 price 覆盖 > 内置参考价；未知模型只统计 token
+  // 单价：价格页手填 > 官方模型表 > LiteLLM；未知单价只统计 token
   const price = priceForModel(target.profile, target.model);
   const usage = {
     ...result.usage,
@@ -110,7 +110,8 @@ function recordUsage(ctx: TurnContext, target: RequestTarget, state: RequestStat
     cacheWriteTokens,
     reasoningTokens,
   };
-  const cost = price ? costOfUsage(price, usage, target.profile.kind) : undefined;
+  // 按时间段分档的模型按这次请求发给上游的时刻计价（上限纠正后的重试沿用第一次）。
+  const cost = price ? costOfUsage(price, usage, state.requestStartedAt) : undefined;
   assistant.usage = {
     ...usage,
     ...(cost !== undefined ? { costUsd: cost } : {}),
@@ -165,7 +166,7 @@ function recordUsage(ctx: TurnContext, target: RequestTarget, state: RequestStat
   host.refreshQuota(rec);
 }
 
-/** 上游拒绝了思考参数 / 按最大值纠正了输出上限时的本轮提示。 */
+/** 上游拒绝了思考参数 / 按最大值纠正了输出上限时的本轮提示（各一次）。 */
 function announceAdjustments(ctx: TurnContext, target: RequestTarget): void {
   const { host, rec } = ctx;
   if (ctx.effortDropped !== undefined && !ctx.effortNoticeShown) {
@@ -173,16 +174,14 @@ function announceAdjustments(ctx: TurnContext, target: RequestTarget): void {
     host.appendNotice(rec, `上游拒绝了思考参数：${ctx.effortDropped}（本轮已去掉思考参数后重试）`);
   }
   if (ctx.limitCorrected !== undefined) {
-    // 工作站代理的账号在本机写不了分组数据：实际值由工作站写进它的存储。
-    if (!target.profile.proxied) {
-      host.profiles.recordOutputLimit(target.profileId, target.groupId, target.model, ctx.limitCorrected);
+    // 不落盘（MODEL-20）：本轮提示一次，由用户到「模型价格」页手填。
+    if (!ctx.limitNoticeShown) {
+      ctx.limitNoticeShown = true;
+      host.appendNotice(
+        rec,
+        `当前请求最大输出为：${target.outputLimit.maxOutputTokens}，上游最大输出值为：${ctx.limitCorrected}，请到"模型价格"页调整该值`,
+      );
     }
-    // 纠正值已落盘（主机或工作站）：让客户端重新取账号数据。
-    host.notifyProfilesChanged();
-    host.appendNotice(
-      rec,
-      `已按上游上限重试成功。本次实际使用 ${ctx.limitCorrected} tokens，并写入分组的输出上限。`,
-    );
     ctx.limitCorrected = undefined;
   }
 }

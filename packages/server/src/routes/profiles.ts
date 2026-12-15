@@ -28,9 +28,6 @@ export function parseProfileInput(body: unknown): ProfileInput {
     models,
     defaultModel,
     groups: parseGroupInputs(raw.groups),
-    ...(raw.modelCapabilities && typeof raw.modelCapabilities === 'object'
-      ? { modelCapabilities: raw.modelCapabilities as NonNullable<ProfileInput['modelCapabilities']> }
-      : {}),
   };
 }
 
@@ -69,9 +66,6 @@ function parseGroupInputs(value: unknown): ProfileGroupInput[] | undefined {
         ...(item.multiplier !== undefined && item.multiplier !== null && item.multiplier !== ''
           ? { multiplier: Number(item.multiplier) }
           : {}),
-        ...(item.price && typeof item.price === 'object'
-          ? { price: item.price as NonNullable<ProfileGroupInput['price']> }
-          : {}),
         ...(item.modelMap && typeof item.modelMap === 'object' && !Array.isArray(item.modelMap)
           ? { modelMap: item.modelMap as NonNullable<ProfileGroupInput['modelMap']> }
           : {}),
@@ -79,12 +73,6 @@ function parseGroupInputs(value: unknown): ProfileGroupInput[] | undefined {
           ? { fallbackGroupIds: [...new Set(item.fallbackGroupIds.map((id) => str(id)).filter(Boolean))] }
           : {}),
         ...(typeof item.longContext === 'boolean' ? { longContext: item.longContext } : {}),
-        ...(item.modelCapabilities && typeof item.modelCapabilities === 'object'
-          ? {
-              modelCapabilities:
-                item.modelCapabilities as NonNullable<ProfileGroupInput['modelCapabilities']>,
-            }
-          : {}),
       };
     })
     .filter((group) => !!group.name);

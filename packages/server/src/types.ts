@@ -6,7 +6,6 @@ import type {
   ConversationQuote,
   ExternalSource,
   Message,
-  ModelCapabilities,
   PermissionDecision,
   PermissionMode,
   PermissionRequest,
@@ -17,7 +16,6 @@ import type {
   SessionLine,
   SessionStatus,
   Todo,
-  UnitPrice,
   Usage,
 } from '@tandem/protocol';
 
@@ -55,12 +53,9 @@ export interface StoredProfileGroup {
   baseUrl?: string;
   models: string[];
   defaultModel: string;
-  /** 价格倍率：官方价 × 分组倍率；缺省 1。倍率只属于分组。 */
+  /** 价格倍率：单价 × 分组倍率；缺省 1。倍率只属于分组（MODEL-3/42）。 */
   multiplier?: number;
-  /** 分组里按模型设置的自定义单价（优先于官方价，不再乘倍率）。 */
-  price?: Record<string, UnitPrice>;
-  modelCapabilities?: Record<string, ModelCapabilities>;
-  /** 该分组新会话的上下文默认：false=只用 200K，其余（含缺省）按模型的上下文长度。 */
+  /** 该分组新会话的上下文默认：false=200K，其余（含缺省）按模型的上下文长度。 */
   longContext?: boolean;
   /** 备用分组链（同一账号内，按顺序）。 */
   fallbackGroupIds?: string[];
@@ -79,11 +74,8 @@ export interface StoredProfile {
   defaultModel: string;
   /** effectiveProfile 合并分组后的分组倍率（仅服务端运行时使用，不落盘）。 */
   groupMultiplier?: number;
-  /** 分组自定义单价经 effectiveProfile 填入的运行时值（不落盘，账号级不再保存）。 */
-  price?: Record<string, UnitPrice>;
   /** 分组模型映射表经 effectiveProfile 填入的运行时值（不落盘）；只用于发请求时替换 model。 */
   modelMap?: Record<string, string>;
-  modelCapabilities?: Record<string, ModelCapabilities>;
   groups?: StoredProfileGroup[];
   createdAt: number;
   /** 主机镜像：该账号属于哪个工作站账号（按账号隔离展示）。 */

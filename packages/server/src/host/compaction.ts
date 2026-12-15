@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { ContentBlock, Message } from '@tandem/protocol';
 import type { Host } from '../host.js';
 import type { SessionRecord } from '../types.js';
-import { effectiveContextWindowFor, missingContextWindowMessage } from '../model/index.js';
+import { effectiveContextWindowFor, findEntry, missingContextWindowMessage } from '../model/index.js';
 import { estimateMessagesTokens, estimateTokens } from '../util/tokens.js';
 import { streamChat } from '../providers/index.js';
 import { costOfUsage, priceForModel } from '../usage.js';
@@ -27,7 +27,7 @@ export interface CompactOptions {
   auto: boolean;
   /** 强制压缩：历史不足 keepTurns 时也至少压掉最老的一轮（上下文已超长时使用）。 */
   force?: boolean;
-  /** 会话选了只用 200K 时为 false；决定压缩输入能放多少（MODEL-26）。 */
+  /** 会话选了 200K 时为 false；决定压缩输入能放多少（MODEL-26）。 */
   longContext?: boolean;
   signal?: AbortSignal;
   /** 只压缩到这条消息为止（含）；之后的消息（进行中的 assistant 占位等）原样接在压缩结果之后。 */
@@ -102,12 +102,10 @@ async function summarize(
     createdAt: Date.now(),
   };
   const system = host.buildSystemFor(rec, { allowTask: false }).system;
-  const contextWindow = effectiveContextWindowFor(
-    options.model,
-    target.profile.modelCapabilities,
-    options.longContext,
-  );
-  if (contextWindow === undefined) throw new Error(missingContextWindowMessage(options.model));
+  const contextWindow = effectiveContextWindowFor(options.model, options.longContext);
+  if (contextWindow === undefined) {
+    throw new Error(missingContextWindowMessage(options.model, findEntry(options.model) !== undefined));
+  }
   const compactInput = compactRequestMessages(
     older.filter((message) => !message.notice),
     contextWindow,
@@ -116,6 +114,8 @@ async function summarize(
 
   const blocks: ContentBlock[] = [];
   let result: Awaited<ReturnType<typeof streamChat>>;
+  // 这次压缩请求发给上游的时刻：按时间段分档的模型按它计价。
+  const requestedAt = Date.now();
   try {
     result = await streamChat({
       profile: target.profile,
@@ -154,7 +154,7 @@ async function summarize(
       console.warn('[tandem] 写入项目记忆失败:', errorMessage(err));
     }
   }
-  recordCompactUsage(host, rec, options.model, target.profile, result.usage, target.keyId);
+  recordCompactUsage(host, rec, options.model, target.profile, result.usage, requestedAt, target.keyId);
   return summary;
 }
 
@@ -296,6 +296,7 @@ function recordCompactUsage(
   model: string,
   profile: NonNullable<ReturnType<Host['profileFor']>>,
   usage: Awaited<ReturnType<typeof streamChat>>['usage'],
+  requestedAt: number,
   keyId?: string,
 ): void {
   const inputTokens = usage.inputTokens || 0;
@@ -307,7 +308,7 @@ function recordCompactUsage(
   rec.usage.cacheReadTokens = (rec.usage.cacheReadTokens ?? 0) + cacheReadTokens;
   rec.usage.cacheWriteTokens = (rec.usage.cacheWriteTokens ?? 0) + cacheWriteTokens;
   const price = priceForModel(profile, model);
-  const cost = costOfUsage(price, { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }, profile.kind);
+  const cost = costOfUsage(price, { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }, requestedAt);
   if (cost !== undefined) rec.usage.costUsd = Math.round(((rec.usage.costUsd ?? 0) + cost) * 1e8) / 1e8;
   if (profile.kind !== 'demo') {
     host.usage.record({

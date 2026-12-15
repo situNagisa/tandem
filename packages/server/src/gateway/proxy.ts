@@ -169,7 +169,8 @@ interface CompletionMeta {
 
 function recordCompletion(meta: CompletionMeta, status: number, usage: Usage, error?: string, debugResponse?: string): void {
   const price = priceForModel(meta.profile, meta.model);
-  const costUsd = costOfUsage(price, usage, meta.profile.kind) ?? 0;
+  // 按时间段分档的模型按这次请求转发给上游的时刻计价。
+  const costUsd = costOfUsage(price, usage, meta.startedAt) ?? 0;
   if (status >= 200 && status < 300) {
     meta.host.usage.record({
       hostId: meta.host.config.hostId,

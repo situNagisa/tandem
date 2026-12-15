@@ -6,15 +6,12 @@ import path from 'node:path';
 import type {
   ContextSettings,
   KeyStrategy,
-  ModelCapabilities,
   Profile,
   ProfileGroup,
   ProfileGroupInput,
   ProfileInput,
   ProfileKey,
   ProviderKind,
-  ReasoningEffort,
-  UnitPrice,
 } from '@tandem/protocol';
 import type {
   HostConfig,
@@ -201,15 +198,13 @@ export class ProfileStore {
         };
         // MODEL-3：倍率只属于分组；旧数据里的账号级倍率直接丢弃（内测不迁移）。
         delete (profile as { multiplier?: number }).multiplier;
-        // MODEL-1：自定义单价只在分组里设置；旧账号级单价直接丢弃（内测不迁移）。
-        delete profile.price;
+        // MODEL-42：分组只保存倍率；旧数据里的账号级单价与模型能力覆盖直接丢弃。
+        delete (profile as { price?: unknown }).price;
+        delete (profile as { modelCapabilities?: unknown }).modelCapabilities;
         // 老数据没有 groups，按无分组账号处理；分组里的单 apiKey 迁移为 keys[0]
         const groups = normalizeStoredGroups(p.groups);
         if (groups.length) profile.groups = groups;
         else delete profile.groups;
-        const caps = normalizeModelCapabilities(p.modelCapabilities);
-        if (caps) profile.modelCapabilities = caps;
-        else delete profile.modelCapabilities;
         this.profiles.set(p.id, profile);
       }
     }
@@ -236,8 +231,6 @@ export class ProfileStore {
       defaultModel: input.defaultModel || normalizeModels(input.models)[0] || '',
       createdAt: now,
     };
-    const caps = normalizeModelCapabilities(input.modelCapabilities);
-    if (caps) profile.modelCapabilities = caps;
     const groups = buildGroups(input.groups, [], String(input.apiKey ?? ''));
     if (groups?.length) profile.groups = groups;
     this.profiles.set(profile.id, profile);
@@ -265,12 +258,6 @@ export class ProfileStore {
       if (input.balanceQuery) next.balanceQuery = { ...input.balanceQuery };
       else delete next.balanceQuery;
     }
-    // price 只在分组里设置；账号级单价不再读写（MODEL-1）。
-    if (input.modelCapabilities !== undefined) {
-      const caps = normalizeModelCapabilities(input.modelCapabilities);
-      if (caps) next.modelCapabilities = caps;
-      else delete next.modelCapabilities;
-    }
     // 传了 groups 就整体替换；带 id 且不带 apiKey 的分组保留原 key
     if (input.groups !== undefined) {
       const groups = buildGroups(input.groups, current.groups, current.apiKey);
@@ -286,28 +273,6 @@ export class ProfileStore {
     const ok = this.profiles.delete(id);
     if (ok) this.save();
     return ok;
-  }
-
-  /**
-   * 上游限制更小的单次输出上限时，把实际使用的值写进该分组的 modelCapabilities[模型名]
-   * （没有分组时写到账号）；写盘后重启用它直接发请求（MODEL-20）。
-   */
-  recordOutputLimit(
-    profileId: string,
-    groupId: string | undefined,
-    model: string,
-    maxOutputTokens: number,
-  ): boolean {
-    const profile = this.profiles.get(profileId);
-    if (!profile || !Number.isInteger(maxOutputTokens) || maxOutputTokens <= 0) return false;
-    const group = groupId ? profile.groups?.find((item) => item.id === groupId) : undefined;
-    const target = group ?? profile;
-    target.modelCapabilities = {
-      ...target.modelCapabilities,
-      [model]: { ...target.modelCapabilities?.[model], maxOutputTokens },
-    };
-    this.save();
-    return true;
   }
 
   /** 记录分组 Key 的运行状态（停用/冷却/最近错误）；keyId 为空时忽略。 */
@@ -338,9 +303,6 @@ export class ProfileStore {
       apiKeyMasked: profile.apiKeyMasked ?? maskApiKey(profile.apiKey),
       models: [...profile.models],
       defaultModel: profile.defaultModel,
-      ...(profile.modelCapabilities
-        ? { modelCapabilities: structuredClone(profile.modelCapabilities) }
-        : {}),
       ...(profile.groups?.length ? { groups: profile.groups.map((g) => toPublicGroup(g)) } : {}),
       ...(profile.balanceQuery ? { balanceQuery: { ...profile.balanceQuery } } : {}),
       ...(profile.balance ? { balance: { ...profile.balance } } : {}),
@@ -399,7 +361,6 @@ export class ProfileStore {
         ...(item.balance ? { balance: { ...item.balance } } : {}),
         models: normalizeModels(item.models),
         defaultModel: item.defaultModel || normalizeModels(item.models)[0] || '',
-        ...(item.modelCapabilities ? { modelCapabilities: normalizeModelCapabilities(item.modelCapabilities)! } : {}),
         ...(item.groups?.length
           ? {
               groups: item.groups.map((group) => ({
@@ -423,13 +384,9 @@ export class ProfileStore {
                 models: normalizeModels(group.models),
                 defaultModel: group.defaultModel || normalizeModels(group.models)[0] || '',
                 ...(group.multiplier !== undefined ? { multiplier: group.multiplier } : {}),
-                ...(group.price ? { price: normalizePrice(group.price)! } : {}),
                 ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
                 ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: [...group.fallbackGroupIds] } : {}),
                 ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
-                ...(group.modelCapabilities
-                  ? { modelCapabilities: normalizeModelCapabilities(group.modelCapabilities)! }
-                  : {}),
               })),
             }
           : {}),
@@ -500,33 +457,12 @@ function normalizeModels(models: unknown): string[] {
   return [...new Set(models.map((m) => String(m).trim()).filter(Boolean))];
 }
 
-/** 分组自定义单价：{ 模型名: { input, output } }，每百万 token 美元。 */
 /** 价格倍率：0 以上有限数；缺省/非法返回 undefined。 */
 export function normalizeMultiplier(value: unknown): number | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0 || n > 1000) return undefined;
   return Math.round(n * 1e6) / 1e6;
-}
-
-export function normalizePrice(value: unknown): Record<string, UnitPrice> | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const out: Record<string, UnitPrice> = {};
-  for (const [model, raw] of Object.entries(value as Record<string, unknown>)) {
-    const name = model.trim();
-    if (!name || !raw || typeof raw !== 'object') continue;
-    const price = raw as Record<string, unknown>;
-    const input = Number(price.input);
-    const output = Number(price.output);
-    if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) continue;
-    const entry: UnitPrice = { input, output };
-    for (const key of ['cacheRead', 'cacheWrite5m', 'cacheWrite1h'] as const) {
-      const value = Number(price[key]);
-      if (price[key] !== undefined && Number.isFinite(value) && value >= 0) entry[key] = value;
-    }
-    out[name] = entry;
-  }
-  return Object.keys(out).length ? out : undefined;
 }
 
 /** 分组的模型映射表：{ 模型名: 上游模型 id }；键值都 trim，键和值为空的条目丢弃。 */
@@ -538,68 +474,6 @@ export function normalizeModelMap(value: unknown): Record<string, string> | unde
     const upstream = typeof raw === 'string' ? raw.trim() : '';
     if (!name || !upstream) continue;
     out[name] = upstream;
-  }
-  return Object.keys(out).length ? out : undefined;
-}
-
-const EFFORT_VALUES: ReasoningEffort[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-
-/** 账号/分组上的模型能力覆盖：{ 模型名: { efforts, contextWindow, maxOutputTokens } }。 */
-export function normalizeModelCapabilities(
-  value: unknown,
-): Record<string, ModelCapabilities> | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const out: Record<string, ModelCapabilities> = {};
-  for (const [model, raw] of Object.entries(value as Record<string, unknown>)) {
-    const name = model.trim();
-    if (!name || !raw || typeof raw !== 'object') continue;
-    const caps = raw as {
-      efforts?: unknown;
-      effortLabels?: unknown;
-      defaultEffort?: unknown;
-      effortNote?: unknown;
-      contextWindow?: unknown;
-      maxOutputTokens?: unknown;
-    };
-    const item: ModelCapabilities = {};
-    if (Array.isArray(caps.efforts)) {
-      item.efforts = [
-        ...new Set(
-          caps.efforts.filter((e): e is ReasoningEffort =>
-            EFFORT_VALUES.includes(e as ReasoningEffort),
-          ),
-        ),
-      ];
-    }
-    if (caps.effortLabels && typeof caps.effortLabels === 'object' && !Array.isArray(caps.effortLabels)) {
-      const labels: Partial<Record<ReasoningEffort, string>> = {};
-      for (const [effort, label] of Object.entries(caps.effortLabels as Record<string, unknown>)) {
-        if (!EFFORT_VALUES.includes(effort as ReasoningEffort)) continue;
-        if (typeof label !== 'string' || !label.trim()) continue;
-        labels[effort as ReasoningEffort] = label.trim().slice(0, 40);
-      }
-      if (Object.keys(labels).length) item.effortLabels = labels;
-    }
-    if (EFFORT_VALUES.includes(caps.defaultEffort as ReasoningEffort)) {
-      item.defaultEffort = caps.defaultEffort as ReasoningEffort;
-    }
-    if (typeof caps.effortNote === 'string' && caps.effortNote.trim()) {
-      item.effortNote = caps.effortNote.trim().slice(0, 120);
-    }
-    const window = Number(caps.contextWindow);
-    if (Number.isInteger(window) && window > 0) item.contextWindow = window;
-    const maxOutput = Number(caps.maxOutputTokens);
-    if (Number.isInteger(maxOutput) && maxOutput > 0) item.maxOutputTokens = maxOutput;
-    if (
-      item.efforts !== undefined ||
-      item.effortLabels !== undefined ||
-      item.defaultEffort !== undefined ||
-      item.effortNote !== undefined ||
-      item.contextWindow !== undefined ||
-      item.maxOutputTokens !== undefined
-    ) {
-      out[name] = item;
-    }
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -670,12 +544,10 @@ export function normalizeStoredGroups(value: unknown): StoredProfileGroup[] {
     const name = typeof g.name === 'string' ? g.name.trim() : '';
     if (!name) continue;
     const models = normalizeModels(g.models);
-    const caps = normalizeModelCapabilities(g.modelCapabilities);
     const id = typeof g.id === 'string' && g.id ? g.id : randomUUID();
     const apiKey = typeof g.apiKey === 'string' ? g.apiKey : '';
     const keys = normalizeStoredKeys(g.keys, apiKey, id);
     const multiplier = normalizeMultiplier(g.multiplier);
-    const price = normalizePrice((g as { price?: unknown }).price);
     const modelMap = normalizeModelMap((g as { modelMap?: unknown }).modelMap);
     out.push({
       id,
@@ -689,8 +561,6 @@ export function normalizeStoredGroups(value: unknown): StoredProfileGroup[] {
       defaultModel:
         (typeof g.defaultModel === 'string' && g.defaultModel.trim()) || models[0] || '',
       ...(multiplier !== undefined ? { multiplier } : {}),
-      ...(price ? { price } : {}),
-      ...(caps ? { modelCapabilities: caps } : {}),
       ...(modelMap ? { modelMap } : {}),
       ...(typeof g.longContext === 'boolean' ? { longContext: g.longContext } : {}),
       ...(normalizeFallbackIds(g.fallbackGroupIds)?.length
@@ -792,16 +662,11 @@ function buildGroups(
     const old = prevById.get(id);
     const models = normalizeModels(raw.models);
     const kind = raw.kind && KINDS.includes(raw.kind) ? raw.kind : old?.kind;
-    const caps =
-      raw.modelCapabilities !== undefined
-        ? normalizeModelCapabilities(raw.modelCapabilities)
-        : old?.modelCapabilities;
     const keys = buildKeys(raw, old, fallbackKey);
     const keyStrategy = normalizeKeyStrategy(raw.keyStrategy) ?? old?.keyStrategy;
     const fallbackGroupIds = normalizeFallbackIds(raw.fallbackGroupIds) ?? old?.fallbackGroupIds;
     const multiplier =
       raw.multiplier !== undefined ? normalizeMultiplier(raw.multiplier) : old?.multiplier;
-    const price = raw.price !== undefined ? normalizePrice(raw.price) : old?.price;
     const modelMap =
       raw.modelMap !== undefined ? normalizeModelMap(raw.modelMap) : old?.modelMap;
     out.push({
@@ -817,9 +682,7 @@ function buildGroups(
       defaultModel:
         (typeof raw.defaultModel === 'string' && raw.defaultModel.trim()) || old?.defaultModel || models[0] || '',
       ...(multiplier !== undefined ? { multiplier } : {}),
-      ...(price ? { price } : {}),
       ...(modelMap ? { modelMap } : {}),
-      ...(caps ? { modelCapabilities: caps } : {}),
       ...(typeof raw.longContext === 'boolean' ? { longContext: raw.longContext } : {}),
       ...(fallbackGroupIds?.length ? { fallbackGroupIds } : {}),
     });
@@ -853,13 +716,9 @@ function toPublicGroup(group: StoredProfileGroup): ProfileGroup {
     models: [...group.models],
     defaultModel: group.defaultModel,
     ...(group.multiplier !== undefined ? { multiplier: group.multiplier } : {}),
-    ...(group.price ? { price: { ...group.price } } : {}),
     ...(typeof group.longContext === 'boolean' ? { longContext: group.longContext } : {}),
     ...(group.fallbackGroupIds?.length ? { fallbackGroupIds: [...group.fallbackGroupIds] } : {}),
     ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
-    ...(group.modelCapabilities
-      ? { modelCapabilities: structuredClone(group.modelCapabilities) }
-      : {}),
   };
 }
 
@@ -905,18 +764,8 @@ export function effectiveProfile(profile: StoredProfile, groupId?: string): Stor
     models: group.models.length ? [...group.models] : [...profile.models],
     defaultModel: group.defaultModel || group.models[0] || profile.defaultModel,
     ...(group.multiplier !== undefined ? { groupMultiplier: group.multiplier } : {}),
-    // 自定义单价只在分组里设置（MODEL-1），计价时原样使用、不乘倍率。
-    ...(group.price ? { price: { ...group.price } } : {}),
     // 模型映射表只影响发请求时的 model 字段（MODEL-13）；表外的模型原样发送。
     ...(group.modelMap ? { modelMap: { ...group.modelMap } } : {}),
-    ...(profile.modelCapabilities || group.modelCapabilities
-      ? {
-          modelCapabilities: {
-            ...profile.modelCapabilities,
-            ...group.modelCapabilities,
-          },
-        }
-      : {}),
   };
 }
 

@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { DelegationStrategy, ModelRoutingSettings, RoutePreference } from '@tandem/protocol';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import type { Host } from '../src/host.js';
+import { loadModelPrices } from '../src/model/index.js';
 import type { SessionRecord } from '../src/types.js';
 import {
   chooseAutoRoute,
@@ -17,12 +22,29 @@ import {
 } from '../src/model-routing.js';
 import { normalizeRoutingSettings } from '../src/routing-settings.js';
 
-const price = {
-  strong: { input: 10, output: 30 },
-  cheap: { input: 0.1, output: 0.2 },
-  kimi: { input: 4, output: 12 },
-  mid: { input: 1, output: 3 },
-};
+// 候选的上下文长度与单价只来自 model/ 的唯一入口：载入一份只含这四个型号的官方模型表。
+const tableHome = mkdtempSync(path.join(tmpdir(), 'tandem-routing-table-'));
+writeFileSync(
+  path.join(tableHome, 'model-prices.json'),
+  JSON.stringify({
+    version: MODEL_PRICE_TABLE_VERSION,
+    vendors: [
+      {
+        id: 'test-vendor',
+        label: '测试厂商',
+        source: 'https://example.test/pricing',
+        rules: [],
+        models: [
+          { model: 'strong', input: 10, output: 30, maxOutputTokens: 64_000, contextWindow: 200_000 },
+          { model: 'cheap', input: 0.1, output: 0.2, maxOutputTokens: 64_000, contextWindow: 200_000 },
+          { model: 'kimi', input: 4, output: 12, maxOutputTokens: 64_000, contextWindow: 200_000 },
+          { model: 'mid', input: 1, output: 3, maxOutputTokens: 64_000, contextWindow: 200_000 },
+        ],
+      },
+    ],
+  }),
+);
+loadModelPrices(tableHome);
 
 function fakeHost(
   routing: ModelRoutingSettings,
@@ -36,10 +58,6 @@ function fakeHost(
     baseUrl: 'http://127.0.0.1:1',
     models: ['strong', 'cheap', 'kimi', 'mid'],
     defaultModel: 'strong',
-    modelCapabilities: Object.fromEntries(
-      ['strong', 'cheap', 'kimi', 'mid'].map((model) => [model, { contextWindow: 200_000 }]),
-    ),
-    price,
     createdAt: 0,
   };
   return {

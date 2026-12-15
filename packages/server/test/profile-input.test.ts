@@ -32,3 +32,17 @@ test('不传备用分组时不写入该字段（保持原值）', () => {
   const input = parseProfileInput({ name: 'x', kind: 'anthropic', models: ['m'], defaultModel: 'm', groups: [{ name: 'g', models: [] }] });
   assert.equal('fallbackGroupIds' in (input.groups?.[0] ?? {}), false);
 });
+
+test('分组入参不带单价与模型能力覆盖（MODEL-42）', () => {
+  const input = parseProfileInput({
+    name: 'x',
+    kind: 'anthropic',
+    models: ['m'],
+    defaultModel: 'm',
+    groups: [{ name: 'g', models: ['m'], defaultModel: 'm', price: { m: { input: 1, output: 2 } }, modelCapabilities: { m: { maxOutputTokens: 1 } } }],
+  });
+  const group = input.groups?.[0] as Record<string, unknown> | undefined;
+  assert.equal('price' in (group ?? {}), false);
+  assert.equal('modelCapabilities' in (group ?? {}), false);
+  assert.equal('modelCapabilities' in (input as Record<string, unknown>), false);
+});
