@@ -30,8 +30,10 @@ function limitsOf(entry: PartialEntry): Pick<PartialEntry, 'maxOutputTokens' | '
 }
 
 /**
- * 各档按起点排序后相邻两档首尾相接；页面列出的档位不满足不变量（不是从 0 开始、有缺口或重叠、
- * 最后一档还有上限）时抛出「模型 X 的档位 …」，这条规则失败，不取其中一部分。
+ * 各档按起点排序后相邻两档首尾相接；页面列出的档位不满足不变量（不是从 0 开始、有缺口或重叠）
+ * 时抛出「模型 X 的档位 …」，这条规则失败，不取其中一部分。
+ * 最后一档在页面上写的上限（如「256k<Input<=1m」的 1m）不存：规格 MODEL-45 里最后一档的上限是
+ * 模型的上下文长度，契约里最后一档没有 to。
  */
 export function promptTiersOf(model: string, items: Array<{ from: number; to?: number; entry: PartialEntry }>): ModelPriceTier[] {
   const sorted = [...items].sort((left, right) => left.from - right.from);
@@ -40,7 +42,7 @@ export function promptTiersOf(model: string, items: Array<{ from: number; to?: n
     if (next && item.to !== undefined && item.to !== next.from) {
       throw new Error(`模型 ${model} 的档位 ${promptTierId(item.from)} 上限 ${item.to} 与下一档的起点 ${next.from} 不一致`);
     }
-    const to = next ? next.from : item.to;
+    const to = next ? next.from : undefined;
     return {
       kind: 'prompt',
       id: promptTierId(item.from),

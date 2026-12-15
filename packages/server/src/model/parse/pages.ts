@@ -228,9 +228,10 @@ function parsePageOf(
       }
       items.push({ ...tiers.bounds[index]!, entry: rate });
     }
-    // 有分档时不再留无分档单价（两者二选一）。
+    // 先并成档位（第一档用的就是 entry 本身），再删掉无分档单价（两者二选一）。
+    const priceTiers = promptTiersOf(model, items);
     for (const [field] of prices) delete entry[field === 'cacheWrite' ? 'cacheWrite5m' : field];
-    entry.tiers = promptTiersOf(model, items);
+    entry.tiers = priceTiers;
     return entry;
   }
 
