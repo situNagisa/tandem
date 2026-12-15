@@ -1,75 +1,115 @@
-// 输出上限验收测试（product/features/output-limit.md：MODEL-17…20、CONV-21）。
+// 输出上限验收测试（product/features/output-limit.md：MODEL-17、MODEL-19、MODEL-20、CONV-21；
+// product/features/model-map.md：MODEL-12）。
 //
-// 当前行为（product/features/output-limit.md：MODEL-17…20；MODEL-12）：
-// - 一个模型的单次输出上限按顺序取，先取到的生效，都按模型名查（MODEL-12）：分组里为它设置的值
-//   （ProfileGroupInput.modelCapabilities[模型名].maxOutputTokens，只认完全相同的模型名）；
-//   官方模型表里的 maxOutputTokens（<TANDEM_HOME>/model-prices.json，version 为 MODEL_PRICE_TABLE_VERSION）；
-//   LiteLLM 汇总数据里的 maxOutputTokens（MODEL-34）；
-//   全局默认值 1,048,576——只在官方模型表或 LiteLLM 里有这个模型、而两处都没有公布它的最大输出时使用。
-//   官方模型表与 LiteLLM 里都没有这个模型、分组也没设置 = 未知。解析入口在 packages/server/src/model/
-//   （经 index.ts 导出），显示（GET /api/models/capabilities）与发送（agent 循环 → providers）都用它。
-// - ModelInfo.maxOutputTokensSource 取 'group' | 'official' | 'litellm' | 'default'；
-//   inheritedMaxOutputTokens / inheritedMaxOutputTokensSource 是不含分组设置时生效的值与来源
-//   （'official' | 'litellm' | 'default'），两处都没有这个模型时两者都不返回；未知的模型不返回 maxOutputTokens 与来源。
-// - 未知时这一轮在发出任何上游请求之前以出错结束，错误文字包含模型名与两种补法。
-// - 上游以更小的最大值拒绝时，只认 Anthropic / OpenAI / DeepSeek 三种明确写法，按给出的值重试
-//   一次；成功后把值写入该分组的 modelCapabilities[模型名].maxOutputTokens（落盘），本轮出一条
-//   写明实际值的提示；报错里没有给出最大值则不重试、原样显示上游错误、不写任何东西。
+// 当前行为（product/features/output-limit.md；MODEL-12）：
+// - 一个模型的单次输出上限按顺序取，先取到的生效，都按模型名查（MODEL-12）：「模型价格」页为它手填的值
+//   （<TANDEM_HOME>/model-prices-custom.json）；官方模型表里的 maxOutputTokens（<TANDEM_HOME>/model-prices.json，
+//   version 为 MODEL_PRICE_TABLE_VERSION）；LiteLLM 汇总数据里的 maxOutputTokens（MODEL-34）。
+//   三处都没有 = 未知，没有全局默认值。解析入口在 packages/server/src/model/（经 index.ts 导出），
+//   显示（GET /api/models/capabilities）与发送（agent 循环 → providers）都用它。
+// - ModelInfo.maxOutputTokensSource 取 'custom' | 'official' | 'litellm' | 'demo'；未知的模型不返回
+//   maxOutputTokens 与来源。
+// - 未知时这一轮在发出任何上游请求之前以出错结束：模型在官方模型表里时补法是到「模型价格」页手填这一格，
+//   不在时补法是到「模型价格」页刷新对应厂商的官方数据；两种情况的文案不互相引用。
+// - 上游以更小的最大值拒绝时，只认 Anthropic / OpenAI / DeepSeek 三种明确写法，按给出的值重试一次；
+//   本轮出一条写明这次请求用的值与上游给出的值的提示，不落盘（分组与手填值文件都不写，下一轮第一发
+//   仍用原来的值）；报错里没有给出最大值则不重试、原样显示上游错误。
 //
-// 只通过公开入口断言：Host + runTurn（agent 循环）、GET /api/models/capabilities、
-// ProfileStore（存储读回）、本地回环假上游收到的请求体。官方模型表的内容由测试自己写入临时
-// TANDEM_HOME，不依赖内置快照的具体数字。
+// 只通过公开入口断言：Host + runTurn（agent 循环）、GET /api/models/capabilities、ProfileStore（存储读回）、
+// 本地回环假上游收到的请求体、临时 TANDEM_HOME 里的数据文件本身。官方模型表、手填值与 LiteLLM 副本的内容
+// 由测试自己写入临时 TANDEM_HOME，不依赖内置快照的具体数字。
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import type { ModelInfo, ProfileInput, ProfileKeyInput } from '@tandem/protocol';
-import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
+import type {
+  LitellmEntry,
+  ModelEffortLevel,
+  ModelInfo,
+  ModelPriceCustomEntry,
+  ModelPriceCustomTable,
+  ModelPriceEntry,
+  ModelPriceVendor,
+  ProfileInput,
+} from '@tandem/protocol';
+import { MODEL_PRICE_CUSTOM_VERSION, MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { Host as HostClass } from '../src/host.js';
 import { runTurn } from '../src/agent/loop.js';
-import { ProfileStore, effectiveProfile } from '../src/config.js';
-import { builtinCapabilities } from '../src/providers/capabilities.js';
+import { ProfileStore } from '../src/config.js';
 import { createApp } from '../src/server.js';
 import type { SessionRecord } from '../src/types.js';
 
 // ---------- 走查工具 ----------
 
-type FixtureModel = {
-  model: string;
-  input: number;
-  output: number;
-  maxOutputTokens?: number;
-  contextWindow?: number;
+const VENDOR_LABELS: Record<string, string> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+  deepseek: 'DeepSeek',
+  glm: 'GLM',
+  kimi: 'Kimi',
+  qwen: 'Qwen',
+  minimax: 'MiniMax',
 };
 
-/** 写一份当前格式版本（MODEL_PRICE_TABLE_VERSION）的官方模型表（单厂商），Host 构造时载入。 */
-function writeModelTable(home: string, models: FixtureModel[]): void {
+/** 官方模型表里的一个厂商（带一条合法的解析规则，夹具不刷新）。 */
+function vendor(id: string, models: ModelPriceEntry[]): ModelPriceVendor {
+  return {
+    id,
+    label: VENDOR_LABELS[id] ?? id,
+    source: 'https://example.test/pricing',
+    updatedAt: '2026-11-27',
+    rules: [
+      {
+        type: 'html-table',
+        url: 'https://example.test/pricing',
+        table: 'table',
+        columns: { model: 0, input: 1, output: 2, maxOutputTokens: 3 },
+      },
+    ],
+    models,
+  };
+}
+
+/** 只含占位条目的 LiteLLM 副本：避免内置快照给真实型号兜底，让「LiteLLM 里没有这个型号」确定。 */
+const PLACEHOLDER_LITELLM: LitellmEntry[] = [
+  { key: 'anthropic/e2e-litellm-placeholder', provider: 'anthropic', input: 1, output: 2 },
+];
+
+/**
+ * 写一份夹具数据，Host 构造时载入：官方模型表（v8）、手填值（标记预设迁移已做过，不让载入时改写它）、
+ * LiteLLM 副本（缺省只含占位条目）。
+ */
+function writeData(
+  home: string,
+  options: {
+    vendors: ModelPriceVendor[];
+    custom?: Record<string, ModelPriceCustomEntry>;
+    litellm?: LitellmEntry[];
+  },
+): void {
   writeFileSync(
     path.join(home, 'model-prices.json'),
+    JSON.stringify({ version: MODEL_PRICE_TABLE_VERSION, vendors: options.vendors }, null, 2),
+  );
+  const custom: ModelPriceCustomTable = {
+    version: MODEL_PRICE_CUSTOM_VERSION,
+    revision: 1,
+    presetMigrated: true,
+    models: options.custom ?? {},
+  };
+  writeFileSync(path.join(home, 'model-prices-custom.json'), JSON.stringify(custom, null, 2));
+  writeFileSync(
+    path.join(home, 'model-prices-litellm.json'),
     JSON.stringify(
       {
-        version: MODEL_PRICE_TABLE_VERSION,
-        vendors: [
-          {
-            id: 'test-vendor',
-            label: '测试厂商',
-            source: 'https://example.test/pricing',
-            updatedAt: '2026-11-27',
-            rules: [
-              {
-                type: 'html-table',
-                url: 'https://example.test/pricing',
-                table: 'table',
-                columns: { model: 0, input: 1, output: 2, maxOutputTokens: 3 },
-              },
-            ],
-            models,
-          },
-        ],
+        url: 'https://example.test/litellm.json',
+        fetchedAt: '2026-12-14T00:00:00.000Z',
+        entries: options.litellm ?? PLACEHOLDER_LITELLM,
       },
       null,
       2,
@@ -182,14 +222,16 @@ function requestsWith(captured: Captured[], marker: string): Captured[] {
   return chatRequests(captured).filter((item) => lastUserText(item.body).includes(marker));
 }
 
+/** 请求体里的单次输出上限（新版 OpenAI 推理模型用 max_completion_tokens）。 */
+function limitOf(request: Captured): number | undefined {
+  return request.body.max_tokens ?? request.body.max_completion_tokens;
+}
+
 type GroupInput = {
   id?: string;
-  name: string;
-  apiKey: string;
-  keys?: ProfileKeyInput[];
-  models: string[];
-  defaultModel: string;
-  modelCapabilities?: Record<string, { maxOutputTokens?: number; contextWindow?: number }>;
+  name?: string;
+  /** 分组里另外列出的模型名（只影响分组可选模型，不影响输出上限查找）。 */
+  extraModels?: string[];
   modelMap?: Record<string, string>;
 };
 
@@ -205,23 +247,19 @@ type Fixture = {
 };
 
 /**
- * 建一份临时环境：写模型表 → 起假上游 → Host + REST → 建账号/分组 → 跑用例 → 清理。
- * respond 收到上游请求，返回响应；模型列表请求默认 404（能力接口回落到内置能力）。
+ * 建一份临时环境：写数据文件 → 起假上游 → Host + REST → 建账号/分组 → 跑用例 → 清理。
+ * respond 收到上游请求，返回响应；模型列表请求默认 404（上游没有声明任何能力）。
  */
 async function withFixture(
   options: {
     label: string;
-    models: FixtureModel[];
+    vendors: ModelPriceVendor[];
+    custom?: Record<string, ModelPriceCustomEntry>;
+    litellm?: LitellmEntry[];
     kind?: 'anthropic' | 'openai' | 'openai-compatible';
     model: string;
-    group?: Omit<GroupInput, 'id' | 'name' | 'apiKey' | 'models' | 'defaultModel'> & {
-      name?: string;
-      id?: string;
-      /** 分组里另外列出的模型名（只影响分组可选模型，不影响输出上限查找）。 */
-      extraModels?: string[];
-    };
-    accountCapabilities?: Record<string, { maxOutputTokens?: number }>;
-    /** GET 模型列表的响应体；缺省 404（能力接口回落到内置能力）。 */
+    group?: GroupInput;
+    /** GET 模型列表的响应体；缺省 404。 */
     modelsList?: string;
     respond?: (captured: Captured, attempt: number) => Reply;
   },
@@ -229,7 +267,7 @@ async function withFixture(
 ): Promise<void> {
   const home = tempDir(options.label);
   const cwd = tempDir(`${options.label}-cwd`);
-  writeModelTable(home, options.models);
+  writeData(home, options);
   try {
     const respond =
       options.respond ??
@@ -257,7 +295,6 @@ async function withFixture(
             apiKey: 'sk-account',
             models: [options.model],
             defaultModel: options.model,
-            ...(options.accountCapabilities ? { modelCapabilities: options.accountCapabilities } : {}),
             ...(options.group
               ? {
                   groups: [
@@ -267,9 +304,6 @@ async function withFixture(
                       apiKey: 'sk-group',
                       models: [options.model, ...(options.group.extraModels ?? [])],
                       defaultModel: options.model,
-                      ...(options.group.modelCapabilities
-                        ? { modelCapabilities: options.group.modelCapabilities }
-                        : {}),
                       ...(options.group.modelMap ? { modelMap: options.group.modelMap } : {}),
                     },
                   ],
@@ -298,10 +332,15 @@ async function withFixture(
   }
 }
 
-/** 能力接口：GET /api/models/capabilities。 */
-async function capabilities(fixture: Fixture, model: string): Promise<ModelInfo> {
-  const query = new URLSearchParams({ profileId: fixture.profileId, model });
-  if (fixture.groupId) query.set('groupId', fixture.groupId);
+/** 能力接口：GET /api/models/capabilities（缺省用夹具的账号与分组）。 */
+async function capabilities(
+  fixture: Fixture,
+  model: string,
+  target: { profileId?: string; groupId?: string | null } = {},
+): Promise<ModelInfo> {
+  const query = new URLSearchParams({ profileId: target.profileId ?? fixture.profileId, model });
+  const groupId = target.groupId === undefined ? fixture.groupId : target.groupId;
+  if (groupId) query.set('groupId', groupId);
   const res = await fixture.app.inject({
     method: 'GET',
     url: `/api/models/capabilities?${query.toString()}`,
@@ -314,7 +353,7 @@ async function capabilities(fixture: Fixture, model: string): Promise<ModelInfo>
 /** 新建会话、追加一条用户消息、跑一轮，返回本轮结果。 */
 async function turn(
   fixture: Fixture,
-  options: { text: string; effort?: string; model?: string; permissionMode?: string },
+  options: { text: string; effort?: ModelEffortLevel; model?: string; permissionMode?: string },
 ) {
   const session = await fixture.host.createSession({
     cwd: fixture.cwd,
@@ -346,197 +385,203 @@ function noticeTexts(session: SessionRecord): string[] {
     );
 }
 
-// ---------- MODEL-17：官方模型表 ----------
+/** 上限未知时这一轮的错误文字：模型在官方模型表里 / 不在，两种补法各一句。 */
+const missingInTable = (model: string) =>
+  `模型 ${model} 的单次输出上限未知，无法发送请求。请到「模型价格」页为这个模型手填「最大输出」。`;
+const missingOutOfTable = (model: string) =>
+  `模型 ${model} 的单次输出上限未知，无法发送请求。它不在官方模型表里，请到「模型价格」页刷新对应厂商的官方数据；官方页面上没有这个型号时无法使用（「模型价格」页没有这一行，手填不到）。`;
 
-test('[MODEL-17] 官方模型表里有这个模型名：发出的 max_tokens 与能力接口都用表里的值、来源 official', async () => {
+function assertNoOutputLimit(info: ModelInfo): void {
+  assert.equal(
+    Object.hasOwn(info, 'maxOutputTokens'),
+    false,
+    `未知模型不应返回 maxOutputTokens：${JSON.stringify(info)}`,
+  );
+  assert.equal(
+    Object.hasOwn(info, 'maxOutputTokensSource'),
+    false,
+    `未知模型不应返回 maxOutputTokensSource：${JSON.stringify(info)}`,
+  );
+}
+
+/** 分组里没有写进任何模型数值（不落盘）。 */
+function assertNothingRecorded(fixture: Fixture): void {
+  const reopened = new ProfileStore(fixture.home);
+  const group = reopened.get(fixture.profileId)?.groups?.[0] as Record<string, unknown> | undefined;
+  assert.equal(group?.modelCapabilities, undefined, '分组里写进了模型能力');
+  assert.equal(
+    readFileSync(path.join(fixture.home, 'profiles.json'), 'utf8').includes('modelCapabilities'),
+    false,
+    'profiles.json 里写进了模型能力',
+  );
+}
+
+// ---------- MODEL-17：取值顺序 ----------
+
+test('[MODEL-17] 官方模型表里有这个模型名：能力接口与发出的 max_tokens 都用表里的值，来源 official（盖过 LiteLLM）', async () => {
   await withFixture(
     {
       label: 'official',
-      models: [{ model: 'limit-official-model', input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
-      model: 'limit-official-model',
+      vendors: [
+        vendor('anthropic', [
+          {
+            model: 'claude-sonnet-4-5',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 50_000,
+            contextWindow: 200_000,
+          },
+        ]),
+      ],
+      litellm: [
+        {
+          key: 'anthropic/claude-sonnet-4-5',
+          provider: 'anthropic',
+          input: 9,
+          output: 18,
+          maxOutputTokens: 90_000,
+          contextWindow: 900_000,
+        },
+      ],
+      model: 'claude-sonnet-4-5',
       group: {},
     },
     async (fixture) => {
-      const info = await capabilities(fixture, 'limit-official-model');
+      const info = await capabilities(fixture, 'claude-sonnet-4-5');
       assert.equal(info.maxOutputTokens, 50_000, '能力接口没有用官方模型表的最大输出');
       assert.equal(info.maxOutputTokensSource, 'official');
-      assert.equal(info.inheritedMaxOutputTokens, 50_000, '分组没设置时继承值应是官方值');
-      assert.equal(info.inheritedMaxOutputTokensSource, 'official');
 
       const { result } = await turn(fixture, { text: '[#official] 请回答' });
       assert.equal(result.reason, 'done', result.error);
       const requests = requestsWith(fixture.captured, '[#official]');
       assert.equal(requests.length, 1);
-      assert.equal(requests[0]!.body.max_tokens, 50_000, '发给上游的 max_tokens 不是官方模型表的值');
+      assert.equal(limitOf(requests[0]!), 50_000, '发给上游的 max_tokens 不是官方模型表的值');
     },
   );
 });
 
-// ---------- MODEL-17：全局默认值 ----------
-
-test('[MODEL-17] 表里有这个模型、官方没有公布最大输出、分组没设置：两种协议发出的 max_tokens 都是全局默认值 1,048,576，来源 default', async () => {
-  // 官方模型表里有这个名字，但没有 maxOutputTokens：按 MODEL-17 用全局默认值 1,048,576。
-  const models: FixtureModel[] = [{ model: 'limit-default-model', input: 1, output: 2, contextWindow: 400_000 }];
-
-  // Anthropic 协议。
-  await withFixture(
-    { label: 'default-anthropic', models, model: 'limit-default-model', group: {} },
-    async (fixture) => {
-      const info = await capabilities(fixture, 'limit-default-model');
-      assert.equal(info.maxOutputTokens, 1_048_576, '能力接口没有用全局默认值');
-      assert.equal(info.maxOutputTokensSource, 'default');
-      assert.equal(info.inheritedMaxOutputTokens, 1_048_576, '继承值应是全局默认值');
-      assert.equal(info.inheritedMaxOutputTokensSource, 'default');
-
-      const { result } = await turn(fixture, { text: '[#default-a] 请回答' });
-      assert.equal(result.reason, 'done', result.error);
-      const requests = requestsWith(fixture.captured, '[#default-a]');
-      assert.equal(requests.length, 1, '默认上限的模型没有发出一轮请求');
-      assert.equal(requests[0]!.body.max_tokens, 1_048_576, 'Anthropic 发出的 max_tokens 不是全局默认值');
-    },
-  );
-
-  // OpenAI 兼容协议。
-  await withFixture(
-    { label: 'default-openai', models, kind: 'openai-compatible', model: 'limit-default-model', group: {} },
-    async (fixture) => {
-      const info = await capabilities(fixture, 'limit-default-model');
-      assert.equal(info.maxOutputTokens, 1_048_576, '能力接口没有用全局默认值');
-      assert.equal(info.maxOutputTokensSource, 'default');
-      assert.equal(info.inheritedMaxOutputTokens, 1_048_576);
-      assert.equal(info.inheritedMaxOutputTokensSource, 'default');
-
-      const { result } = await turn(fixture, { text: '[#default-o] 请回答' });
-      assert.equal(result.reason, 'done', result.error);
-      const requests = requestsWith(fixture.captured, '[#default-o]');
-      assert.equal(requests.length, 1, '默认上限的模型没有发出一轮请求');
-      assert.equal(requests[0]!.body.max_tokens, 1_048_576, 'OpenAI 兼容发出的 max_tokens 不是全局默认值');
-    },
-  );
-});
-
-test('[MODEL-17] 表里有这个模型但官方没有最大输出时分组设置优先：来源 group，继承值仍是默认值 1,048,576', async () => {
+test('[MODEL-17] 价格页手填的值优先于官方：来源 custom，对所有账号与分组生效', async () => {
   await withFixture(
     {
-      label: 'default-group',
-      models: [{ model: 'limit-default-group-model', input: 1, output: 2, contextWindow: 400_000 }],
-      model: 'limit-default-group-model',
-      group: { modelCapabilities: { 'limit-default-group-model': { maxOutputTokens: 30_000 } } },
-    },
-    async (fixture) => {
-      const info = await capabilities(fixture, 'limit-default-group-model');
-      assert.equal(info.maxOutputTokens, 30_000, '分组设置没有覆盖默认值');
-      assert.equal(info.maxOutputTokensSource, 'group');
-      assert.equal(info.inheritedMaxOutputTokens, 1_048_576, '分组设置后继承值仍是全局默认值');
-      assert.equal(info.inheritedMaxOutputTokensSource, 'default');
-
-      const { result } = await turn(fixture, { text: '[#default-group] 请回答' });
-      assert.equal(result.reason, 'done', result.error);
-      const requests = requestsWith(fixture.captured, '[#default-group]');
-      assert.equal(requests[0]!.body.max_tokens, 30_000, '发出的 max_tokens 不是分组设置的值');
-    },
-  );
-});
-
-// ---------- MODEL-17：分组设置（只认完全相同的模型名） ----------
-
-test('[MODEL-17] 分组里设置了值就用分组的（来源 group）；只设置名字是前缀的键不生效', async () => {
-  await withFixture(
-    {
-      label: 'group',
-      models: [
-        { model: 'limit-group-model', input: 1, output: 2, maxOutputTokens: 40_000, contextWindow: 200_000 },
-        { model: 'limit-prefix-model', input: 1, output: 2, maxOutputTokens: 40_000, contextWindow: 200_000 },
+      label: 'custom',
+      vendors: [
+        vendor('anthropic', [
+          {
+            model: 'claude-sonnet-4-5',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 50_000,
+            contextWindow: 200_000,
+          },
+        ]),
       ],
-      model: 'limit-group-model',
-      group: {
-        extraModels: ['limit-prefix-model'],
-        modelCapabilities: {
-          'limit-group-model': { maxOutputTokens: 30_000 },
-          'limit-prefix': { maxOutputTokens: 20_000 },
-        },
-      },
+      custom: { 'claude-sonnet-4-5': { maxOutputTokens: 30_000 } },
+      model: 'claude-sonnet-4-5',
+      group: {},
     },
     async (fixture) => {
-      const grouped = await capabilities(fixture, 'limit-group-model');
-      assert.equal(grouped.maxOutputTokens, 30_000, '分组设置没有覆盖官方值');
-      assert.equal(grouped.maxOutputTokensSource, 'group');
-      assert.equal(grouped.inheritedMaxOutputTokens, 40_000, '分组设置后继承值仍应是官方值');
-      assert.equal(grouped.inheritedMaxOutputTokensSource, 'official');
+      const info = await capabilities(fixture, 'claude-sonnet-4-5');
+      assert.equal(info.maxOutputTokens, 30_000, '手填值没有盖过官方值');
+      assert.equal(info.maxOutputTokensSource, 'custom');
 
-      const { result } = await turn(fixture, { text: '[#group] 请回答' });
+      const { result } = await turn(fixture, { text: '[#custom] 请回答' });
       assert.equal(result.reason, 'done', result.error);
-      const requests = requestsWith(fixture.captured, '[#group]');
-      assert.equal(requests[0]!.body.max_tokens, 30_000, '发给上游的 max_tokens 不是分组设置的值');
+      assert.equal(
+        limitOf(requestsWith(fixture.captured, '[#custom]')[0]!),
+        30_000,
+        '发给上游的 max_tokens 不是手填的值',
+      );
 
-      // limit-prefix 是 limit-prefix-model 的前缀：不能套用。
-      const prefixed = await capabilities(fixture, 'limit-prefix-model');
-      assert.equal(prefixed.maxOutputTokens, 40_000, '前缀键被当成了这个模型的值');
-      assert.equal(prefixed.maxOutputTokensSource, 'official');
-      assert.equal(prefixed.inheritedMaxOutputTokens, 40_000, '前缀键不应影响继承的官方值');
-      assert.equal(prefixed.inheritedMaxOutputTokensSource, 'official');
+      // 手填值全局生效：同一账号的另一个分组、另一个账号看到的都是它。
+      const other = await fixture.host.profiles.create({
+        name: '另一个账号',
+        kind: 'anthropic',
+        baseUrl: fixture.baseUrl,
+        apiKey: 'sk-other',
+        models: ['claude-sonnet-4-5'],
+        defaultModel: 'claude-sonnet-4-5',
+      } as unknown as ProfileInput);
+      for (const target of [{ groupId: null }, { profileId: other.id }]) {
+        const elsewhere = await capabilities(fixture, 'claude-sonnet-4-5', target);
+        assert.equal(elsewhere.maxOutputTokens, 30_000, `手填值没有对 ${JSON.stringify(target)} 生效`);
+        assert.equal(elsewhere.maxOutputTokensSource, 'custom');
+      }
     },
   );
 });
 
-// ---------- MODEL-17：官方模型表里没有这个模型、分组也没设置 ----------
-
-test('[MODEL-17] 官方模型表里没有这个模型、分组也没设置：发出上游请求之前这一轮以出错结束，错误写明模型名与两种补法', async () => {
+test('[MODEL-17] 官方没有公布最大输出时落到 LiteLLM（来源 litellm）；手填仍优先于 LiteLLM', async () => {
   await withFixture(
     {
-      label: 'unknown',
-      models: [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000, contextWindow: 200_000 }],
-      model: 'limit-unknown-model',
-      // 上下文长度显式给出，本轮只因输出上限未知而失败（MODEL-23）。
-      group: { modelCapabilities: { 'limit-unknown-model': { contextWindow: 200_000 } } },
+      label: 'litellm',
+      vendors: [
+        vendor('anthropic', [
+          { model: 'claude-haiku-4-5', input: 1, output: 2, contextWindow: 200_000 },
+          { model: 'claude-opus-4-5', input: 1, output: 2, contextWindow: 200_000 },
+        ]),
+      ],
+      custom: { 'claude-opus-4-5': { maxOutputTokens: 12_000 } },
+      litellm: [
+        {
+          key: 'anthropic/claude-haiku-4-5',
+          provider: 'anthropic',
+          input: 1,
+          output: 2,
+          maxOutputTokens: 77_000,
+          contextWindow: 200_000,
+        },
+        {
+          key: 'anthropic/claude-opus-4-5',
+          provider: 'anthropic',
+          input: 1,
+          output: 2,
+          maxOutputTokens: 88_000,
+          contextWindow: 200_000,
+        },
+      ],
+      model: 'claude-haiku-4-5',
+      group: { extraModels: ['claude-opus-4-5'] },
     },
     async (fixture) => {
-      const { result } = await turn(fixture, { text: '[#unknown] 请回答' });
-      assert.equal(result.reason, 'error', '上限未知的模型不能正常发送');
-      const error = result.error ?? '';
-      assert.match(error, /limit-unknown-model/, `错误里没有模型名：${error}`);
-      assert.match(error, /模型价格|官方.*数据|官方模型表/, `错误里没有提到「模型价格」这种补法：${error}`);
-      assert.match(error, /分组/, `错误里没有提到分组设置这种补法：${error}`);
-      assert.equal(chatRequests(fixture.captured).length, 0, '上限未知时仍然向上游发了请求');
+      const fallback = await capabilities(fixture, 'claude-haiku-4-5');
+      assert.equal(fallback.maxOutputTokens, 77_000, '官方没有最大输出时没有落到 LiteLLM');
+      assert.equal(fallback.maxOutputTokensSource, 'litellm');
+      const first = await turn(fixture, { text: '[#litellm] 请回答' });
+      assert.equal(first.result.reason, 'done', first.result.error);
+      assert.equal(limitOf(requestsWith(fixture.captured, '[#litellm]')[0]!), 77_000);
 
-      const info = await capabilities(fixture, 'limit-unknown-model');
-      assert.equal(
-        Object.hasOwn(info, 'maxOutputTokens'),
-        false,
-        `未知模型不应返回 maxOutputTokens：${JSON.stringify(info)}`,
-      );
-      assert.equal(
-        Object.hasOwn(info, 'maxOutputTokensSource'),
-        false,
-        `未知模型不应返回 maxOutputTokensSource：${JSON.stringify(info)}`,
-      );
-      // 表里没有这个模型：继承值与其来源也不返回。
-      assert.equal(
-        Object.hasOwn(info, 'inheritedMaxOutputTokens'),
-        false,
-        `表里没有这个模型时不应返回 inheritedMaxOutputTokens：${JSON.stringify(info)}`,
-      );
-      assert.equal(
-        Object.hasOwn(info, 'inheritedMaxOutputTokensSource'),
-        false,
-        `表里没有这个模型时不应返回 inheritedMaxOutputTokensSource：${JSON.stringify(info)}`,
-      );
+      const manual = await capabilities(fixture, 'claude-opus-4-5');
+      assert.equal(manual.maxOutputTokens, 12_000, '手填值没有盖过 LiteLLM');
+      assert.equal(manual.maxOutputTokensSource, 'custom');
+      const second = await turn(fixture, { text: '[#litellm-manual] 请回答', model: 'claude-opus-4-5' });
+      assert.equal(second.result.reason, 'done', second.result.error);
+      assert.equal(limitOf(requestsWith(fixture.captured, '[#litellm-manual]')[0]!), 12_000);
     },
   );
 });
 
-// ---------- MODEL-17：其它来源都不起作用 ----------
-
-test('[MODEL-17] 上游模型列表的 max_tokens 与存量数据的 reportedLimits 都不决定输出上限', async () => {
-  // 来源一：拉取模型列表时上游带回 max_tokens。
+test('[MODEL-17] 只按模型名查：手填值文件里只写名字是前缀的键不生效，上游模型列表里的 max_tokens 不是来源', async () => {
   await withFixture(
     {
-      label: 'reported',
-      models: [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000, contextWindow: 200_000 }],
-      model: 'limit-report-model',
-      group: { modelCapabilities: { 'limit-report-model': { contextWindow: 200_000 } } },
+      label: 'by-name',
+      vendors: [
+        vendor('anthropic', [
+          {
+            model: 'claude-sonnet-4-5',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 40_000,
+            contextWindow: 200_000,
+          },
+          { model: 'claude-sonnet-4', input: 1, output: 2, maxOutputTokens: 20_000, contextWindow: 200_000 },
+        ]),
+      ],
+      // claude-sonnet-4 是 claude-sonnet-4-5 的前缀：不能套用。
+      custom: { 'claude-sonnet-4': { maxOutputTokens: 11_000 } },
+      model: 'claude-sonnet-4-5',
+      group: {},
       modelsList: JSON.stringify({
-        data: [{ id: 'limit-report-model', object: 'model', max_tokens: 7_777 }],
+        data: [{ id: 'claude-sonnet-4-5', object: 'model', max_tokens: 7_777 }],
       }),
     },
     async (fixture) => {
@@ -547,92 +592,155 @@ test('[MODEL-17] 上游模型列表的 max_tokens 与存量数据的 reportedLim
       });
       assert.equal(listed.ok, true, listed.error);
       assert.ok(
-        listed.models.some((model) => model.id === 'limit-report-model'),
+        listed.models.some((model) => model.id === 'claude-sonnet-4-5'),
         '假上游的模型列表没有返回这个模型',
       );
 
-      const { result } = await turn(fixture, { text: '[#report] 请回答' });
-      assert.equal(result.reason, 'error', '上游模型列表的 max_tokens 不应让未知模型变成可发送');
-      assert.equal(requestsWith(fixture.captured, '[#report]').length, 0);
+      const info = await capabilities(fixture, 'claude-sonnet-4-5');
+      assert.equal(info.maxOutputTokens, 40_000, '前缀键或上游模型列表的 max_tokens 被当成了这个模型的上限');
+      assert.equal(info.maxOutputTokensSource, 'official');
+
+      const { result } = await turn(fixture, { text: '[#by-name] 请回答' });
+      assert.equal(result.reason, 'done', result.error);
+      assert.equal(limitOf(requestsWith(fixture.captured, '[#by-name]')[0]!), 40_000);
     },
   );
+});
 
-  // 来源二：存量分组数据里带 reportedLimits（协议里已删除）。
-  const home = tempDir('reported-limits');
-  const cwd = tempDir('reported-limits-cwd');
-  writeModelTable(home, [{ model: 'some-table-model', input: 1, output: 2, maxOutputTokens: 10_000, contextWindow: 200_000 }]);
-  writeFileSync(
-    path.join(home, 'profiles.json'),
-    JSON.stringify({
-      profiles: [
-        {
-          id: 'p-reported',
-          name: '存量账号',
-          kind: 'anthropic',
-          baseUrl: 'http://127.0.0.1:9',
-          apiKey: 'sk-account',
-          models: ['limit-report-model'],
-          defaultModel: 'limit-report-model',
-          createdAt: 1,
-          groups: [
-            {
-              id: 'g-reported',
-              name: '存量分组',
-              apiKey: 'sk-group',
-              keys: [{ id: 'k-reported', apiKey: 'sk-group' }],
-              models: ['limit-report-model'],
-              defaultModel: 'limit-report-model',
-              modelCapabilities: { 'limit-report-model': { contextWindow: 200_000 } },
-              reportedLimits: { 'limit-report-model': 9_999 },
-            },
-          ],
-        },
+// ---------- MODEL-17：三处都没有 ----------
+
+test('[MODEL-17] 三处都没有：表内型号与表外型号各有一种错误文案，这一轮在发出任何上游请求之前以出错结束', async () => {
+  await withFixture(
+    {
+      label: 'unknown',
+      vendors: [
+        vendor('anthropic', [
+          // 表内：单价与上下文长度都有，只缺最大输出；LiteLLM 副本里也没有它。
+          { model: 'claude-haiku-4-5', input: 1, output: 2, contextWindow: 200_000 },
+        ]),
       ],
-    }),
+      litellm: [
+        // 表外：LiteLLM 给出单价与上下文长度，没有最大输出。
+        { key: 'zai/glm-4.6', provider: 'zai', input: 1, output: 2, contextWindow: 200_000 },
+      ],
+      model: 'claude-haiku-4-5',
+      group: { extraModels: ['glm-4.6'] },
+    },
+    async (fixture) => {
+      const inTable = await turn(fixture, { text: '[#unknown-in] 请回答' });
+      assert.equal(inTable.result.reason, 'error', '上限未知的模型不能正常发送');
+      assert.equal(inTable.result.error, missingInTable('claude-haiku-4-5'), '表内型号的错误文案不对');
+      assert.equal(
+        (inTable.result.error ?? '').includes('不在官方模型表里'),
+        false,
+        '表内型号的文案引用了表外型号的补法',
+      );
+
+      const outOfTable = await turn(fixture, { text: '[#unknown-out] 请回答', model: 'glm-4.6' });
+      assert.equal(outOfTable.result.reason, 'error', '上限未知的模型不能正常发送');
+      assert.equal(outOfTable.result.error, missingOutOfTable('glm-4.6'), '表外型号的错误文案不对');
+      assert.equal(
+        (outOfTable.result.error ?? '').includes('手填「最大输出」'),
+        false,
+        '表外型号的文案引用了表内型号的补法',
+      );
+
+      assert.equal(chatRequests(fixture.captured).length, 0, '上限未知时仍然向上游发了请求');
+
+      for (const model of ['claude-haiku-4-5', 'glm-4.6']) {
+        assertNoOutputLimit(await capabilities(fixture, model));
+      }
+      // 另两项照常给出。
+      const info = await capabilities(fixture, 'claude-haiku-4-5');
+      assert.equal(info.contextWindow, 200_000);
+      assert.equal(info.contextWindowSource, 'official');
+    },
   );
+});
+
+test('[MODEL-17] 旧数据里分组的自定义单价与模型能力读入时丢弃，不决定上限', async () => {
+  const home = tempDir('legacy');
+  const cwd = tempDir('legacy-cwd');
+  writeData(home, {
+    vendors: [
+      vendor('anthropic', [
+        {
+          model: 'claude-sonnet-4-5',
+          input: 1,
+          output: 2,
+          maxOutputTokens: 50_000,
+          contextWindow: 200_000,
+        },
+      ]),
+    ],
+  });
   try {
     await withUpstream(
-      () => MODEL_LIST_MISSING,
+      (captured) => (captured.path.endsWith('/models') ? MODEL_LIST_MISSING : { status: 200, body: anthropicOk() }),
       async (baseUrl, captured) => {
+        writeFileSync(
+          path.join(home, 'profiles.json'),
+          JSON.stringify({
+            profiles: [
+              {
+                id: 'p-legacy',
+                name: '存量账号',
+                kind: 'anthropic',
+                baseUrl,
+                apiKey: 'sk-account',
+                models: ['claude-sonnet-4-5'],
+                defaultModel: 'claude-sonnet-4-5',
+                createdAt: 1,
+                groups: [
+                  {
+                    id: 'g-legacy',
+                    name: '存量分组',
+                    apiKey: 'sk-group',
+                    keys: [{ id: 'k-legacy', apiKey: 'sk-group' }],
+                    models: ['claude-sonnet-4-5'],
+                    defaultModel: 'claude-sonnet-4-5',
+                    modelCapabilities: {
+                      'claude-sonnet-4-5': { maxOutputTokens: 9_999, contextWindow: 1 },
+                    },
+                    price: { 'claude-sonnet-4-5': { input: 7, output: 14 } },
+                  },
+                ],
+              },
+            ],
+          }),
+        );
         const host = new HostClass(undefined, home, { remote: true });
         const app = await createApp(host);
         try {
-          const stored = host.profiles.get('p-reported')!;
-          assert.equal(
-            (stored.groups?.[0] as { reportedLimits?: unknown } | undefined)?.reportedLimits,
-            undefined,
-            '存量数据的 reportedLimits 没有在读入时丢弃',
-          );
+          const stored = host.profiles.get('p-legacy')!;
+          const group = stored.groups?.[0] as Record<string, unknown> | undefined;
+          assert.equal(group?.modelCapabilities, undefined, '旧数据里的分组模型能力没有在读入时丢弃');
+          assert.equal(group?.price, undefined, '旧数据里的分组自定义单价没有在读入时丢弃');
+          const published = host.profiles.toPublic(stored) as unknown as {
+            groups?: Array<Record<string, unknown>>;
+          };
+          assert.equal(published.groups?.[0]?.modelCapabilities, undefined, '公开结构里仍有分组模型能力');
+          assert.equal(published.groups?.[0]?.price, undefined, '公开结构里仍有分组自定义单价');
+
           const session = await host.createSession({
             cwd,
-            profileId: 'p-reported',
-            groupId: 'g-reported',
-            model: 'limit-report-model',
+            profileId: 'p-legacy',
+            groupId: 'g-legacy',
+            model: 'claude-sonnet-4-5',
             title: '存量上限',
           });
           session.messages.push({
             id: randomUUID(),
             role: 'user',
-            content: [{ type: 'text', text: '[#stored] 请回答' }],
+            content: [{ type: 'text', text: '[#legacy] 请回答' }],
             createdAt: Date.now(),
           });
           const result = await runTurn(host, session);
-          assert.equal(result.reason, 'error', '存量 reportedLimits 不应让未知模型变成可发送');
-          assert.equal(requestsWith(captured, '[#stored]').length, 0);
-          const info = await (async () => {
-            const res = await app.inject({
-              method: 'GET',
-              url: `/api/models/capabilities?profileId=p-reported&groupId=g-reported&model=limit-report-model`,
-              headers: { authorization: `Bearer ${host.config.token}` },
-            });
-            assert.equal(res.statusCode, 200, res.body);
-            return res.json() as ModelInfo;
-          })();
-          assert.equal(Object.hasOwn(info, 'maxOutputTokens'), false, '存量 reportedLimits 被当成了输出上限');
+          assert.equal(result.reason, 'done', result.error);
           assert.equal(
-            Object.hasOwn(info, 'inheritedMaxOutputTokens'),
-            false,
-            '表里没有这个模型时不应返回 inheritedMaxOutputTokens',
+            limitOf(requestsWith(captured, '[#legacy]')[0]!),
+            50_000,
+            '旧数据里的分组上限仍被当成了这个模型的上限',
           );
         } finally {
           await app.close();
@@ -649,17 +757,27 @@ test('[MODEL-17] 上游模型列表的 max_tokens 与存量数据的 reportedLim
 // ---------- MODEL-12：映射过的模型按模型名取值 ----------
 
 test('[MODEL-12] 映射过的模型按模型名取输出上限：请求体换成上游 id，max_tokens 用模型名的值（两种协议）', async () => {
-  const models: FixtureModel[] = [
-    { model: 'deepseek-v4-pro', input: 1, output: 2, maxOutputTokens: 384_000, contextWindow: 1_000_000 },
-    { model: 'claude-opus-4-8', input: 1, output: 2, maxOutputTokens: 128_000, contextWindow: 200_000 },
+  const vendors = [
+    vendor('deepseek', [
+      {
+        model: 'deepseek-v4-pro',
+        input: 1,
+        output: 2,
+        maxOutputTokens: 384_000,
+        contextWindow: 1_000_000,
+      },
+    ]),
+    vendor('anthropic', [
+      { model: 'claude-opus-4-5', input: 1, output: 2, maxOutputTokens: 128_000, contextWindow: 200_000 },
+    ]),
   ];
-  const mapping = { 'deepseek-v4-pro': 'claude-opus-4-8' };
+  const mapping = { 'deepseek-v4-pro': 'claude-opus-4-5' };
 
   // Anthropic 协议。
   await withFixture(
     {
       label: 'map-anthropic',
-      models,
+      vendors,
       model: 'deepseek-v4-pro',
       group: { modelMap: mapping },
     },
@@ -669,8 +787,8 @@ test('[MODEL-12] 映射过的模型按模型名取输出上限：请求体换成
       const { result } = await turn(fixture, { text: '[#map-a] 请回答' });
       assert.equal(result.reason, 'done', result.error);
       const requests = requestsWith(fixture.captured, '[#map-a]');
-      assert.equal(requests[0]!.body.model, 'claude-opus-4-8', 'Anthropic 请求体没有换成映射的上游 id');
-      assert.equal(requests[0]!.body.max_tokens, 384_000, 'Anthropic 的 max_tokens 没有按模型名取值');
+      assert.equal(requests[0]!.body.model, 'claude-opus-4-5', 'Anthropic 请求体没有换成映射的上游 id');
+      assert.equal(limitOf(requests[0]!), 384_000, 'Anthropic 的 max_tokens 没有按模型名取值');
     },
   );
 
@@ -678,7 +796,7 @@ test('[MODEL-12] 映射过的模型按模型名取输出上限：请求体换成
   await withFixture(
     {
       label: 'map-openai',
-      models,
+      vendors,
       kind: 'openai-compatible',
       model: 'deepseek-v4-pro',
       group: { modelMap: mapping },
@@ -687,149 +805,161 @@ test('[MODEL-12] 映射过的模型按模型名取输出上限：请求体换成
       const { result } = await turn(fixture, { text: '[#map-o] 请回答' });
       assert.equal(result.reason, 'done', result.error);
       const requests = requestsWith(fixture.captured, '[#map-o]');
-      assert.equal(requests[0]!.body.model, 'claude-opus-4-8', 'OpenAI 兼容请求体没有换成映射的上游 id');
-      assert.equal(requests[0]!.body.max_tokens, 384_000, 'OpenAI 兼容的 max_tokens 没有按模型名取值');
+      assert.equal(requests[0]!.body.model, 'claude-opus-4-5', 'OpenAI 兼容请求体没有换成映射的上游 id');
+      assert.equal(limitOf(requests[0]!), 384_000, 'OpenAI 兼容的 max_tokens 没有按模型名取值');
     },
   );
 });
 
 // ---------- MODEL-19：显示的就是发出去的 ----------
 
-test('[MODEL-19] 能力接口的值与同一分组、同一模型实际发出的请求里的值相同（官方 / 分组 / 默认 / 纠正之后）', async () => {
-  // 官方来源。
-  await withFixture(
+test('[MODEL-19] 能力接口显示的上限就是发给上游的值，来源标 custom / official / litellm', async () => {
+  const cases: Array<{
+    label: string;
+    model: string;
+    custom: Record<string, ModelPriceCustomEntry>;
+    expected: number;
+    source: 'custom' | 'official' | 'litellm';
+  }> = [
     {
-      label: 'same-official',
-      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000, contextWindow: 200_000 }],
-      model: 'limit-same-model',
-      group: {},
+      label: 'same-custom',
+      model: 'claude-sonnet-4-5',
+      custom: { 'claude-sonnet-4-5': { maxOutputTokens: 22_000 } },
+      expected: 22_000,
+      source: 'custom',
     },
-    async (fixture) => {
-      const info = await capabilities(fixture, 'limit-same-model');
-      await turn(fixture, { text: '[#same-official] 请回答' });
-      const sent = requestsWith(fixture.captured, '[#same-official]')[0]!.body.max_tokens;
-      assert.equal(sent, info.maxOutputTokens, '官方来源：显示的值与发出去的值不同');
-    },
-  );
-
-  // 分组设置。
-  await withFixture(
-    {
-      label: 'same-group',
-      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000, contextWindow: 200_000 }],
-      model: 'limit-same-model',
-      group: { modelCapabilities: { 'limit-same-model': { maxOutputTokens: 22_000 } } },
-    },
-    async (fixture) => {
-      const info = await capabilities(fixture, 'limit-same-model');
-      await turn(fixture, { text: '[#same-group] 请回答' });
-      const sent = requestsWith(fixture.captured, '[#same-group]')[0]!.body.max_tokens;
-      assert.equal(sent, info.maxOutputTokens, '分组来源：显示的值与发出去的值不同');
-    },
-  );
-
-  // 全局默认值（表里有模型、官方没有最大输出）。
-  await withFixture(
-    {
-      label: 'same-default',
-      models: [{ model: 'limit-same-model', input: 1, output: 2, contextWindow: 400_000 }],
-      model: 'limit-same-model',
-      group: {},
-    },
-    async (fixture) => {
-      const info = await capabilities(fixture, 'limit-same-model');
-      assert.equal(info.maxOutputTokensSource, 'default', '默认来源没有下发');
-      await turn(fixture, { text: '[#same-default] 请回答' });
-      const sent = requestsWith(fixture.captured, '[#same-default]')[0]!.body.max_tokens;
-      assert.equal(sent, info.maxOutputTokens, '默认来源：显示的值与发出去的值不同');
-    },
-  );
-
-  // 上游纠正之后：写入分组，显示与下一次发送都用纠正后的值。
-  await withFixture(
-    {
-      label: 'same-corrected',
-      models: [{ model: 'limit-same-model', input: 1, output: 2, maxOutputTokens: 44_000, contextWindow: 200_000 }],
-      model: 'limit-same-model',
-      group: {},
-      respond: (captured, attempt) => {
-        if (lastUserText(captured.body).includes('[#same-corrected]') && attempt === 1) {
-          return {
-            status: 400,
-            body: JSON.stringify({
-              type: 'error',
-              error: {
-                type: 'invalid_request_error',
-                message:
-                  'max_tokens: 44000 > 20000, which is the maximum allowed number of output tokens for limit-same-model',
-              },
-            }),
-          };
-        }
-        return { status: 200, body: anthropicOk() };
+    { label: 'same-official', model: 'claude-sonnet-4-5', custom: {}, expected: 44_000, source: 'official' },
+    { label: 'same-litellm', model: 'claude-haiku-4-5', custom: {}, expected: 66_000, source: 'litellm' },
+  ];
+  for (const item of cases) {
+    await withFixture(
+      {
+        label: item.label,
+        vendors: [
+          vendor('anthropic', [
+            {
+              model: 'claude-sonnet-4-5',
+              input: 1,
+              output: 2,
+              maxOutputTokens: 44_000,
+              contextWindow: 200_000,
+            },
+            { model: 'claude-haiku-4-5', input: 1, output: 2, contextWindow: 200_000 },
+          ]),
+        ],
+        custom: item.custom,
+        litellm: [
+          {
+            key: 'anthropic/claude-haiku-4-5',
+            provider: 'anthropic',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 66_000,
+            contextWindow: 200_000,
+          },
+        ],
+        model: item.model,
+        group: {},
       },
-    },
-    async (fixture) => {
-      const before = await capabilities(fixture, 'limit-same-model');
-      assert.equal(before.maxOutputTokens, 44_000);
-      const first = await turn(fixture, { text: '[#same-corrected] 请回答' });
-      assert.equal(first.result.reason, 'done', first.result.error);
-      const corrected = await capabilities(fixture, 'limit-same-model');
-      assert.equal(corrected.maxOutputTokens, 20_000, '纠正后能力接口没有用纠正后的值');
-      assert.equal(corrected.maxOutputTokensSource, 'group');
-      assert.equal(corrected.inheritedMaxOutputTokens, 44_000, '纠正后继承值仍是官方值');
-      assert.equal(corrected.inheritedMaxOutputTokensSource, 'official');
-      await turn(fixture, { text: '[#same-next] 请回答' });
-      const sent = requestsWith(fixture.captured, '[#same-next]')[0]!.body.max_tokens;
-      assert.equal(sent, corrected.maxOutputTokens, '纠正后显示的值与下一次发出去的值不同');
-    },
-  );
+      async (fixture) => {
+        const info = await capabilities(fixture, item.model);
+        assert.equal(info.maxOutputTokens, item.expected, `${item.source} 来源：能力接口的值不对`);
+        assert.equal(info.maxOutputTokensSource, item.source, `${item.source} 来源没有下发`);
+
+        const marker = `[#${item.label}]`;
+        const { result } = await turn(fixture, { text: `${marker} 请回答` });
+        assert.equal(result.reason, 'done', result.error);
+        const sent = limitOf(requestsWith(fixture.captured, marker)[0]!);
+        assert.equal(sent, info.maxOutputTokens, `${item.source} 来源：显示的值与发出去的值不同`);
+        assert.equal(sent, item.expected);
+      },
+    );
+  }
 });
 
 // ---------- MODEL-20：与思考档位无关 ----------
 
-test('[MODEL-20] 发给上游的输出上限与思考档位无关', async () => {
-  const efforts = (builtinCapabilities('anthropic', 'claude-sonnet-5-5').efforts ?? []).filter(
-    (effort: string) => effort !== 'off',
-  );
-  assert.ok(efforts.length >= 4, `Sonnet 5.5 的档位不足：${efforts.join(',')}`);
-
+test('[MODEL-20] 发给上游的输出上限与思考档位无关：官方档位、预设档位与不选档位都用同一个值', async () => {
   await withFixture(
     {
       label: 'effort',
-      models: [
-        { model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 100_000, contextWindow: 1_000_000 },
-        { model: 'claude-sonnet-4-5', input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 },
+      vendors: [
+        vendor('anthropic', [
+          {
+            model: 'claude-sonnet-4-5',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 100_000,
+            contextWindow: 1_000_000,
+            efforts: { anthropic: { levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'high' } },
+          },
+          { model: 'claude-haiku-4-5', input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 },
+        ]),
       ],
-      model: 'claude-sonnet-5-5',
-      group: {},
+      // 预算形状的预设：档位来自它（内置初始内容里的 anthropic）。
+      custom: { 'claude-haiku-4-5': { efforts: { anthropic: { presetId: 'anthropic' } } } },
+      model: 'claude-sonnet-4-5',
+      group: { extraModels: ['claude-haiku-4-5'] },
     },
     async (fixture) => {
-      const sent: number[] = [];
-      for (const effort of efforts) {
-        const { result } = await turn(fixture, { text: `[#effort-${effort}] 请回答`, effort });
+      // 官方收录的档位（含超高）与不选档位：同一个上限。
+      const official = await capabilities(fixture, 'claude-sonnet-4-5');
+      assert.deepEqual(
+        official.efforts,
+        ['low', 'medium', 'high', 'xhigh', 'max'],
+        `官方档位不对：${JSON.stringify(official.efforts)}`,
+      );
+      for (const effort of [...official.efforts!, undefined]) {
+        const marker = `[#effort-${effort ?? 'none'}]`;
+        const { result } = await turn(fixture, { text: `${marker} 请回答`, ...(effort ? { effort } : {}) });
         assert.equal(result.reason, 'done', result.error);
-        sent.push(requestsWith(fixture.captured, `[#effort-${effort}]`)[0]!.body.max_tokens);
+        assert.equal(
+          limitOf(requestsWith(fixture.captured, marker)[0]!),
+          100_000,
+          `${effort ?? '未选档位'} 发出的上限不是 100000`,
+        );
       }
-      assert.deepEqual(sent, efforts.map(() => 100_000), `各档位发出的上限不同：${sent.join(',')}`);
 
-      // 手动 budget 的型号：max_tokens 是模型上限，且大于 budget_tokens。
-      const { result } = await turn(fixture, { text: '[#budget] 请回答', effort: 'max', model: 'claude-sonnet-4-5' });
-      assert.equal(result.reason, 'done', result.error);
-      const body = requestsWith(fixture.captured, '[#budget]')[0]!.body;
-      assert.equal(body.max_tokens, 64_000);
-      assert.equal(body.thinking?.budget_tokens, 32_000);
-      assert.ok(body.max_tokens > body.thinking.budget_tokens, 'max_tokens 必须大于 budget_tokens');
+      // 预算形状的预设：max_tokens 是模型上限，且大于 budget_tokens。
+      const preset = await capabilities(fixture, 'claude-haiku-4-5');
+      assert.deepEqual(
+        preset.efforts,
+        ['off', 'low', 'medium', 'high', 'max'],
+        `预设档位不对：${JSON.stringify(preset.efforts)}`,
+      );
+      for (const effort of preset.efforts!) {
+        const marker = `[#budget-${effort}]`;
+        const { result } = await turn(fixture, {
+          text: `${marker} 请回答`,
+          effort,
+          model: 'claude-haiku-4-5',
+        });
+        assert.equal(result.reason, 'done', result.error);
+        const body = requestsWith(fixture.captured, marker)[0]!.body;
+        assert.equal(body.max_tokens, 64_000, `${effort} 发出的上限不是 64000`);
+        if (effort === 'off') {
+          assert.equal(body.thinking, undefined, 'off 不应发 thinking');
+        } else {
+          assert.equal(body.thinking?.type, 'enabled', `${effort} 应发 thinking 预算`);
+          assert.ok(
+            typeof body.thinking?.budget_tokens === 'number' && body.thinking.budget_tokens > 0,
+            'thinking 预算不是正数',
+          );
+          assert.ok(body.max_tokens > body.thinking.budget_tokens, 'max_tokens 必须大于 budget_tokens');
+        }
+      }
+      const top = requestsWith(fixture.captured, '[#budget-max]')[0]!.body;
+      assert.equal(top.thinking?.budget_tokens, 32_000, '预设里 max 档的预算不是 32000');
     },
   );
 
-  // OpenAI 协议：分组设置 12345 → max_tokens 12345。
+  // OpenAI 兼容协议：max_tokens 12,345。
   await withFixture(
     {
       label: 'effort-openai',
-      models: [{ model: 'compat-model', input: 1, output: 2, maxOutputTokens: 12_345, contextWindow: 128_000 }],
+      vendors: [vendor('openai', [{ model: 'gpt-5.2', input: 1, output: 2, maxOutputTokens: 12_345, contextWindow: 400_000 }])],
       kind: 'openai-compatible',
-      model: 'compat-model',
+      model: 'gpt-5.2',
       group: {},
     },
     async (fixture) => {
@@ -843,7 +973,7 @@ test('[MODEL-20] 发给上游的输出上限与思考档位无关', async () => 
   await withFixture(
     {
       label: 'effort-openai-reasoning',
-      models: [{ model: 'gpt-5.2', input: 1, output: 2, maxOutputTokens: 12_345, contextWindow: 400_000 }],
+      vendors: [vendor('openai', [{ model: 'gpt-5.2', input: 1, output: 2, maxOutputTokens: 12_345, contextWindow: 400_000 }])],
       kind: 'openai',
       model: 'gpt-5.2',
       group: {},
@@ -866,7 +996,7 @@ function anthropicReject(max: number): Reply {
       type: 'error',
       error: {
         type: 'invalid_request_error',
-        message: `max_tokens: 50000 > ${max}, which is the maximum allowed number of output tokens for claude-limit-retry-20260101`,
+        message: `max_tokens: 50000 > ${max}, which is the maximum allowed number of output tokens for claude-sonnet-4-5`,
       },
     }),
   };
@@ -890,7 +1020,7 @@ function deepseekReject(max: number): Reply {
   };
 }
 
-test('[MODEL-20] 上游按三种明确写法拒绝：只重试一次、用上游的值，写入分组并提示实际值，下一次直接用它', async () => {
+test('[MODEL-20] 上游按三种明确写法拒绝：只重试一次、用上游给出的值，本轮提示写明两个值，不落盘', async () => {
   const cases: Array<{
     label: string;
     kind: 'anthropic' | 'openai-compatible';
@@ -906,9 +1036,19 @@ test('[MODEL-20] 上游按三种明确写法拒绝：只重试一次、用上游
     await withFixture(
       {
         label: item.label,
-        models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
+        vendors: [
+          vendor('anthropic', [
+            {
+              model: 'claude-sonnet-4-5',
+              input: 1,
+              output: 2,
+              maxOutputTokens: 50_000,
+              contextWindow: 200_000,
+            },
+          ]),
+        ],
         kind: item.kind,
-        model: 'limit-retry-model',
+        model: 'claude-sonnet-4-5',
         group: {},
         respond: (captured) => {
           if (!rejected && lastUserText(captured.body).includes('[#reject]')) {
@@ -919,119 +1059,68 @@ test('[MODEL-20] 上游按三种明确写法拒绝：只重试一次、用上游
         },
       },
       async (fixture) => {
-        const { session, result } = await turn(fixture, { text: '[#reject] 请回答', permissionMode: 'default' });
+        const customBefore = readFileSync(path.join(fixture.home, 'model-prices-custom.json'), 'utf8');
+        const { session, result } = await turn(fixture, { text: '[#reject] 请回答' });
         assert.equal(result.reason, 'done', `${item.label}: 重试成功后应正常结束（${result.error}）`);
         const firstTurn = requestsWith(fixture.captured, '[#reject]');
         assert.equal(firstTurn.length, 2, `${item.label}: 应恰好重试一次`);
-        assert.equal(firstTurn[0]!.body.max_tokens ?? firstTurn[0]!.body.max_completion_tokens, 50_000);
-        assert.equal(firstTurn[1]!.body.max_tokens ?? firstTurn[1]!.body.max_completion_tokens, item.max);
+        assert.equal(limitOf(firstTurn[0]!), 50_000);
+        assert.equal(limitOf(firstTurn[1]!), item.max, `${item.label}: 重试没有用上游给出的值`);
 
-        // 落盘：同一目录新建存储实例读回分组的 maxOutputTokens。
-        const reopened = new ProfileStore(fixture.home);
-        const storedGroup = reopened.get(fixture.profileId)?.groups?.[0];
-        assert.equal(
-          storedGroup?.modelCapabilities?.['limit-retry-model']?.maxOutputTokens,
-          item.max,
-          `${item.label}: 纠正后的值没有写进该分组的存储`,
-        );
-
-        // 这一轮里有提示，写明实际使用的值。
+        // 本轮恰好一条提示，逐字写明这次请求用的值与上游给出的值。
         const notices = noticeTexts(session);
+        assert.equal(
+          notices.filter((text) => text.includes('当前请求最大输出为')).length,
+          1,
+          `${item.label}: 本轮的提示不是恰好一条：${JSON.stringify(notices)}`,
+        );
         assert.ok(
-          notices.some((text) => text.replace(/,/g, '').includes(String(item.max))),
-          `${item.label}: 本轮没有提示实际使用的值：${JSON.stringify(notices)}`,
+          notices.includes(
+            `当前请求最大输出为：50000，上游最大输出值为：${item.max}，请到"模型价格"页调整该值`,
+          ),
+          `${item.label}: 提示文字不对：${JSON.stringify(notices)}`,
         );
 
-        // 同一分组下一次请求：第一发就用这个值，不再收到超限的请求。
+        // 不落盘：分组里没有模型能力，手填值文件原样。
+        assertNothingRecorded(fixture);
+        assert.equal(
+          readFileSync(path.join(fixture.home, 'model-prices-custom.json'), 'utf8'),
+          customBefore,
+          `${item.label}: 手填值文件被改动`,
+        );
+
+        // 能力接口仍是原来的值；下一轮第一发仍用原来的值。
+        const info = await capabilities(fixture, 'claude-sonnet-4-5');
+        assert.equal(info.maxOutputTokens, 50_000, `${item.label}: 纠正后的值被记了下来`);
+        assert.equal(info.maxOutputTokensSource, 'official');
         await turn(fixture, { text: '[#after] 请回答' });
         const nextTurn = requestsWith(fixture.captured, '[#after]');
-        assert.ok(nextTurn.length >= 1, `${item.label}: 下一次请求没有发出`);
-        assert.equal(
-          nextTurn[0]!.body.max_tokens ?? nextTurn[0]!.body.max_completion_tokens,
-          item.max,
-          `${item.label}: 下一次请求第一发没有用纠正后的值`,
-        );
-        assert.ok(
-          nextTurn.every(
-            (request) => (request.body.max_tokens ?? request.body.max_completion_tokens) <= item.max,
-          ),
-          `${item.label}: 下一次请求仍向上游发了超限的值`,
-        );
+        assert.equal(nextTurn.length, 1, `${item.label}: 下一轮请求没有发出`);
+        assert.equal(limitOf(nextTurn[0]!), 50_000, `${item.label}: 下一轮第一发没有用原来的值`);
       },
     );
   }
 });
 
-// ---------- MODEL-20：默认值发出后被上游拒绝 ----------
-
-test('[MODEL-20] 全局默认值发出后上游以更小的最大值拒绝：只重试一次、用上游的值，写入分组并提示，下一次直接用分组的值', async () => {
-  const upstreamMax = 25_000;
-  let rejected = false;
-  await withFixture(
-    {
-      label: 'default-reject',
-      models: [{ model: 'limit-default-retry-model', input: 1, output: 2, contextWindow: 400_000 }],
-      model: 'limit-default-retry-model',
-      group: {},
-      respond: (captured) => {
-        if (!rejected && lastUserText(captured.body).includes('[#default-reject]')) {
-          rejected = true;
-          return {
-            status: 400,
-            body: JSON.stringify({
-              type: 'error',
-              error: {
-                type: 'invalid_request_error',
-                message: `max_tokens: 1048576 > ${upstreamMax}, which is the maximum allowed number of output tokens for limit-default-retry-model`,
-              },
-            }),
-          };
-        }
-        return { status: 200, body: anthropicOk() };
-      },
-    },
-    async (fixture) => {
-      const { session, result } = await turn(fixture, { text: '[#default-reject] 请回答' });
-      assert.equal(result.reason, 'done', `重试成功后应正常结束（${result.error}）`);
-      const firstTurn = requestsWith(fixture.captured, '[#default-reject]');
-      assert.equal(firstTurn.length, 2, '应恰好重试一次');
-      assert.equal(firstTurn[0]!.body.max_tokens, 1_048_576, '首次请求应使用全局默认值');
-      assert.equal(firstTurn[1]!.body.max_tokens, upstreamMax, '重试应使用上游给出的最大值');
-
-      // 纠正后的值写进该分组。
-      const reopened = new ProfileStore(fixture.home);
-      const storedGroup = reopened.get(fixture.profileId)?.groups?.[0];
-      assert.equal(
-        storedGroup?.modelCapabilities?.['limit-default-retry-model']?.maxOutputTokens,
-        upstreamMax,
-        '纠正后的值没有写进该分组的存储',
-      );
-
-      // 本轮提示写明实际使用的值。
-      const notices = noticeTexts(session);
-      assert.ok(
-        notices.some((text) => text.replace(/,/g, '').includes(String(upstreamMax))),
-        `本轮没有提示实际使用的值：${JSON.stringify(notices)}`,
-      );
-
-      // 同一分组下一次请求：第一发就用纠正后的值。
-      await turn(fixture, { text: '[#default-after] 请回答' });
-      const nextTurn = requestsWith(fixture.captured, '[#default-after]');
-      assert.ok(nextTurn.length >= 1, '下一次请求没有发出');
-      assert.equal(nextTurn[0]!.body.max_tokens, upstreamMax, '下一次请求第一发没有用纠正后的值');
-    },
-  );
-});
-
 // ---------- MODEL-20：报错里没给最大值 ----------
 
-test('[MODEL-20] 上游 400 里没有给出最大值：不重试，错误原样包含上游文字，分组设置不变', async () => {
+test('[MODEL-20] 上游 400 里没有给出最大值：不重试，错误原样包含上游文字，不写任何东西', async () => {
   const upstreamMessage = 'max_tokens is too large for this model';
   await withFixture(
     {
       label: 'no-max',
-      models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
-      model: 'limit-retry-model',
+      vendors: [
+        vendor('anthropic', [
+          {
+            model: 'claude-sonnet-4-5',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 50_000,
+            contextWindow: 200_000,
+          },
+        ]),
+      ],
+      model: 'claude-sonnet-4-5',
       group: {},
       respond: (captured) => {
         if (lastUserText(captured.body).includes('[#no-max]')) {
@@ -1044,25 +1133,35 @@ test('[MODEL-20] 上游 400 里没有给出最大值：不重试，错误原样�
       },
     },
     async (fixture) => {
+      const customBefore = readFileSync(path.join(fixture.home, 'model-prices-custom.json'), 'utf8');
       const { result } = await turn(fixture, { text: '[#no-max] 请回答' });
       assert.equal(result.reason, 'error');
       assert.equal(requestsWith(fixture.captured, '[#no-max]').length, 1, '没有给出最大值时不应重试');
       assert.ok((result.error ?? '').includes(upstreamMessage), `错误里没有原样包含上游文字：${result.error}`);
-      const reopened = new ProfileStore(fixture.home);
-      const group = reopened.get(fixture.profileId)?.groups?.[0];
-      assert.equal(group?.modelCapabilities?.['limit-retry-model']?.maxOutputTokens, undefined, '不重试时不应写入分组设置');
+      assertNothingRecorded(fixture);
+      assert.equal(readFileSync(path.join(fixture.home, 'model-prices-custom.json'), 'utf8'), customBefore);
     },
   );
 });
 
 // ---------- MODEL-20：重试后仍失败 ----------
 
-test('[MODEL-20] 重试仍失败：报错，总共 2 个请求，分组设置不变', async () => {
+test('[MODEL-20] 重试仍失败：报错，总共 2 个请求，不写任何东西', async () => {
   await withFixture(
     {
       label: 'retry-fails',
-      models: [{ model: 'limit-retry-model', input: 1, output: 2, maxOutputTokens: 50_000, contextWindow: 200_000 }],
-      model: 'limit-retry-model',
+      vendors: [
+        vendor('anthropic', [
+          {
+            model: 'claude-sonnet-4-5',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 50_000,
+            contextWindow: 200_000,
+          },
+        ]),
+      ],
+      model: 'claude-sonnet-4-5',
       group: {},
       respond: (captured) => {
         if (lastUserText(captured.body).includes('[#twice]')) return anthropicReject(32_000);
@@ -1070,119 +1169,14 @@ test('[MODEL-20] 重试仍失败：报错，总共 2 个请求，分组设置不
       },
     },
     async (fixture) => {
+      const customBefore = readFileSync(path.join(fixture.home, 'model-prices-custom.json'), 'utf8');
       const { result } = await turn(fixture, { text: '[#twice] 请回答' });
       assert.equal(result.reason, 'error', '重试仍失败时应报错');
       assert.equal(requestsWith(fixture.captured, '[#twice]').length, 2, '最多重试一次');
-      const reopened = new ProfileStore(fixture.home);
-      const group = reopened.get(fixture.profileId)?.groups?.[0];
-      assert.equal(group?.modelCapabilities?.['limit-retry-model']?.maxOutputTokens, undefined, '失败时不应写入分组设置');
+      assertNothingRecorded(fixture);
+      assert.equal(readFileSync(path.join(fixture.home, 'model-prices-custom.json'), 'utf8'), customBefore);
     },
   );
-});
-
-// ---------- MODEL-18 ----------
-
-test('[MODEL-18] 分组设置的输出上限保存后读回一致，覆盖官方值并用于新请求', async () => {
-  const home = tempDir('group-save');
-  const cwd = tempDir('group-save-cwd');
-  writeModelTable(home, [{ model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 128_000, contextWindow: 1_000_000 }]);
-  const store = new ProfileStore(home);
-  {
-    const profile = store.create({
-      name: '输出上限账号',
-      kind: 'anthropic',
-      baseUrl: 'http://127.0.0.1:1',
-      apiKey: 'sk-account',
-      models: ['claude-sonnet-5-5'],
-      defaultModel: 'claude-sonnet-5-5',
-      groups: [
-        {
-          id: 'g-limit',
-          name: '上限分组',
-          apiKey: 'sk-group',
-          models: ['claude-sonnet-5-5'],
-          defaultModel: 'claude-sonnet-5-5',
-          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 20_000 } },
-        },
-      ],
-    } as ProfileInput);
-
-    // 保存后读回一致（存储结构 + 下发给客户端的公开结构）。
-    const stored = store.get(profile.id);
-    assert.equal(
-      stored?.groups?.[0]?.modelCapabilities?.['claude-sonnet-5-5']?.maxOutputTokens,
-      20_000,
-      '分组 modelCapabilities 里的输出上限没有保存',
-    );
-    const publicProfile = store.toPublic(stored!) as any;
-    assert.equal(
-      publicProfile.groups?.[0]?.modelCapabilities?.['claude-sonnet-5-5']?.maxOutputTokens,
-      20_000,
-      '公开结构里读不到分组的输出上限',
-    );
-    assert.equal(
-      effectiveProfile(stored!, 'g-limit').modelCapabilities?.['claude-sonnet-5-5']?.maxOutputTokens,
-      20_000,
-      'effectiveProfile 没有合并分组的输出上限',
-    );
-  }
-
-  try {
-    await withUpstream(
-      (captured) => {
-        if (captured.path.endsWith('/models')) return MODEL_LIST_MISSING;
-        return { status: 200, body: anthropicOk() };
-      },
-      async (baseUrl, captured) => {
-        const host = new HostClass(undefined, home, { remote: true });
-        const app = await createApp(host);
-        try {
-          const profile = host.profiles.list()[0]!;
-          host.profiles.update(profile.id, {
-            name: '输出上限账号',
-            kind: 'anthropic',
-            baseUrl,
-            apiKey: 'sk-account',
-            models: ['claude-sonnet-5-5'],
-            defaultModel: 'claude-sonnet-5-5',
-            groups: [
-              {
-                id: 'g-limit',
-                name: '上限分组',
-                apiKey: 'sk-group',
-                models: ['claude-sonnet-5-5'],
-                defaultModel: 'claude-sonnet-5-5',
-                modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 20_000 } },
-              },
-            ],
-          } as ProfileInput);
-          const session = await host.createSession({
-            cwd,
-            profileId: profile.id,
-            groupId: 'g-limit',
-            model: 'claude-sonnet-5-5',
-            title: '分组上限',
-          });
-          session.messages.push({
-            id: randomUUID(),
-            role: 'user',
-            content: [{ type: 'text', text: '[#group-save] 请回答' }],
-            createdAt: Date.now(),
-          });
-          const result = await runTurn(host, session);
-          assert.equal(result.reason, 'done', result.error);
-          const body = requestsWith(captured, '[#group-save]')[0]!.body;
-          assert.equal(body.max_tokens, 20_000, '新请求没有使用分组设置的输出上限');
-        } finally {
-          await app.close();
-          host.accounts.close();
-        }
-      },
-    );
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-    rmSync(cwd, { recursive: true, force: true });
-  }
 });
 
 // ---------- CONV-21 ----------
@@ -1194,7 +1188,19 @@ test('[CONV-21] 被截断回复里的工具调用不执行，补配对的 isErro
   let requests = 0;
   let pairingChecked = 0;
   let pairingError: string | undefined;
-  writeModelTable(home, [{ model: 'claude-sonnet-5-5', input: 1, output: 2, maxOutputTokens: 128_000, contextWindow: 1_000_000 }]);
+  writeData(home, {
+    vendors: [
+      vendor('anthropic', [
+        {
+          model: 'claude-sonnet-4-5',
+          input: 1,
+          output: 2,
+          maxOutputTokens: 128_000,
+          contextWindow: 1_000_000,
+        },
+      ]),
+    ],
+  });
 
   // 假上游：第一次返回「工具输入在 JSON 中途截断 + stop_reason=max_tokens」；
   // 之后校验每个 assistant.tool_use 后面紧跟配对的 tool_result，不满足直接 400。
@@ -1275,13 +1281,13 @@ test('[CONV-21] 被截断回复里的工具调用不执行，补配对的 isErro
       kind: 'anthropic',
       baseUrl: `http://127.0.0.1:${port}`,
       apiKey: 'sk-test',
-      models: ['claude-sonnet-5-5'],
-      defaultModel: 'claude-sonnet-5-5',
+      models: ['claude-sonnet-4-5'],
+      defaultModel: 'claude-sonnet-4-5',
     } as ProfileInput);
     const session = await host.createSession({
       cwd,
       profileId: profile.id,
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-4-5',
       // 截断的 tool_use 不应执行；万一执行了，bypass 模式下不会卡在审批上，便于断言副作用。
       permissionMode: 'bypassPermissions',
       title: '截断工具',
