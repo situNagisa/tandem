@@ -61,8 +61,11 @@ export function withPromptTiers(rows: PartialEntry[], tiers: Map<string, TierIte
   for (const [model, list] of tiers) {
     const plainIndex = rows.findIndex((row) => row.model === model);
     const base = plainIndex >= 0 ? rows.splice(plainIndex, 1)[0]! : undefined;
+    if (!base && !list.length) throw new Error(`模型 ${model} 的分档行没有给出任何一档`);
+    // 起始档给出最大输出与上下文长度：全是分档行时，起点最小的那一档就是起始档。
+    const start = base ?? list.reduce((smallest, item) => (item.from < smallest.from ? item : smallest)).entry;
     const all = base ? [{ from: 0, entry: base }, ...list] : list;
-    rows.push({ model, ...limitsOf(base ?? list[0]!.entry), tiers: promptTiersOf(model, all) });
+    rows.push({ model, ...limitsOf(start), tiers: promptTiersOf(model, all) });
   }
   return rows;
 }

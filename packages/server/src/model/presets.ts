@@ -1,6 +1,6 @@
 // 思考档位预设（MODEL-46）：工作站数据目录的 model-effort-presets.json，形状 { version: 1, revision, presets }。
 // 文件不存在时按内置初始内容建立并写盘；读不出来或形状不对时改名保留、按初始内容重建并写 presetNotice；
-// 文件存在而清单为空就是空（用户删光了不再补回）。
+// 文件存在而清单为空就是空清单。
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

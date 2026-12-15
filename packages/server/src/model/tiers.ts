@@ -43,7 +43,9 @@ export function isValidTimeZone(timezone: unknown): timezone is string {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: timezone });
     return true;
-  } catch {
+  } catch (err) {
+    // Intl 对认不出的时区名抛 RangeError；其它错误照常抛出。
+    if (!(err instanceof RangeError)) throw err;
     return false;
   }
 }

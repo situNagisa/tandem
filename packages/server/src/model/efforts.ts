@@ -83,6 +83,7 @@ export function effortToSend(model: string, protocol: EffortProtocol, sessionEff
   );
   if (level === undefined) return undefined;
   if (options.shape !== 'anthropic-budget' || level === 'off') return { level, ...(options.shape ? { shape: options.shape } : {}) };
+  // MODEL-47：预算形状下新增的档位没有预算时按 1024 token 发送。
   return { level, shape: options.shape, budget: options.budgets?.[level] ?? 1024 };
 }
 
