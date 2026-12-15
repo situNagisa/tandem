@@ -64,14 +64,14 @@
 
 ## 价格与倍率
 
-价格只有两个来源：官方价格表，或分组里为某个模型设置的自定义单价。官方价格表由 `packages/server/src/model/` 唯一实现，数据存在工作站数据目录的 `model-prices.json`（首启用内置表初始化）；设置 →「模型价格」按厂商列出四种单价、分段价、最大输出、来源链接与更新时间，每个厂商的解析规则是一条或多条（各写页面地址与取哪些字段），刷新结果先预览差异（含取不出数值的行）再写入。官方价只命中同名型号，或同一型号加日期后缀（`-YYYYMMDD` / `@YYYYMMDD`）与 `-latest`，不在型号之间借价；没列出的型号视为未知单价，菜单与用量卡显示「未知单价 / 该型号尚未收录官方价」，并给出去该模型所在分组的自定义单价编辑处的入口。
-- 每条官方价含输入、输出、缓存读、缓存写 5m / 1h 单价；计费按未命中输入、输出、`cache_read`、`cache_creation`（5m/1h 拆分，只给总数时按 5m）分别乘价（Haiku 5.5 提示 token 超过 100K 切高价档）。实际价 = 官方价 × 分组倍率（倍率只属于分组，缺省 1）；自定义单价不乘倍率。界面只展示官方价与倍率，不展示乘出来的单价。历史花费按记账时单价保存，调价不改历史（MODEL-7）。
-- 每个厂商的定价页地址与解析规则可在「模型价格」页配置（可编辑 JSON）；「刷新」由工作站进程抓取、先预览差异、确认后写入，失败如实显示原因并保留旧价。规则种类：`json`（`path` 指向数组）；`html-table`（`table` 选择器 + `columns` 列下标；转置表加 `transpose` / `modelRow` / `rows`，同一项多行用 `variant` 选，如 DeepSeek 取 PEAK）；`markdown-table`（按 `header` 选表，型号取首列、点与空白转连字符，`over N tokens` 档记为 `longPrompt`，如 Anthropic 读 `llms-full.txt` 的缓存价格表）；`script-table`（页面脚本里 `rows:[[…]]` 内嵌的表格，如 Kimi）。规则可带 `url`（实际抓取地址，来源链接仍用厂商地址）与 `until`（读到即停，避免下载整站）。默认真实源：Anthropic → `platform.claude.com/llms-full.txt`；DeepSeek → 官方 pricing 转置表；GLM → `docs.z.ai`；Kimi → `platform.moonshot.ai`（美元站）。Qwen 模型页由客户端渲染，默认规则暂未解析到价格，刷新会如实提示没有表格。
+价格按顺序取三处，先取到的生效：「模型价格」页为这个模型手填的单价、官方模型表、LiteLLM 汇总数据。官方模型表由 `packages/server/src/model/` 唯一实现，数据存在工作站数据目录的 `model-prices.json`（首启用内置表初始化），手填值存在 `model-prices-custom.json`；设置 →「模型价格」按厂商列出单价（无分档与每一档）、最大输出、上下文长度、思考档位、来源链接与更新时间，每个厂商的解析规则是一条或多条（各写页面地址与取哪些字段），刷新结果先预览差异（含取不出数值的行、手填格子的冲突）再写入。官方价只命中同名型号，或同一型号加日期后缀（`-YYYYMMDD` / `@YYYYMMDD`）与 `-latest`，不在型号之间借价；三处都没有的型号不能发送，菜单与用量卡显示「未知单价」，并给出去「模型价格」页的入口。
+- 每条官方价含输入、输出、缓存读、缓存写 5m / 1h 单价；计费按未命中输入、输出、`cache_read`、`cache_creation`（5m/1h 拆分，只给总数时按 5m）分别乘价；厂商有分段价时按提示 token 落在哪一档、或请求时间换算到定价时区后落在哪一档计。实际价 = 单价 × 分组倍率（倍率只属于分组，缺省 1）；手填单价、官方价与 LiteLLM 的单价一样都乘倍率。界面只展示单价与倍率，不展示乘出来的单价。历史花费按记账时单价保存，调价不改历史（MODEL-7）。
+- 每个厂商的定价页地址与解析规则可在「模型价格」页配置（可编辑 JSON）；「刷新」由工作站进程抓取、先预览差异、确认后写入，失败如实显示原因并保留旧价。规则种类：`json`（`path` 指向数组）；`html-table`（`table` 选择器 + `columns` 列下标；转置表加 `transpose` / `modelRow` / `rows`，同一项多行用 `variant` 选）；`markdown-table`（按 `header` 选表，型号取首列、点与空白转连字符）；`script-table`（页面脚本里 `rows:[[…]]` 内嵌的表格）；`pages`（从索引页收集逐个型号页、按标签取值）；`text`（正文句子按正则取值、按型号名通配套用）；`efforts`（思考档位）。规则可带 `url`（实际抓取地址，来源链接仍用厂商地址）与 `until`（读到即停，避免下载整站）。
 
 ## 思考强度
 
-`packages/server/src/providers/capabilities.ts` 是唯一能力表：按「型号 × 实际请求协议」推断档位、厂商叫法与参数映射；provider 返回能力优先，账号/分组可覆盖。同一张表也给出上下文窗口与 1M 开关能力（原生 1M / 4.6 需 beta / 4.5 仅 200K），见 `model-accounts.md`「长上下文（1M）开关」。Anthropic adaptive 型号（4.7 及以后，Sonnet 4.6 无 xhigh）发 `thinking: { type: "adaptive", display: "summarized" }` + `output_config.effort`，档位 low/medium/high/xhigh/max、标签「低 · low … 超高 · xhigh / 最高 · max」、无 token 预算；`display: "summarized"` 必须显式传（默认 omitted 时思考文本为空，UI 看不到「思考了 Ns」）；只有支持 `thinking: { type: "disabled" }` 的型号才有「关」，Opus 5.5 / Sonnet 5.5 / Fable/Mythos 5.x 不能关闭。
-manual 型号（4.6 及以前）走 `budget_tokens`，保留 2K/8K/16K/32K 标签。OpenAI 兼容协议访问 Claude 只能走 `reasoning_effort`（low/medium/high），菜单注明「经 OpenAI 兼容协议，由中转决定是否生效」。未显式选择时按官方默认（Opus 5.5 / Haiku 5.5 → medium，其余 → high）显示「默认（高）」且不发送 effort；其余 provider 按各自 API，不支持思考返回空数组、菜单隐藏该项。芯片只显示模型名，强度只在菜单/tooltip/aria-label。
+`packages/server/src/model/` 的 `effortsFor` 是档位的唯一入口：按 预设与新增档位 → 官方模型表 的顺序取（MODEL-27/30/46），预设与官方都没有档位时由调用方对照上游模型列表声明的档位。请求形状来自「模型价格」页为这个模型选的预设（MODEL-46）：预算形状发 `thinking: { type: "enabled", budget_tokens }`，预算取预设里这一档的值，新增档位没有预算时用 1024（MODEL-47）；自适应形状发 `thinking: { type: "adaptive", display: "summarized" }` + `output_config.effort`；没有选预设时 Anthropic 兼容协议按原名发在 `output_config.effort`，OpenAI 兼容协议发在 `reasoning_effort`。
+会话选的档位按原名发送（max、xhigh 不降成 high）；会话没有单独选档位时，按「模型价格」页里手动选的默认档发送，没有手动选时不发这个字段，由上游用官方默认（MODEL-31）。档位列表三处都为空、或者上游说不支持思考的型号，菜单不显示思考强度。芯片只显示模型名，强度只在菜单/tooltip/aria-label。
 
 ## 验证与限制
 

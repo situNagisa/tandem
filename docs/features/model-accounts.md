@@ -38,7 +38,7 @@
 
 ## 下拉与候选列表（反馈10#06 / R37、R01）
 
-- 所有下拉都走 `ui/MenuSelect`（设置里的 `Controls.Select` 也是它的包装）；可输入 + 候选的模型 ID 输入走 `ui/Combobox`（分组自定义单价、预算按模型）：点输入框一次就展开候选（触发器自身的点击/焦点不算点到层外），选中后收起并把焦点还给输入框。
+- 所有下拉都走 `ui/MenuSelect`（设置里的 `Controls.Select` 也是它的包装）；可输入 + 候选的模型 ID 输入走 `ui/Combobox`（预算按模型）：点输入框一次就展开候选（触发器自身的点击/焦点不算点到层外），选中后收起并把焦点还给输入框。
 - `scripts/ui-audit.mjs` 新增 `native-datalist`、`native-input-list`，与既有的 `native-select` 一样在 `ui/` 以外直接失败，不设白名单例外。
 
 ## 额度交接与预算阻止（反馈0220#02 / R72）
@@ -48,19 +48,19 @@
 - 预算规则（设置 → 预算）：每条规则可单独停用/删除，`blockingRule` 只看启用且达到 100% 的规则，所以停用/删除后新请求不再被阻止（单测 `budgets`）。预算阻止命中时同样先给交接卡；选「继续使用当前分组」后本会话预算阻止不再拦（`assertBudget` 读 `handoffBypass`）。
 - 验证：单测 `packages/server/test/handoff.test.ts`、`budgets.test.ts`；回归「反馈0220#02：额度将尽时可继续使用当前分组跑完本轮」「反馈0220#02：关闭额度交接后不再出现交接卡」。
 
-## 上下文长度（2026-11-27 · MODEL-23…26）
+## 上下文长度（MODEL-23…26、MODEL-38）
 
-- 一个模型的上下文长度只来自两处：分组里为它设置的值（`modelCapabilities[模型名].contextWindow`，与输出上限同处）与官方模型表里这个模型名的 `contextWindow`；两处都有用分组的。解析只有 `packages/server/src/model/` 一个入口，占用分母、自动压缩阈值、压缩输入预算、交接与模型路由的判断、能力接口、会话快照都调用它；两处都没有时这个模型不能发送，模型菜单与会话信息显示「未知」。
-- 会话级「上下文」在模型菜单（思考强度下方）只有「跟随模型」与「只用 200K」两种，只对上下文长度超过 200K 的模型出现；选「只用 200K」写入会话 `longContext: false`，占用分母、压缩阈值都按 `min(来源值, 200000)` 计算。新会话按分组设置「新会话上下文」（跟随模型 / 只用 200K）默认。没有「强制 1M」，也不发 `context-1m` 的 beta 头。
-- 模型有分段价（`longPrompt`）时，菜单在「只用 200K」旁注明超过多少 token 的提示按更高价格计费。
+- 一个模型的上下文长度按顺序取三处，先取到的生效：「模型价格」页为这个模型手填的值（`model-prices-custom.json` 的 `contextWindow`）、官方模型表里这个模型名的 `contextWindow`、LiteLLM 汇总数据。解析只有 `packages/server/src/model/` 一个入口（`contextWindowFor`），占用分母、自动压缩阈值、压缩输入预算、交接与模型路由的判断、能力接口、会话快照都调用它；三处都没有时这个模型不能发送，模型菜单与会话信息显示「未知」。
+- 会话级「上下文」在模型菜单（思考强度下方）只有「跟随模型」与「200K」两种，只对上下文长度超过 200K 的模型出现；选「200K」写入会话 `longContext: false`，占用分母、压缩阈值都按 `min(来源值, 200000)` 计算。新会话按分组设置「新会话上下文」（跟随模型 / 200K）默认。没有「强制 1M」，也不发 `context-1m` 的 beta 头。
+- 模型有按提示长度分档的价格（`tiers`）时，菜单在「200K」旁注明超过多少 token 的提示按更高的价格计费；按时间段分档的注明高峰与低谷价格不同。
 - 上下文快照里的分母只在会话变化时更新，读取与下发时按当前模型与会话 `longContext` 重算并回写（`sessions.ts` 的 `withLiveWindow`），升级前落库的旧快照打开即按当前窗口显示。
-- 验证：`packages/server/test/context-length.acceptance.test.ts`（MODEL-23…26）；回归「模型菜单、会话信息、上下文占用的分母显示同一个上下文长度」「超过 200K 的模型可以选择只用 200K」「旧上下文快照的分母按当前型号与上下文选择实时计算」。规格见 [上下文长度](../../product/features/context-length.md)。
+- 验证：`packages/server/test/context-length.acceptance.test.ts`（MODEL-23…26）；回归「模型菜单、会话信息、上下文占用的分母显示同一个上下文长度」「超过 200K 的模型可以选择 200K」「旧上下文快照的分母按当前型号与上下文选择实时计算」。规格见 [上下文长度](../../product/features/context-length.md)。
 
 ## 模型映射表（MODEL-9…13）
 
 - 每个分组可存一张模型映射表 `modelMap`（模型名 → 发给上游的模型 id），与 `models` 无关，表里没有的模型原样发送。键值都 trim，空键空值丢弃；不传 `groups` 时保留原表，传了就整体替换。`effectiveProfile` 把所选分组的 `modelMap` 合并进运行时 profile（只设映射表、不移动计价/能力判断）：`resolvePriceForModel`、`builtinCapabilities`/`applyModelCapabilities`、会话与用量明细仍然只看模型名，记账也记模型名。
 - 发送时替换 `body.model` 的位置：`providers/anthropic.ts`、`providers/openai.ts`、`providers/complete.ts`（标题等一次性补全）、`providers/index.ts` 的 Key 测试、网关原样转发的 `upstream/request.ts`（路由/白名单/预算仍用模型名）。工作站代理只传模型名，由工作站侧同一套 provider 替换。
-- 界面：模型菜单、输入框芯片、会话、用量明细、自定义单价都只用模型名。分组编辑器里，拉取出来的模型列表按勾选 + 上游 id 展示；下面单独一张「模型映射」列表（`ModelMapList`，容器与视觉同自定义单价），每项两列「上游 id → 模型名」：上游 id 可输入、可从拉到的模型里选，也可手写；「添加映射」加一项，每项可删除；两边都填了才生效。
+- 界面：模型菜单、输入框芯片、会话、用量明细都只用模型名。分组编辑器里，拉取出来的模型列表按勾选 + 上游 id 展示；下面单独一张「模型映射」列表（`ModelMapList`），每项两列「上游 id → 模型名」：上游 id 可输入、可从拉到的模型里选，也可手写；「添加映射」加一项，每项可删除；两边都填了才生效。
 - 保存规则：分组 `models` = 勾选的上游 id（原样）∪ 映射项的模型名，被映射的上游 id 只以映射名出现（勾了 `claude-sonnet-5-5` 又映射为 `deepseek-v4-pro`，`models` 里只有 `deepseek-v4-pro`）。`modelMap[模型名] = 上游 id`；默认模型从模型名（含映射名）里选；自定义单价与「已选 N 个」读形成后的模型名集合。同一个模型名对应两个不同上游 id 时保存报冲突并阻止保存（映射项之间同名、映射名与未映射模型同名都算）。
 - 重新打开已存分组：`modelMap` 的每一项回到映射列表（上游 id 与模型名都回显），`models` 里不在 `modelMap` 键中的是普通勾选行。再次拉取按上游 id 与已存行合并（「每个系列最新一代」规则不变），映射项保持不动；没拉到的已存行保留，手动添加的模型 ID 同样是勾选行。`routes/profiles.ts` 的 `parseGroupInputs` 放行 `modelMap`。验证：`packages/server/test/model-map.acceptance.test.ts`（MODEL-9/12/13）、回归 `[MODEL-10]`/`[MODEL-11]`。
 
