@@ -7,6 +7,7 @@ import { MODEL_PRICE_CUSTOM_VERSION } from '@tandem/protocol';
 import { costOfUsage, priceForModel, priceInfoFor, resolvePriceForModel, type Price } from '../src/usage.js';
 import { effectiveProfile } from '../src/config.js';
 import { loadModelPrices } from '../src/model/index.js';
+import { loadCustomPrices } from '../src/model/custom.js';
 import type { StoredProfile } from '../src/types.js';
 
 // 固定的 LiteLLM 副本（不含断言用到的型号）：避免内置快照给真实型号兜底，让本文件的
@@ -20,17 +21,34 @@ writeFileSync(
     entries: [{ key: 'anthropic/e2e-litellm-placeholder', provider: 'anthropic', input: 1, output: 2 }],
   }),
 );
-// 价格页手填值：gpt-4o 的输入、输出单价（缓存价没填，沿用官方模型表）。
+loadModelPrices(litellmHome);
+after(() => rmSync(litellmHome, { recursive: true, force: true }));
+
+// 价格页手填值：gpt-4o 的输入、输出单价（缓存价没填，沿用官方模型表）；只在需要的用例里载入。
+const customHome = mkdtempSync(path.join(os.tmpdir(), 'tandem-pricing-custom-'));
+const emptyHome = mkdtempSync(path.join(os.tmpdir(), 'tandem-pricing-empty-'));
 writeFileSync(
-  path.join(litellmHome, 'model-prices-custom.json'),
+  path.join(customHome, 'model-prices-custom.json'),
   JSON.stringify({
     version: MODEL_PRICE_CUSTOM_VERSION,
     revision: 1,
     models: { 'gpt-4o': { input: 9, output: 18 } },
   }),
 );
-loadModelPrices(litellmHome);
-after(() => rmSync(litellmHome, { recursive: true, force: true }));
+after(() => {
+  rmSync(customHome, { recursive: true, force: true });
+  rmSync(emptyHome, { recursive: true, force: true });
+});
+
+/** 载入价格页手填值，用完恢复成空手填表。 */
+function withCustom(fn: () => void) {
+  loadCustomPrices(customHome);
+  try {
+    fn();
+  } finally {
+    loadCustomPrices(emptyHome);
+  }
+}
 
 /** 请求发出时刻（epoch 毫秒）：costOfUsage 按它选时间段档。 */
 const AT = Date.UTC(2026, 11, 15, 12, 0);
@@ -49,8 +67,14 @@ function baseRate(
   return value?.base?.[key] ?? value?.official?.[key];
 }
 
-/** 只比较输入/输出价（菜单展示的头条单价：无分档单价，否则第一档），缓存价另有测试覆盖。 */
+/** 只比较无分档的输入/输出价，缓存价另有测试覆盖。 */
 function io(model: string) {
+  const price = priceForModel(undefined, model);
+  return price ? { input: price.input, output: price.output } : undefined;
+}
+
+/** 菜单展示的头条单价（无分档单价，否则第一档）：只有档位的型号用。 */
+function headline(model: string) {
   const price = priceForModel(undefined, model);
   if (!price) return undefined;
   const info = priceInfoFor(price);
@@ -117,7 +141,8 @@ test('Claude 逐型号官方价：Opus 5.5 / Sonnet 5.5 / Haiku 5.5 含缓存读
   assert.equal(io('claude-3-sonnet-20240229'), undefined);
 });
 
-test('单价来源：价格页手填值标 custom，官方模型表标 builtin', () => {
+test('单价来源：价格页手填值标 custom，官方模型表标 builtin', () =>
+  withCustom(() => {
   // 手填了输入与输出：这两项用手填值，没手填的缓存读价沿用官方模型表。
   assert.deepEqual(resolvePriceForModel(undefined, 'gpt-4o'), {
     price: { input: 9, output: 18, cacheRead: 1.25 },
@@ -125,14 +150,15 @@ test('单价来源：价格页手填值标 custom，官方模型表标 builtin',
   });
   assert.equal(resolvePriceForModel(undefined, 'o3')?.source, 'builtin');
   assert.equal(resolvePriceForModel(undefined, 'mystery-model-1'), undefined);
-});
+  }));
 
-test('价格页手填值：官方表里的型号按条目名取，同名或日期/latest 后缀命中，不按前缀借价', () => {
+test('价格页手填值：官方表里的型号按条目名取，同名或日期/latest 后缀命中，不按前缀借价', () =>
+  withCustom(() => {
   assert.deepEqual(priceForModel(undefined, 'gpt-4o'), { input: 9, output: 18, cacheRead: 1.25 });
   assert.deepEqual(priceForModel(undefined, 'gpt-4o-20240806'), { input: 9, output: 18, cacheRead: 1.25 });
   assert.equal(priceForModel(undefined, 'gpt-4o-2024-08-06'), undefined);
   // 没有手填值的型号按官方模型表：gpt-4o 的手填值不借给 gpt-4o-mini。
-  assert.deepEqual(io('openai/gpt-4o-mini'), { input: 0.25, output: 2 });
+  assert.deepEqual(priceForModel(undefined, 'gpt-4o-mini'), { input: 0.15, output: 0.6, cacheRead: 0.075 });
   assert.deepEqual(io('claude-sonnet-4-5'), { input: 3, output: 15 });
   assert.deepEqual(priceForModel(undefined, 'claude-sonnet-4-5'), {
     input: 3,
@@ -141,7 +167,7 @@ test('价格页手填值：官方表里的型号按条目名取，同名或日�
     cacheWrite1h: 6,
     cacheRead: 0.3,
   });
-});
+  }));
 
 test('倍率只属于分组：实际价格 = 官方价 × 分组倍率（含缓存价）', () => {
   const profile = {
@@ -162,7 +188,8 @@ test('倍率只属于分组：实际价格 = 官方价 × 分组倍率（含缓�
   assert.deepEqual(priceForModel(profile, 'gpt-5-mini'), { input: 0.2, output: 1.6, cacheRead: 0.02 });
 });
 
-test('价格页手填值与官方价一样乘分组倍率', () => {
+test('价格页手填值与官方价一样乘分组倍率', () =>
+  withCustom(() => {
   const profile = {
     multiplier: 0.3,
     groupMultiplier: 0.5,
@@ -175,7 +202,7 @@ test('价格页手填值与官方价一样乘分组倍率', () => {
   });
   // 官方价只乘分组倍率：o3 $2/$8、缓存读 $0.5 × 0.5。
   assert.deepEqual(priceForModel(profile, 'o3'), { input: 1, output: 4, cacheRead: 0.25 });
-});
+  }));
 
 test('无官方价的模型在倍率下仍返回 undefined', () => {
   const profile = { multiplier: 0.5, groupMultiplier: 0.5 } as unknown as StoredProfile;
@@ -187,8 +214,9 @@ test('补充的常见模型按精确型号命中官方价', () => {
   assert.deepEqual(io('claude-opus-4-5-20251101'), { input: 5, output: 25 });
   assert.deepEqual(io('gpt-5.1-codex'), { input: 1.25, output: 10 });
   assert.deepEqual(io('gpt-6-luna'), { input: 0.1, output: 0.5 });
-  assert.deepEqual(io('deepseek-flash'), { input: 0.3, output: 1.2 });
-  assert.deepEqual(io('deepseek-v4-pro'), { input: 1.32, output: 3.96 });
+  // 只有时间段档的型号：头条单价取第一档（高峰）。
+  assert.deepEqual(headline('deepseek-flash'), { input: 0.3, output: 1.2 });
+  assert.deepEqual(headline('deepseek-v4-pro'), { input: 1.32, output: 3.96 });
   assert.deepEqual(io('gemini-3.1-pro-preview'), { input: 2, output: 12 });
   assert.deepEqual(io('gemini-2.5-pro'), { input: 1.25, output: 10 });
   assert.deepEqual(io('glm-5.3-flash'), { input: 0.15, output: 0.5 });
