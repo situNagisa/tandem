@@ -596,13 +596,21 @@ test('默认规则解析 MiniMax：标准价（不取 Priority）、两档价、
         contextWindow: 1_000_000,
         efforts,
       });
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m4-highspeed'), {
+        model: 'minimax-m4-highspeed',
+        input: 1.6,
+        output: 6.2,
+        cacheRead: 0.1,
+        contextWindow: 1_000_000,
+        efforts,
+      });
       assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m3'), {
         model: 'minimax-m3',
-        input: 0.3,
-        output: 1.2,
-        cacheRead: 0.06,
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 512_000, rates: { input: 0.3, output: 1.2, cacheRead: 0.06 } },
+          { kind: 'prompt', id: 'prompt:512000', from: 512_000, rates: { input: 0.6, output: 2.4, cacheRead: 0.12 } },
+        ],
         contextWindow: 1_000_000,
-        longPrompt: { threshold: 512_000, rates: { input: 0.6, output: 2.4, cacheRead: 0.12 } },
       });
     });
   }));
