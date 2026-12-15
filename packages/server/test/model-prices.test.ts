@@ -235,9 +235,9 @@ test('默认规则解析 Anthropic 文档的 Markdown 价格表：缓存写 5m/1
 
 test('默认规则解析 DeepSeek 转置表格：型号为列、PEAK / OFF-PEAK 合成时间段档', () =>
   withHome(async () => {
-    // 夹具是官方页面里的那张表；时段说明（时区、星期与时间窗）按官方页面上的那句话补在表后面。
+    // 夹具是官方页面里的那张表；时段说明（时区、星期与时间窗）按内置规则匹配的那句话补在表后面。
     const body = `${readFileSync(fixture('deepseek-pricing.html'), 'utf8')}
-      <p>Peak hours are 01:00 - 04:00 and 06:00 - 10:00 (UTC), Monday through Friday. All other hours are off-peak.</p>`;
+      <p>Peak hours are 01:00 - 04:00 and 06:00 - 10:00 UTC, Monday through Friday. All other hours are off-peak.</p>`;
     await withFixtureText(body, async (url) => {
       useDefaultRules('deepseek', url);
       const preview = await refreshVendorPrices('deepseek');
