@@ -121,3 +121,35 @@ export function entryFromCells(
   if (problems.length) return { problems };
   return { entry, problems };
 }
+
+/**
+ * 型号格 / 标签里的价格档位标记（如「≤ 512k input tokens」「> 512k input tokens」「up to 100,000 tokens」
+ * 「128k < input ≤ 512k tokens」）：命中时这一行是分档行。from / to 是这一行覆盖的提示 token 区间
+ * （半开区间，缺省 = 没有下限 / 没有上限）；index 是标记在原文里的起点，型号取它之前。
+ */
+const TIER_MARKER =
+  /(?:(\d[\d.,]*\s*[kKmM]?)\s*(<=|<|≤)\s*(?:input|prompt)\s*)?(more than|less than|up to|at least|<=|>=|≤|over|under|above|below|<|>)\s*(\d[\d.,]*\s*[kKmM]?)\s*(?:input\s+|prompt\s+)?tokens?\b/i;
+const LOWER_MARKERS = new Set(['>', '>=', 'over', 'above', 'more than', 'at least']);
+const UPPER_MARKERS = new Set(['<', '<=', '≤', 'under', 'below', 'less than', 'up to']);
+
+export interface TierMarker {
+  index: number;
+  raw: string;
+  from?: number;
+  to?: number;
+}
+
+export function tierMarkerOf(text: string): TierMarker | undefined {
+  const match = TIER_MARKER.exec(text);
+  if (!match) return undefined;
+  const operator = match[3]!.toLowerCase();
+  const bound = tokenCountOf(match[4] ?? '').value;
+  const lower = match[1] !== undefined ? tokenCountOf(match[1]).value : undefined;
+  const marker: TierMarker = { index: match.index, raw: match[0].trim() };
+  const from = lower !== undefined ? lower : LOWER_MARKERS.has(operator) ? bound : 0;
+  if (from !== undefined) marker.from = from;
+  if (match[1] !== undefined || UPPER_MARKERS.has(operator)) {
+    if (bound !== undefined) marker.to = bound;
+  }
+  return marker;
+}

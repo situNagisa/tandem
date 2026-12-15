@@ -5,10 +5,14 @@ import type {
   ModelPriceColumns,
   ModelPriceRule,
   ModelPriceRows,
+  ModelPriceTableShape,
   ModelPriceTextItem,
   ModelTableField,
 } from '@tandem/protocol';
 import { TABLE_FIELDS } from './parse/cells.js';
+
+/** 转置表的时间段档写法（协议里 ModelPriceTableShape 的 timeTiers）。 */
+export type TimeTiersSpec = NonNullable<Extract<ModelPriceTableShape, { transpose: true }>['timeTiers']>;
 
 const RULE_TYPES = ['json', 'html-table', 'markdown-table', 'script-table', 'pages', 'text', 'efforts'] as const;
 const EFFORT_PROTOCOLS = ['anthropic', 'openai'] as const;
@@ -46,15 +50,15 @@ function captureCount(source: string): number {
   return count;
 }
 
-function regexOf(raw: string, index: number, what: string, needsCapture: boolean): string {
+function regexOf(raw: string, index: number, what: string, minCaptures: number): string {
   let compiled: RegExp;
   try {
     compiled = new RegExp(raw);
   } catch (err) {
     fail(index, `${what} 不是合法的正则（${(err as Error).message}）`);
   }
-  if (needsCapture && captureCount(compiled.source) === 0) {
-    fail(index, `${what} 需要至少一个捕获组（第 1 个捕获组是取出的值）`);
+  if (captureCount(compiled.source) < minCaptures) {
+    fail(index, `${what} 需要至少 ${minCaptures} 个捕获组（${minCaptures === 1 ? '第 1 个捕获组是取出的值' : '前两个捕获组是开始与结束时间'}）`);
   }
   return raw;
 }
@@ -115,6 +119,17 @@ function withShape(
     const modelRow = text(raw.modelRow);
     if (!modelRow) fail(index, '转置表缺少 modelRow（型号行首列文字）');
     const variant = text(raw.variant);
+    if (raw.timeTiers !== undefined) {
+      if (variant) fail(index, '写了 timeTiers 就不需要 variant（每一档各写自己的 variant）');
+      return {
+        ...base,
+        ...head,
+        transpose: true,
+        modelRow,
+        rows: rowsOf(raw.rows, index),
+        timeTiers: timeTiersOf(raw.timeTiers, index),
+      } as ModelPriceRule;
+    }
     return {
       ...base,
       ...head,
@@ -124,7 +139,50 @@ function withShape(
       ...(variant ? { variant } : {}),
     } as ModelPriceRule;
   }
+  if (raw.timeTiers !== undefined) fail(index, 'timeTiers 只能用在转置表上');
   return { ...base, ...head, columns: columnsOf(raw.columns, index) } as ModelPriceRule;
+}
+
+/** 时间段档（MODEL-44）的写法：sentence 的第 1 个捕获组是时区；每一档各写 variant 与取时间窗、星期用的正则。 */
+function timeTiersOf(raw: unknown, index: number): TimeTiersSpec {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail(index, 'timeTiers 需要是对象');
+  const map = raw as Record<string, unknown>;
+  const sentence = text(map.sentence);
+  if (!sentence) fail(index, 'timeTiers 缺少 sentence（写明时区、星期与各时间窗的那句话）');
+  if (!Array.isArray(map.tiers) || !map.tiers.length) fail(index, 'timeTiers 缺少 tiers');
+  const ids = new Set<string>();
+  let otherwise = 0;
+  const tiers = map.tiers.map((item, itemIndex) => {
+    const where = `timeTiers.tiers 第 ${itemIndex + 1} 项`;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) fail(index, `${where}需要是对象`);
+    const entry = item as Record<string, unknown>;
+    const id = text(entry.id);
+    if (!id.startsWith('time:')) fail(index, `${where}的 id 需要以 time: 开头`);
+    if (ids.has(id)) fail(index, `${where}的 id「${id}」重复`);
+    ids.add(id);
+    const label = text(entry.label);
+    if (!label) fail(index, `${where}缺少 label（界面显示的名字）`);
+    const variant = text(entry.variant);
+    if (!variant) fail(index, `${where}缺少 variant（这一档取哪一行）`);
+    if (entry.otherwise === true) {
+      otherwise++;
+      if (entry.windows !== undefined) fail(index, `${where}是 otherwise 档，不应带 windows`);
+      return { id, label, variant, otherwise: true as const };
+    }
+    if (entry.otherwise !== undefined) fail(index, `${where}的 otherwise 只能是 true`);
+    const windows = text(entry.windows);
+    if (!windows) fail(index, `${where}缺少 windows（取时间窗的正则）`);
+    const weekdays = text(entry.weekdays);
+    return {
+      id,
+      label,
+      variant,
+      windows: regexOf(windows, index, `${where}的 windows`, 2),
+      ...(weekdays ? { weekdays: regexOf(weekdays, index, `${where}的 weekdays`, 0) } : {}),
+    };
+  });
+  if (otherwise !== 1) fail(index, `timeTiers.tiers 需要恰好一档 otherwise（现在有 ${otherwise} 档）`);
+  return { sentence: regexOf(sentence, index, 'timeTiers.sentence', 1), tiers };
 }
 
 /** 型号页上字段 → 标签文字；至少映射一个字段。 */
@@ -157,7 +215,7 @@ function textItemsOf(raw: unknown, index: number): ModelPriceTextItem[] {
     if (!models) fail(index, `items 第 ${itemIndex + 1} 项缺少 models（型号名通配）`);
     return {
       field,
-      pattern: regexOf(pattern, index, `items 第 ${itemIndex + 1} 项的 pattern`, true),
+      pattern: regexOf(pattern, index, `items 第 ${itemIndex + 1} 项的 pattern`, 1),
       models,
     };
   });
@@ -187,9 +245,9 @@ function effortsItemsOf(raw: unknown, index: number): ModelEffortTextItem[] {
     return {
       protocol: protocol as EffortProtocol,
       models,
-      field: regexOf(field, index, `${where}的 field`, false),
-      levels: regexOf(levels, index, `${where}的 levels`, true),
-      ...(def ? { default: regexOf(def, index, `${where}的 default`, true) } : {}),
+      field: regexOf(field, index, `${where}的 field`, 0),
+      levels: regexOf(levels, index, `${where}的 levels`, 1),
+      ...(def ? { default: regexOf(def, index, `${where}的 default`, 1) } : {}),
     };
   });
 }
@@ -229,7 +287,7 @@ export function parseRules(raw: unknown): ModelPriceRule[] {
       return {
         ...base,
         type: 'pages',
-        link: regexOf(link, index, 'link', model === 'link'),
+        link: regexOf(link, index, 'link', model === 'link' ? 1 : 0),
         model,
         fields: pageFieldsOf(rule.fields, index),
         ...(after ? { after } : {}),

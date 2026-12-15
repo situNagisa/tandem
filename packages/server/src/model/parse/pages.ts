@@ -6,6 +6,7 @@ import { modelNameFromText } from '../model-name.js';
 import { tokenCountOf, type PartialEntry } from './cells.js';
 import { findFieldValue } from './page-fields.js';
 import type { RuleRows, SkippedRow } from './table.js';
+import { promptTiersOf } from './tiers.js';
 
 type PagesRule = Extract<ModelPriceRule, { type: 'pages' }>;
 
@@ -31,7 +32,7 @@ const PRICE_FIELDS = new Set<ModelTableField>([
   'cacheWrite1h',
 ]);
 
-const NO_TIERS: TierBlocks = { blocks: [], markers: [], threshold: 0 };
+const NO_TIERS: TierBlocks = { blocks: [], bounds: [] };
 
 
 /** 索引页正文里按 link 收集型号页地址：相对地址按索引页补全，重复的只留一次。 */
@@ -172,7 +173,7 @@ function parsePageOf(
   const tiers = prices.length ? tierBlocks(scope) : NO_TIERS;
 
   for (const [field, label] of entries) {
-    // 分档价格只从第一档取；第二档留在 longPrompt，避免把第二档当成所有请求的单价。
+    // 分档价格每一档都收（MODEL-44）：第一档先落在条目上，下面再与其它档并成 tiers。
     const where = PRICE_FIELDS.has(field) && tiers.blocks.length ? tiers.blocks[0]! : scope;
     const found = findFieldValue(where, label, field);
     if (found.value !== undefined) {
@@ -198,41 +199,39 @@ function parsePageOf(
     skipped.push({ text: model, reason: `页面 ${page.url} ${found.reason}` });
   }
 
-  if (tiers.blocks.length >= 2) {
-    const rates: PartialEntry = { model };
-    let secondProblem = false;
-    for (const [field, label] of prices) {
-      if (field === 'cacheWrite1h') continue;
-      const found = findFieldValue(tiers.blocks[1]!, label, field);
-      if (found.value !== undefined) {
-        labels.add(field);
-        setField(rates, field, found.value);
-      } else if (found.labelFound) {
-        labels.add(field);
-        if (found.reason) secondProblem = true;
+  if (tiers.blocks.length) {
+    // 型号页上一个单价都没有：只记一条；模型不必产出（合并时不会再重复记一次）。
+    if (prices.length && !hasPrice) {
+      skipped.push({ text: model, reason: `页面 ${page.url} 没有单价` });
+      return undefined;
+    }
+    if (entry.input === undefined || entry.output === undefined) {
+      skipped.push({ text: model, reason: `页面 ${page.url} 的第一档价格取不出输入或输出单价` });
+      return undefined;
+    }
+    const items = [{ ...tiers.bounds[0]!, entry }];
+    for (const [index, block] of tiers.blocks.entries()) {
+      if (index === 0) continue;
+      const rate: PartialEntry = { model };
+      for (const [field, label] of prices) {
+        const found = findFieldValue(block, label, field);
+        if (found.value !== undefined) {
+          labels.add(field);
+          setField(rate, field, found.value);
+        } else if (found.labelFound) {
+          labels.add(field);
+        }
       }
+      if (rate.input === undefined || rate.output === undefined) {
+        skipped.push({ text: model, reason: `页面 ${page.url} 的第 ${index + 1} 档价格取不出输入或输出单价` });
+        continue;
+      }
+      items.push({ ...tiers.bounds[index]!, entry: rate });
     }
-    if (secondProblem && (rates.input === undefined || rates.output === undefined)) {
-      skipped.push({ text: model, reason: `页面 ${page.url} 的第二档价格取不出输入或输出单价` });
-    }
-    if (rates.input !== undefined && rates.output !== undefined) {
-      entry.longPrompt = {
-        threshold: tiers.threshold,
-        rates: {
-          input: rates.input,
-          output: rates.output,
-          ...(rates.cacheRead !== undefined ? { cacheRead: rates.cacheRead } : {}),
-          ...(rates.cacheWrite5m !== undefined ? { cacheWrite5m: rates.cacheWrite5m } : {}),
-        },
-      };
-      hasField = true;
-    }
-  }
-  if (tiers.markers.length > 2) {
-    skipped.push({
-      text: model,
-      reason: `页面 ${page.url} 的价格还有第 3 档及以后「${tiers.markers.slice(2).join('」「')}」，数据文件只记第一档与第二档`,
-    });
+    // 有分档时不再留无分档单价（两者二选一）。
+    for (const [field] of prices) delete entry[field === 'cacheWrite' ? 'cacheWrite5m' : field];
+    entry.tiers = promptTiersOf(model, items);
+    return entry;
   }
 
   // 型号页上一个单价都没有：只记一条；模型不必产出（合并时不会再重复记一次）。
@@ -254,33 +253,34 @@ function setField(entry: PartialEntry, field: ModelTableField, value: number): v
 
 interface TierBlocks {
   blocks: string[];
-  markers: string[];
-  threshold: number;
+  /** 每一档标题写明的提示 token 区间（缺省 = 没有下限 / 没有上限）。 */
+  bounds: Array<{ from: number; to?: number }>;
 }
 
-/** 价格分档：`Input<=256k`、`256k<Input<=1m` 这样的标题切出每一档的表格。 */
+const TIER_HEADING = /(?:([\d.,]+\s*[kKmM]?)\s*<\s*)?Input\s*(<=|<|≤|>=|>|≥)\s*([\d.,]+\s*[kKmM]?)/gi;
+
+/** 价格分档：`Input<=256k`、`256k<Input<=1m`、`Input>1m` 这样的标题切出每一档的表格。 */
 function tierBlocks(scope: string): TierBlocks {
-  const first = /Input\s*<=?\s*[\d.,]+\s*[kKmM]?/i.exec(scope);
-  if (!first) return { blocks: [], markers: [], threshold: 0 };
-  const close = /<\/Tab>|<Tab\s+title=/i.exec(scope.slice(first.index + first[0].length));
-  const end = close ? first.index + first[0].length + close.index : scope.length;
-  const region = scope.slice(first.index, end);
-  const markers = [...region.matchAll(/(?:[\d.,]+\s*[kKmM]?\s*<\s*)?Input\s*<=?\s*[\d.,]+\s*[kKmM]?/gi)];
-  const threshold = tokenOf(lowerBound(markers[0]?.[0] ?? ''));
+  const all = [...scope.matchAll(new RegExp(TIER_HEADING.source, 'gi'))];
+  const first = all[0];
+  if (!first) return NO_TIERS;
+  const start = first.index ?? 0;
+  const close = /<\/Tab>|<Tab\s+title=/i.exec(scope.slice(start + first[0].length));
+  const end = close ? start + first[0].length + close.index : scope.length;
+  const markers = all.filter((marker) => (marker.index ?? 0) < end);
+  const bounds = markers.map((marker) => {
+    const operator = marker[2]!;
+    const upper = operator === '<=' || operator === '<' || operator === '≤';
+    const bound = tokenCountOf(marker[3] ?? '').value;
+    const lower = marker[1] !== undefined ? tokenCountOf(marker[1]).value : undefined;
+    const from = lower ?? (upper ? 0 : bound);
+    if (from === undefined || (upper && bound === undefined)) {
+      throw new Error(`价格分档标题「${marker[0]}」取不出 token 数`);
+    }
+    return { from, ...(upper ? { to: bound } : {}) };
+  });
   return {
-    blocks: markers.map((marker, index) =>
-      region.slice((marker.index ?? 0) + marker[0].length, markers[index + 1]?.index ?? region.length),
-    ),
-    markers: markers.map((marker) => marker[0].replace(/\s+/g, '')),
-    threshold,
+    blocks: markers.map((marker, index) => scope.slice((marker.index ?? 0) + marker[0].length, markers[index + 1]?.index ?? end)),
+    bounds,
   };
-}
-
-function lowerBound(marker: string): string {
-  const match = /Input\s*<=?\s*([\d.,]+\s*[kKmM]?)/i.exec(marker);
-  return match?.[1] ?? '';
-}
-
-function tokenOf(text: string): number {
-  return tokenCountOf(text).value ?? 0;
 }

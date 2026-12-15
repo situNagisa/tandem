@@ -1,8 +1,9 @@
-// Markdown 表格解析规则：按表头文字选表；「over N tokens」档合并为该型号的分段价。
-import type { ModelPriceRule, UnitPrice } from '@tandem/protocol';
+// Markdown 表格解析规则：按表头文字选表；带档位标记的行（「over N tokens」等）并为该型号的 tiers。
+import type { ModelPriceRule } from '@tandem/protocol';
 import { displayModelName } from '../model-name.js';
-import { cleanCellText, entryFromCells, type PartialEntry } from './cells.js';
+import { cleanCellText, entryFromCells, tierMarkerOf, type PartialEntry } from './cells.js';
 import { pickMatch, transposeRows, type RuleRows, type SkippedRow } from './table.js';
+import { withPromptTiers, type TierItem } from './tiers.js';
 
 type MarkdownTableRule = Extract<ModelPriceRule, { type: 'markdown-table' }>;
 
@@ -11,15 +12,15 @@ export function parseMarkdownTable(text: string, rule: MarkdownTableRule): RuleR
   const matches = markdownTables(text, rule.header);
   if (!matches.length) throw new Error(`没有找到 Markdown 价格表格（表头含「${rule.header}」）`);
   const grid = pickMatch(matches, rule.nth);
-  if ('transpose' in rule) return transposeRows(grid, rule, 'display');
+  if ('transpose' in rule) return transposeRows(grid, rule, 'display', text);
   return columnRows(grid, rule);
 }
 
-/** 列映射的 Markdown 表：表头行之后逐行取模型与字段，并合并分段价档位。 */
+/** 列映射的 Markdown 表：表头行之后逐行取模型与字段，档位行（「over N tokens」等）并成该型号的 tiers。 */
 function columnRows(grid: string[][], rule: Extract<MarkdownTableRule, { columns: unknown }>): RuleRows {
   const rows: PartialEntry[] = [];
   const skipped: SkippedRow[] = [];
-  const tiers = new Map<string, { threshold: number; rates: PartialEntry }>();
+  const tiers = new Map<string, TierItem[]>();
   for (const cells of grid.slice(1)) {
     const label = cells[rule.columns.model] ?? '';
     const model = displayModelName(label);
@@ -34,33 +35,24 @@ function columnRows(grid: string[][], rule: Extract<MarkdownTableRule, { columns
       skipped.push({ text, reason: parsed.problems.join('；') });
       continue;
     }
-    const tier = label.match(/over\s+([\d,]+)\s+tokens?/i);
-    const threshold = tier ? Number(tier[1]!.replace(/,/g, '')) : Number.NaN;
-    if (Number.isFinite(threshold)) {
-      tiers.set(model, { threshold, rates: parsed.entry });
+    const tier = tierMarkerOf(label);
+    if (!tier) {
+      rows.push(parsed.entry);
       continue;
     }
-    rows.push(parsed.entry);
-  }
-  for (const [model, tier] of tiers) {
-    const rateEntry = tier.rates;
-    if (rateEntry.input === undefined || rateEntry.output === undefined) {
-      skipped.push({ text: `over ${tier.threshold} tokens｜${model}`, reason: '分段价缺少输入或输出单价' });
+    if (tier.from === undefined) {
+      skipped.push({ text, reason: `档位阈值取不出数值（原文：${tier.raw}）` });
       continue;
     }
-    const rates: UnitPrice = {
-      input: rateEntry.input,
-      output: rateEntry.output,
-      ...(rateEntry.cacheRead !== undefined ? { cacheRead: rateEntry.cacheRead } : {}),
-      ...(rateEntry.cacheWrite5m !== undefined ? { cacheWrite5m: rateEntry.cacheWrite5m } : {}),
-      ...(rateEntry.cacheWrite1h !== undefined ? { cacheWrite1h: rateEntry.cacheWrite1h } : {}),
-    };
-    const base = rows.find((entry) => entry.model === model);
-    if (base) base.longPrompt = { threshold: tier.threshold, rates };
-    // 只有高价档时仍记成分段价，避免把它当成所有请求的单价。
-    else rows.push({ model, ...rates, longPrompt: { threshold: tier.threshold, rates } });
+    if (parsed.entry.input === undefined || parsed.entry.output === undefined) {
+      skipped.push({ text, reason: '档位价格取不出输入或输出单价' });
+      continue;
+    }
+    const list = tiers.get(model) ?? [];
+    list.push({ from: tier.from, ...(tier.to !== undefined ? { to: tier.to } : {}), entry: parsed.entry, text });
+    tiers.set(model, list);
   }
-  return { rows, skipped };
+  return { rows: withPromptTiers(rows, tiers), skipped };
 }
 
 /** 找出表头含 header 的所有 Markdown 表，每张返回它的行（去掉链接与标签后的单元格）。 */

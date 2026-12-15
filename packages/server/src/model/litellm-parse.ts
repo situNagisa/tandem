@@ -32,6 +32,22 @@ export const LITELLM_VENDOR_CHANNELS: Record<string, readonly string[]> = {
   minimax: ['minimax'],
 };
 
+/** 渠道 → 别家型号名前缀（MODEL-33）：渠道与型号不是同一家厂商的条目不收。 */
+export const LITELLM_FOREIGN_PREFIXES: Record<string, readonly string[]> = {
+  qwencloud: ['deepseek', 'glm', 'kimi'],
+  dashscope: ['deepseek', 'glm', 'kimi'],
+};
+
+/** 这个渠道里的这个裸名是不是别家厂商的型号。 */
+export function isForeignModel(provider: string, bareName: string): boolean {
+  return (LITELLM_FOREIGN_PREFIXES[provider] ?? []).some((prefix) => bareName.startsWith(prefix));
+}
+
+/** 载入本地副本与内置快照时也套用「渠道与型号不同家不收」：旧副本里还留着别家型号。 */
+export function ownVendorEntries(entries: LitellmEntry[]): LitellmEntry[] {
+  return entries.filter((entry) => !isForeignModel(entry.provider, normalizeModel(entry.key)));
+}
+
 const PER_TOKEN_TO_MILLION = 1_000_000;
 
 /** LiteLLM 的美元/token 单价换成美元每百万 token；不是有限数时为 undefined。 */
@@ -95,7 +111,9 @@ export function parseLitellm(raw: unknown): LitellmEntry[] {
     const provider = typeof item.litellm_provider === 'string' ? item.litellm_provider : '';
     if (!LITELLM_CHANNELS.includes(provider)) continue;
     // 键原样保留（LiteLLM 有 `minimax/MiniMax-M3` 这类大写键）；合法性按归一后的小写裸名判定。
-    if (!isValidModelName(normalizeModel(key))) continue;
+    const bare = normalizeModel(key);
+    if (!isValidModelName(bare)) continue;
+    if (isForeignModel(provider, bare)) continue;
 
     const entry: LitellmEntry = { key, provider };
     let pair = pricePair(item);
@@ -120,14 +138,20 @@ export function parseLitellm(raw: unknown): LitellmEntry[] {
     if (cacheRead !== undefined) entry.cacheRead = cacheRead;
     if (cacheWrite !== undefined) entry.cacheWrite5m = cacheWrite;
 
-    // 第二档：超过第一档范围上限后的单价（四档价取该档的输入、输出、缓存读、缓存写）。
-    if (tiers.length > 1) {
+    // 两档：基础档（与无分档单价同一组值）与超过第一档范围上限后的那一档（MODEL-33/44）。
+    if (tiers.length > 1 && pair) {
       const second = asRecord(tiers[1]);
       const rates = tierRates(second);
       const range = second && Array.isArray(second.range) ? second.range : undefined;
       const threshold = range?.[0];
-      if (rates && typeof threshold === 'number' && Number.isFinite(threshold)) {
-        entry.longPrompt = { threshold, rates };
+      if (rates && typeof threshold === 'number' && Number.isFinite(threshold) && threshold > 0) {
+        const base: UnitPrice = { input: pair.input, output: pair.output };
+        if (cacheRead !== undefined) base.cacheRead = cacheRead;
+        if (cacheWrite !== undefined) base.cacheWrite5m = cacheWrite;
+        entry.tiers = [
+          { kind: 'prompt', id: `prompt:0`, from: 0, to: threshold, rates: base },
+          { kind: 'prompt', id: `prompt:${threshold}`, from: threshold, rates },
+        ];
       }
     }
 

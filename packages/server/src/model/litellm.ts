@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { LitellmEntry, LitellmTable, UnitPrice } from '@tandem/protocol';
 import { describeRoute, routeForUrl } from '../net/proxy.js';
 import { LITELLM_SNAPSHOT } from './litellm.generated.js';
-import { LITELLM_CHANNELS, LITELLM_VENDOR_CHANNELS, LITELLM_URL, parseLitellm } from './litellm-parse.js';
+import { LITELLM_CHANNELS, LITELLM_VENDOR_CHANNELS, LITELLM_URL, ownVendorEntries, parseLitellm } from './litellm-parse.js';
 import { normalizeModel } from './model-name.js';
 
 export { LITELLM_CHANNELS, LITELLM_VENDOR_CHANNELS, LITELLM_URL, parseLitellm };
@@ -24,7 +24,7 @@ let index = new Map<string, LitellmEntry[]>();
 
 function rebuildIndex(): void {
   index = new Map();
-  for (const entry of current.entries) {
+  for (const entry of ownVendorEntries(current.entries)) {
     const name = normalizeModel(entry.key);
     const list = index.get(name);
     if (list) list.push(entry);
@@ -143,14 +143,16 @@ function isEntry(value: unknown): value is LitellmEntry {
   if (!isOptionalNumber(entry.cacheRead) || !isOptionalNumber(entry.cacheWrite5m)) return false;
   if (!isOptionalPositiveInteger(entry.contextWindow) || !isOptionalPositiveInteger(entry.maxOutputTokens)) return false;
   if (entry.source !== undefined && (typeof entry.source !== 'string' || !/^https?:\/\//i.test(entry.source))) return false;
-  const long = entry.longPrompt;
-  if (long !== undefined) {
-    if (!long || typeof long !== 'object' || Array.isArray(long)) return false;
-    const item = long as Record<string, unknown>;
-    if (typeof item.threshold !== 'number' || !Number.isFinite(item.threshold)) return false;
-    if (!isRates(item.rates)) return false;
-  }
-  return true;
+  return entry.tiers === undefined || (Array.isArray(entry.tiers) && entry.tiers.length > 0 && entry.tiers.every(isPromptTier));
+}
+
+function isPromptTier(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const tier = value as Record<string, unknown>;
+  if (tier.kind !== 'prompt' || typeof tier.id !== 'string' || !tier.id) return false;
+  if (typeof tier.from !== 'number' || !Number.isInteger(tier.from) || tier.from < 0) return false;
+  if (tier.to !== undefined && (typeof tier.to !== 'number' || !Number.isInteger(tier.to) || tier.to <= tier.from)) return false;
+  return isRates(tier.rates);
 }
 
 function isRates(value: unknown): value is UnitPrice {

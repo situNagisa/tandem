@@ -1,15 +1,19 @@
 // 表格形状：一行一个模型（columns）或一列一个模型（transpose），从展开后的网格取条目。
-import type { ModelPriceColumns, ModelPriceRows, UnitPrice } from '@tandem/protocol';
+import type { ModelPriceColumns, ModelPriceRows, TimePriceTier, UnitPrice } from '@tandem/protocol';
 import { displayModelName, modelNameFromText } from '../model-name.js';
+import type { TimeTiersSpec } from '../rules.js';
+import { isValidTimeZone, tiersProblem } from '../tiers.js';
 import {
   TABLE_FIELDS,
   cleanCellText,
   entryFromCells,
   isNotApplicable,
   priceOf,
+  tierMarkerOf,
   tokenCountOf,
   type PartialEntry,
 } from './cells.js';
+import { withPromptTiers, type TierItem } from './tiers.js';
 
 export interface SkippedRow {
   text: string;
@@ -36,6 +40,7 @@ export interface TransposeShape {
   modelRow: string;
   rows: ModelPriceRows;
   variant?: string;
+  timeTiers?: TimeTiersSpec;
 }
 
 /** 型号行里写的是型号 id（HTML）还是展示名（Markdown 表）。 */
@@ -57,28 +62,17 @@ function fieldValue(
   return value === undefined ? { problem: `${key} 取不出数值（原文：${String(cell)}）` } : { value };
 }
 
-/** 型号格里的价格档位标记（如「≤ 512k input tokens」「> 512k input tokens」）：命中时这一行是分档行。 */
-const TIER_MARKER =
-  /(≤|<=|>=|>|over|under|above|below|more than|less than)\s*(\d[\d.,]*\s*[kKmM]?)\s*(?:input\s+|prompt\s+)?tokens?\b/i;
-
-interface TierRow {
-  threshold: number;
-  marker: string;
-  entry: PartialEntry;
-  text: string;
-}
-
 /** 一行一个模型的表：逐个模型取列映射的字段；第一行是表头（Model / 模型）时跳过。 */
 export function columnsRows(grid: string[][], columns: ModelPriceColumns): RuleRows {
   const rows: PartialEntry[] = [];
   const skipped: SkippedRow[] = [];
-  const tiers = new Map<string, TierRow[]>();
+  const tiers = new Map<string, TierItem[]>();
   const data = grid.filter((cells) => cells.length > 0 && cells.some((cell) => cell.trim()));
   for (const [index, cells] of data.entries()) {
     const head = (cells[columns.model] ?? '').trim().toLowerCase();
     if (index === 0 && /^(model|model name|model id|模型|型号)$/.test(head)) continue;
     const cell = cells[columns.model] ?? '';
-    const tier = TIER_MARKER.exec(cell);
+    const tier = tierMarkerOf(cell);
     // 型号格里的 `>` 之后是附注（如 qwen4-max > [Cache unit price](…)），型号取 `>` 之前；
     // 写明档位时型号取档位标记之前。
     const modelCell = tier ? cell.slice(0, tier.index) : cell.split('>')[0]!;
@@ -99,51 +93,23 @@ export function columnsRows(grid: string[][], columns: ModelPriceColumns): RuleR
       rows.push(parsed.entry);
       continue;
     }
-    const threshold = tokenCountOf(tier[2]).value;
-    if (threshold === undefined) {
-      skipped.push({ text, reason: `档位阈值取不出数值（原文：${tier[2].trim()}）` });
+    if (tier.from === undefined || (tier.to !== undefined && tier.from === undefined)) {
+      skipped.push({ text, reason: `档位阈值取不出数值（原文：${tier.raw}）` });
+      continue;
+    }
+    if (parsed.entry.input === undefined || parsed.entry.output === undefined) {
+      skipped.push({ text, reason: '档位价格取不出输入或输出单价' });
       continue;
     }
     const list = tiers.get(model) ?? [];
-    list.push({ threshold, marker: tier[0].trim(), entry: parsed.entry, text });
+    list.push({ from: tier.from, ...(tier.to !== undefined ? { to: tier.to } : {}), entry: parsed.entry, text });
     tiers.set(model, list);
   }
-  for (const [model, list] of tiers) {
-    list.sort((left, right) => left.threshold - right.threshold);
-    const plain = rows.find((row) => row.model === model);
-    // 没有档位标记的那行是单价；全是分档行时，阈值最小的那行是单价。
-    const base = plain ?? list.shift()!.entry;
-    if (!plain) rows.push(base);
-    const second = list.shift();
-    if (!second) continue;
-    if (second.entry.input === undefined || second.entry.output === undefined) {
-      skipped.push({ text: second.text, reason: '第二档价格取不出输入或输出单价' });
-    } else {
-      base.longPrompt = { threshold: second.threshold, rates: ratesOf(second.entry) };
-    }
-    if (list.length) {
-      skipped.push({
-        text: model,
-        reason: `还有第 3 档及以后「${list.map((row) => row.marker).join('」「')}」，数据文件只记第一档与第二档`,
-      });
-    }
-  }
-  return { rows, skipped };
-}
-
-/** 分段价的费率：单价各项，不带型号名。 */
-function ratesOf(entry: PartialEntry): UnitPrice {
-  return {
-    input: entry.input!,
-    output: entry.output!,
-    ...(entry.cacheRead !== undefined ? { cacheRead: entry.cacheRead } : {}),
-    ...(entry.cacheWrite5m !== undefined ? { cacheWrite5m: entry.cacheWrite5m } : {}),
-    ...(entry.cacheWrite1h !== undefined ? { cacheWrite1h: entry.cacheWrite1h } : {}),
-  };
+  return { rows: withPromptTiers(rows, tiers), skipped };
 }
 
 /** 一列一个模型的表：型号行给出各列模型名，字段行按首列文字匹配后取各模型的单元格。 */
-export function transposeRows(grid: string[][], shape: TransposeShape, style: NameStyle): RuleRows {
+export function transposeRows(grid: string[][], shape: TransposeShape, style: NameStyle, text = ''): RuleRows {
   const nameOf = style === 'display' ? displayModelName : modelNameFromText;
   const marker = shape.modelRow.trim().toLowerCase();
   let headerIndex = -1;
@@ -176,6 +142,10 @@ export function transposeRows(grid: string[][], shape: TransposeShape, style: Na
     modelColumns.push({ column, model });
   }
   if (!modelColumns.length) throw new Error('型号行里没有型号名');
+
+  if (shape.timeTiers) {
+    return timeTierRows(grid, shape, shape.timeTiers, text, headerIndex, modelColumns, headerSkipped);
+  }
 
   const values = new Map<string, PartialEntry>();
   const problems = new Map<string, string[]>();
@@ -216,6 +186,132 @@ export function transposeRows(grid: string[][], shape: TransposeShape, style: Na
   return { rows, skipped };
 }
 
+const PRICE_KEYS = TABLE_FIELDS.filter((key) => key !== 'maxOutputTokens' && key !== 'contextWindow');
+
+/** 时间段档（MODEL-44）：每个型号按各档的 variant 行取单价，时区、星期与时间窗从页面写明的那句话取。 */
+function timeTierRows(
+  grid: string[][],
+  shape: TransposeShape,
+  spec: TimeTiersSpec,
+  text: string,
+  headerIndex: number,
+  modelColumns: Array<{ column: number; model: string }>,
+  headerSkipped: SkippedRow[],
+): RuleRows {
+  const sentence = new RegExp(spec.sentence).exec(text);
+  if (!sentence || !sentence[1]) throw new Error(`页面里没有匹配到时段说明（${spec.sentence}）`);
+  const timezone = sentence[1].trim();
+  if (!isValidTimeZone(timezone)) throw new Error(`时段说明里的时区「${timezone}」不是 Intl 认的时区名`);
+  const said = sentence[0];
+  const tiers: TimePriceTier[] = spec.tiers.map((tier) => {
+    if (tier.otherwise) return { kind: 'time', id: tier.id, label: tier.label, timezone, otherwise: true, rates: { input: 0, output: 0 } };
+    const windows = [...said.matchAll(new RegExp(tier.windows!, 'g'))].map((match) => ({
+      start: (match[1] ?? '').trim(),
+      end: (match[2] ?? '').trim(),
+    }));
+    if (!windows.length) throw new Error(`档位 ${tier.id} 的 windows「${tier.windows}」在时段说明里没有匹配到时间窗`);
+    return {
+      kind: 'time',
+      id: tier.id,
+      label: tier.label,
+      timezone,
+      windows,
+      ...(tier.weekdays ? { weekdays: weekdaysOf(said, tier.id, tier.weekdays) } : {}),
+      rates: { input: 0, output: 0 },
+    };
+  });
+  const tierProblem = tiersProblem(tiers);
+  if (tierProblem) throw new Error(`时间档 ${tierProblem}`);
+
+  const problems = new Map<string, string[]>();
+  const note = (model: string, reason: string) => {
+    const list = problems.get(model) ?? [];
+    list.push(reason);
+    problems.set(model, list);
+  };
+  const read = (label: string, variant: string | undefined, key: string, column: number): { value?: number; skip?: boolean; problem?: string } => {
+    const row = fieldRows(grid, headerIndex, label, variant, key);
+    const cell = row[column];
+    if (cell === undefined) return { skip: true };
+    const parsed = fieldValue(key as (typeof TABLE_FIELDS)[number], cell);
+    if (parsed.notApplicable) return { skip: true };
+    return parsed.value === undefined ? { problem: parsed.problem ?? `${key} 取不出数值` } : { value: parsed.value };
+  };
+
+  const limits = new Map<string, PartialEntry>();
+  for (const key of ['maxOutputTokens', 'contextWindow'] as const) {
+    const label = shape.rows[key];
+    if (!label) continue;
+    for (const { column, model } of modelColumns) {
+      const got = read(label, undefined, key, column);
+      if (got.value === undefined) {
+        if (got.problem) note(model, got.problem);
+        continue;
+      }
+      limits.set(model, { ...limits.get(model), model, [key]: got.value });
+    }
+  }
+  const rates = new Map<string, Array<Partial<UnitPrice>>>();
+  for (const [index, tier] of spec.tiers.entries()) {
+    for (const { column, model } of modelColumns) {
+      const rate: Partial<UnitPrice> = {};
+      for (const key of PRICE_KEYS) {
+        const label = shape.rows[key];
+        if (!label) continue;
+        const got = read(label, tier.variant, key, column);
+        if (got.value === undefined) {
+          if (got.problem) note(model, `档位 ${tier.id}：${got.problem}`);
+          continue;
+        }
+        if (key === 'cacheWrite') rate.cacheWrite5m = got.value;
+        else rate[key as keyof UnitPrice] = got.value;
+      }
+      const list = rates.get(model) ?? [];
+      list[index] = rate;
+      rates.set(model, list);
+    }
+  }
+
+  const rows: PartialEntry[] = [];
+  const skipped: SkippedRow[] = [...headerSkipped];
+  for (const { column, model } of modelColumns) {
+    const bad = problems.get(model);
+    const list = rates.get(model) ?? [];
+    const complete = list.length === tiers.length && list.every((rate) => rate?.input !== undefined && rate?.output !== undefined);
+    if (bad?.length || !complete) {
+      skipped.push({
+        text: grid.map((row) => (row[column] ?? '').trim()).filter(Boolean).join(' | '),
+        reason: bad?.length ? bad.join('；') : '有的档位取不出输入或输出单价',
+      });
+      continue;
+    }
+    rows.push({ model, ...limits.get(model), tiers: tiers.map((tier, index) => ({ ...tier, rates: list[index] as UnitPrice })) });
+  }
+  return { rows, skipped };
+}
+
+/** 星期：weekdays 正则在时段说明里匹配到的那段文字，按名字与「through / to / -」连接词解析成 1–7。 */
+function weekdaysOf(said: string, tierId: string, pattern: string): number[] {
+  const matched = new RegExp(pattern).exec(said);
+  if (!matched) throw new Error(`档位 ${tierId} 的 weekdays「${pattern}」在时段说明里没有匹配到星期`);
+  const found = [...matched[0].matchAll(/(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)/gi)].map(
+    (match) => ({ day: WEEKDAYS[match[1]!.toLowerCase().slice(0, 3)]!, start: match.index ?? 0, end: (match.index ?? 0) + match[0].length }),
+  );
+  if (!found.length) throw new Error(`档位 ${tierId} 的 weekdays「${pattern}」里没有星期名`);
+  const days = new Set<number>();
+  for (const [index, item] of found.entries()) {
+    days.add(item.day);
+    const next = found[index + 1];
+    if (next && /^\s*(?:through|thru|to|[-–—])\s*$/i.test(matched[0].slice(item.end, next.start))) {
+      if (next.day < item.day) throw new Error(`档位 ${tierId} 的星期范围「${matched[0]}」从后一天开始，不支持跨周末`);
+      for (let day = item.day; day <= next.day; day++) days.add(day);
+    }
+  }
+  return [...days].sort((left, right) => left - right);
+}
+
+const WEEKDAYS: Record<string, number> = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7 };
+
 /** 字段行：首列文字包含 label；同字段多行时用 variant 选一行，选不出唯一行即失败。 */
 function fieldRows(
   grid: string[][],
@@ -235,6 +331,7 @@ function fieldRows(
     const v = variant.trim().toLowerCase();
     const exact = matched.filter((row) => row.some((cell) => cell.trim().toLowerCase() === v));
     matched = exact.length ? exact : matched.filter((row) => row.some((cell) => cell.trim().toLowerCase().includes(v)));
+    if (!matched.length) throw new Error(`字段 ${key} 没有找到 variant「${variant}」的行`);
   }
   if (matched.length > 1) {
     const lines = matched.map((row) => row.filter((cell) => cell.trim()).slice(0, 1).join('')).join('、');

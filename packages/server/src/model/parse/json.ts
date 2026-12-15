@@ -1,6 +1,7 @@
 // JSON 解析规则：按路径取数组，元素的键与官方模型表的字段同名（不认别名）。
-import type { UnitPrice } from '@tandem/protocol';
+import type { ModelPriceTier } from '@tandem/protocol';
 import { modelNameFromText } from '../model-name.js';
+import { cleanTiers, tiersProblem } from '../tiers.js';
 import type { PartialEntry } from './cells.js';
 import type { RuleRows, SkippedRow } from './table.js';
 
@@ -47,21 +48,11 @@ export function parseJson(text: string, rulePath: string): RuleRows {
       if (!Number.isInteger(value) || value <= 0) problems.push(`${key} 不是正整数`);
       else entry[key] = value;
     }
-    const long = raw.longPrompt as { threshold?: unknown; rates?: unknown } | undefined;
-    if (long && typeof long === 'object') {
-      const threshold = Number(long.threshold);
-      const rates = long.rates as Record<string, unknown> | undefined;
-      if (!Number.isFinite(threshold) || !rates || typeof rates !== 'object') {
-        problems.push('longPrompt 缺少 threshold 或 rates');
-      } else {
-        const parsed: Partial<UnitPrice> = {};
-        for (const key of NUMBER_FIELDS) {
-          const value = Number(rates[key]);
-          if (Number.isFinite(value) && value >= 0) parsed[key] = value;
-        }
-        if (parsed.input === undefined || parsed.output === undefined) problems.push('longPrompt 缺少输入或输出单价');
-        else entry.longPrompt = { threshold, rates: parsed as UnitPrice };
-      }
+    if (raw.tiers !== undefined) {
+      const tiers = tiersProblem(raw.tiers);
+      if (tiers) problems.push(`tiers 不满足不变量：${tiers}`);
+      else if (NUMBER_FIELDS.some((key) => entry[key] !== undefined)) problems.push('有 tiers 时不应再有单价字段');
+      else entry.tiers = cleanTiers(raw.tiers as ModelPriceTier[]);
     }
     if (problems.length) skipped.push({ text, reason: problems.join('；') });
     else rows.push(entry);

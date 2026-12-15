@@ -1,11 +1,10 @@
 // 数据文件的合法性：这个文件只由本进程写出（写入时已校验），读到的任何不合法内容都按
 // MODEL-21 处理——原文件改名保留、按快照重建，并写明第一处不合法的地方。
 import type { ReasoningEffort } from '@tandem/protocol';
-import { EFFORT_LEVELS } from './fields.js';
+import { EFFORT_LEVELS, PRICE_FIELDS } from './fields.js';
 import { isValidModelName } from './model-name.js';
 import { parseRules } from './rules.js';
-
-const NUMBER_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h'] as const;
+import { tiersProblem } from './tiers.js';
 
 /** 返回第一处不合法的问题描述；全部合法时返回 undefined。 */
 export function dataFileProblem(raw: unknown): string | undefined {
@@ -38,34 +37,23 @@ function entryProblem(raw: unknown): string | undefined {
   const model = typeof entry.model === 'string' ? entry.model.trim() : '';
   if (!model) return '缺少 model';
   if (!isValidModelName(model)) return `模型名不合法：${model}`;
-  for (const key of NUMBER_FIELDS) {
-    if (entry[key] === undefined) {
-      if (key === 'input' || key === 'output') return `缺少 ${key}`;
-      continue;
-    }
+  const written = PRICE_FIELDS.filter((key) => entry[key] !== undefined);
+  for (const key of written) {
     if (typeof entry[key] !== 'number' || !Number.isFinite(entry[key])) return `${key} 不是数字`;
+  }
+  if (entry.tiers !== undefined) {
+    if (written.length) return `有 tiers 时不应再有单价字段（${written.join(' / ')}）`;
+    const tiers = tiersProblem(entry.tiers);
+    if (tiers) return `档位不满足不变量：${tiers}`;
+  } else if (entry.input === undefined || entry.output === undefined) {
+    return `缺少 ${entry.input === undefined ? 'input' : 'output'}（无分档单价要 input 与 output 齐全，分档要写 tiers）`;
   }
   for (const key of ['maxOutputTokens', 'contextWindow'] as const) {
     if (entry[key] !== undefined) {
       if (!Number.isInteger(entry[key]) || (entry[key] as number) <= 0) return `${key} 不是正整数`;
     }
   }
-  const efforts = effortsProblem(entry.efforts);
-  if (efforts) return efforts;
-  const long = entry.longPrompt;
-  if (long !== undefined) {
-    if (!long || typeof long !== 'object' || Array.isArray(long)) return 'longPrompt 不是对象';
-    const tier = long as Record<string, unknown>;
-    if (typeof tier.threshold !== 'number' || !Number.isFinite(tier.threshold)) return 'longPrompt 缺少 threshold';
-    const rates = tier.rates as Record<string, unknown> | undefined;
-    if (!rates || typeof rates !== 'object') return 'longPrompt 缺少 rates';
-    for (const key of NUMBER_FIELDS) {
-      if (rates[key] !== undefined && (typeof rates[key] !== 'number' || !Number.isFinite(rates[key]))) {
-        return `longPrompt.rates.${key} 不是数字`;
-      }
-    }
-  }
-  return undefined;
+  return effortsProblem(entry.efforts);
 }
 
 /** 思考档位的形状：协议只有 anthropic / openai；levels 非空且都是六个名字；defaultEffort 在 levels 里。 */

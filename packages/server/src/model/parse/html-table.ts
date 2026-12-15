@@ -11,7 +11,7 @@ export function parseHtmlTable(text: string, rule: HtmlTableRule): RuleRows {
   if (!matches.length) throw new Error(`没有找到价格表格（${rule.table}）`);
   const table = pickMatch(matches, rule.nth);
   const grid = tableGrid(table);
-  return 'transpose' in rule ? transposeRows(grid, rule, 'id') : columnsRows(grid, rule.columns);
+  return 'transpose' in rule ? transposeRows(grid, rule, 'id', text) : columnsRows(grid, rule.columns);
 }
 
 /** 展开 colspan / rowspan 后的单元格网格；同一格的合并区域都填上该格文字。 */

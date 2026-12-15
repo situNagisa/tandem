@@ -11,6 +11,7 @@ import { indexPages, parsePagesRule, parsePagesSections, type PageText } from '.
 import { parseScriptTable } from './parse/script-table.js';
 import { parseTextRule } from './parse/text.js';
 import { currentTable } from './store.js';
+import { keepOwnModels } from './vendor-models.js';
 
 const USER_AGENT = 'tandem-price-refresh/1.0 (+https://localhost)';
 const PLAIN_ACCEPT = 'application/json,text/html,text/plain,*/*';
@@ -46,12 +47,12 @@ export async function fetchVendorModels(vendor: ModelPriceVendor): Promise<Combi
         const parsed = rule.sections
           ? parsePagesSections(rule, rule.url, indexText)
           : parsePagesRule(rule, await fetchPages(rule, indexText, cache));
-        outcomes.push({ rule: index + 1, rows: parsed.rows, skipped: parsed.skipped });
+        outcomes.push({ rule: index + 1, ...ownModels(vendor, parsed) });
         continue;
       }
       const text = await cachedRuleText(cache, rule);
       const parsed = parseRuleText(text, rule);
-      outcomes.push({ rule: index + 1, rows: parsed.rows, skipped: parsed.skipped });
+      outcomes.push({ rule: index + 1, ...ownModels(vendor, parsed) });
     } catch (err) {
       throw new Error(`第 ${index + 1} 条规则：${messageOf(err, '解析失败').replace(/^第 \d+ 条规则：/, '')}`);
     }
@@ -62,7 +63,7 @@ export async function fetchVendorModels(vendor: ModelPriceVendor): Promise<Combi
     try {
       const parsed =
         rule.type === 'text' ? parseTextRule(text, rule, produced) : parseEffortsRule(text, rule, produced);
-      outcomes.push({ rule: index + 1, rows: parsed.rows, skipped: parsed.skipped });
+      outcomes.push({ rule: index + 1, ...ownModels(vendor, parsed) });
     } catch (err) {
       throw new Error(`第 ${index + 1} 条规则：${messageOf(err, '解析失败')}`);
     }
@@ -73,7 +74,7 @@ export async function fetchVendorModels(vendor: ModelPriceVendor): Promise<Combi
 }
 
 /** 刷新一个厂商：先拉 LiteLLM 汇总数据，再按厂商配置抓取定价页并解析出新价格（不写入）。 */
-export async function refreshVendorPrices(id: string): Promise<Omit<ModelPricePreview, 'litellm'>> {
+export async function refreshVendorPrices(id: string): Promise<Omit<ModelPricePreview, 'litellm' | 'previewId' | 'conflicts'>> {
   const vendor = currentTable().vendors.find((item) => item.id === id);
   if (!vendor) throw new Error('厂商不存在');
   const combined = await fetchVendorModels(vendor);
@@ -87,6 +88,15 @@ export async function refreshVendorPrices(id: string): Promise<Omit<ModelPricePr
     models: merged,
     skipped: combined.skipped,
   };
+}
+
+/** 厂商只收自己的模型（MODEL-43）：不是这个厂商的型号进 skipped，不参与后面的句子规则与合并。 */
+function ownModels(
+  vendor: ModelPriceVendor,
+  parsed: { rows: Array<{ model: string }>; skipped: Array<{ text: string; reason: string }> },
+): { rows: RuleOutcome['rows']; skipped: RuleOutcome['skipped'] } {
+  const own = keepOwnModels(vendor, parsed.rows);
+  return { rows: own.rows as RuleOutcome['rows'], skipped: [...parsed.skipped, ...own.skipped] };
 }
 
 /** 同一次刷新里同一条规则的页面只抓一次。 */

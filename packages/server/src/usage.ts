@@ -1,42 +1,37 @@
 // 用量统计：每轮模型调用后按 day/host/profile/model 累加到 ~/.tandem/usage.json。
-// 单价有三个来源：分组自定义单价、官方模型表、第三方汇总数据 LiteLLM（取法与按字段合并的唯一实现在 model/）；
-// 三处都没有的型号视为未知单价。倍率只属于分组。
+// 单价按 价格页手填值 → 官方模型表 → 第三方汇总数据 LiteLLM → 内置演示模型 取
+// （取法与按字段合并的唯一实现在 model/）；四处都没有的型号视为未知单价。倍率只属于分组。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { ProviderKind, Usage, UsageStatsRow } from '@tandem/protocol';
+import type { Usage, UsageStatsRow } from '@tandem/protocol';
 import type { StoredProfile } from './types.js';
-import { priceFor, type Price, type PriceRates } from './model/index.js';
+import { headlineRates, priceFor, ratesFor, type Price, type PriceRates } from './model/index.js';
 
 export type { Price, PriceRates };
 
 /**
- * 取模型单价：分组自定义单价 → 官方模型表 → LiteLLM（查找与按字段合并都在 model/lookup.ts）。
- * 返回 undefined 表示三处都没有这个型号的输入与输出单价，仍统计 token，花费显示为「未知单价」。
+ * 取模型单价：价格页手填值 → 官方模型表 → LiteLLM → 内置演示模型（查找与按字段合并都在 model/lookup.ts）。
+ * 返回 undefined 表示四处都没有这个型号的输入与输出单价，仍统计 token，花费显示为「未知单价」。
  */
 export interface ResolvedPrice {
-  /** 实际生效单价（官方与 LiteLLM 的单价已乘分组倍率；自定义单价原样使用）。 */
+  /** 实际生效单价（每一项都已乘分组倍率）。 */
   price: Price;
-  /** 分组自定义单价（custom）、官方模型表（builtin）或第三方汇总数据（litellm）。 */
+  /** 价格页手填（custom）、官方模型表或内置演示模型（builtin），或第三方汇总数据（litellm）。 */
   source: 'custom' | 'builtin' | 'litellm';
   /** 未乘倍率的单价，仅在分组倍率不为 1 时返回，供界面展示说明。 */
-  base?: PriceRates;
+  base?: Price;
   /** 实际生效的分组倍率；为 1 时不返回。 */
   groupMultiplier?: number;
 }
 
-/**
- * 取模型的实际单价：
- * - 分组自定义 `price` 优先，覆盖后不再乘倍率；
- * - 否则官方模型表或 LiteLLM 的单价 × 分组倍率（缺省 1）；倍率只属于分组（MODEL-3）。
- */
+/** 取模型的实际单价：手填值、官方价与 LiteLLM 的单价一样都乘分组倍率（缺省 1）；倍率只属于分组（MODEL-3）。 */
 export function resolvePriceForModel(
   profile: StoredProfile | undefined,
   model: string,
 ): ResolvedPrice | undefined {
-  const hit = priceFor(model, profile?.price);
+  const hit = priceFor(model);
   if (!hit) return undefined;
-  if (hit.source === 'custom') return { price: { ...hit.price }, source: 'custom' };
-  const source = hit.source === 'official' ? 'builtin' : 'litellm';
+  const source = hit.source === 'litellm' ? 'litellm' : hit.source === 'custom' ? 'custom' : 'builtin';
   const groupMultiplier = multiplierOf(profile?.groupMultiplier);
   if (groupMultiplier === 1) return { price: { ...hit.price }, source };
   return {
@@ -57,14 +52,15 @@ function scaleRates(rates: PriceRates, factor: number): PriceRates {
   };
 }
 
+/** 无分档单价与每一档的每一项都乘倍率。 */
 function scalePrice(price: Price, factor: number): Price {
-  const scaled: Price = scaleRates(price, factor);
-  if (price.longPrompt) {
-    scaled.longPrompt = {
-      threshold: price.longPrompt.threshold,
-      rates: scaleRates(price.longPrompt.rates, factor),
-    };
-  }
+  const scaled: Price = {};
+  if (price.input !== undefined) scaled.input = roundPrice(price.input * factor);
+  if (price.output !== undefined) scaled.output = roundPrice(price.output * factor);
+  if (price.cacheRead !== undefined) scaled.cacheRead = roundPrice(price.cacheRead * factor);
+  if (price.cacheWrite5m !== undefined) scaled.cacheWrite5m = roundPrice(price.cacheWrite5m * factor);
+  if (price.cacheWrite1h !== undefined) scaled.cacheWrite1h = roundPrice(price.cacheWrite1h * factor);
+  if (price.tiers) scaled.tiers = price.tiers.map((tier) => ({ ...tier, rates: scaleRates(tier.rates, factor) }));
   return scaled;
 }
 
@@ -80,36 +76,36 @@ export function priceForModel(profile: StoredProfile | undefined, model: string)
   return resolvePriceForModel(profile, model)?.price;
 }
 
-/** 菜单展示用的每百万 token 单价：只下发明确写出的缓存价，不自行折算。 */
+/** 菜单展示用的每百万 token 单价：取头条单价（无分档单价，否则第一档）；只下发明确写出的缓存价。 */
 export function priceInfoFor(price: Price): import('@tandem/protocol').ModelPriceInfo {
+  const rates = headlineRates(price);
+  if (!rates) throw new Error('这个模型没有可展示的单价（无分档单价与档位都没有）');
   return {
-    input: price.input,
-    output: price.output,
-    ...(price.cacheRead !== undefined ? { cacheRead: price.cacheRead } : {}),
-    ...(price.cacheWrite5m !== undefined ? { cacheWrite: price.cacheWrite5m } : {}),
-    ...(price.cacheWrite1h !== undefined ? { cacheWrite1h: price.cacheWrite1h } : {}),
+    input: rates.input,
+    output: rates.output,
+    ...(rates.cacheRead !== undefined ? { cacheRead: rates.cacheRead } : {}),
+    ...(rates.cacheWrite5m !== undefined ? { cacheWrite5m: rates.cacheWrite5m } : {}),
+    ...(rates.cacheWrite1h !== undefined ? { cacheWrite1h: rates.cacheWrite1h } : {}),
   };
 }
 
-/** 计算单次调用花费（美元）；未知单价为 0（界面按价格缺失显示「未知单价」）。 */
+/** 计算单次调用花费（美元）；单价未知为 0（界面按价格缺失显示「未知单价」）。按头条单价计。 */
 export function costOf(price: Price | undefined, inputTokens: number, outputTokens: number): number {
-  if (!price) return 0;
-  const cost = (inputTokens * price.input + outputTokens * price.output) / 1_000_000;
+  const rates = price ? headlineRates(price) : undefined;
+  if (!rates) return 0;
+  const cost = (inputTokens * rates.input + outputTokens * rates.output) / 1_000_000;
   // 保留 8 位，避免浮点噪声堆积
   return Math.round(cost * 1e8) / 1e8;
 }
 
 /**
- * 按模型单价与缓存价计算一次调用花费。
- * 只使用单价里明确写出的 token 种类单价：某一种 token 有用量、单价却缺失时返回 undefined
+ * 按模型单价与缓存价计算一次调用花费（MODEL-4/44）。`at` 是这次请求第一次发给上游的时刻（epoch ms），必填。
+ * 先按提示 token 与请求时间选档；没有适用档位也没有无分档单价时返回 undefined（界面显示「未知单价」）。
+ * 只使用选中的那组单价里明确写出的 token 种类单价：某一种 token 有用量、单价却缺失时返回 undefined
  * （按 MODEL-2 显示「单价未知」），不按协议倍率或同档其他单价折算；该种 token 用量为 0 时照常计费。
  * 上游只给缓存写总数（没有 5m/1h 拆分）时按 5 分钟价计。
  */
-export function costOfUsage(
-  price: Price | undefined,
-  usage: Usage,
-  _kind?: ProviderKind,
-): number | undefined {
+export function costOfUsage(price: Price | undefined, usage: Usage, at: number): number | undefined {
   if (!price) return undefined;
   const cacheRead = usage.cacheReadTokens ?? 0;
   const cacheWrite = usage.cacheWriteTokens ?? 0;
@@ -118,8 +114,8 @@ export function costOfUsage(
   const write5m = split5m + split1h > 0 ? split5m : cacheWrite;
   const write1h = split5m + split1h > 0 ? split1h : 0;
   const promptTokens = usage.inputTokens + cacheRead + cacheWrite;
-  const rates =
-    price.longPrompt && promptTokens > price.longPrompt.threshold ? price.longPrompt.rates : price;
+  const rates = ratesFor(price, promptTokens, at);
+  if (!rates) return undefined;
   let cost = 0;
   const add = (tokens: number, rate: number | undefined): boolean => {
     if (tokens <= 0) return true;

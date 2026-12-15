@@ -5,11 +5,13 @@ import type {
   ModelEffortSpec,
   ModelPriceChange,
   ModelPriceEntry,
+  ModelPriceTier,
   ModelPriceVendor,
 } from '@tandem/protocol';
-import { FIELD_KEYS, stableJson } from './fields.js';
+import { FIELD_KEYS, PRICE_FIELDS, stableJson } from './fields.js';
 import type { PartialEntry } from './parse/cells.js';
 import type { SkippedRow } from './parse/table.js';
+import { tiersProblem } from './tiers.js';
 
 export interface RuleOutcome {
   rule: number;
@@ -22,16 +24,16 @@ export interface CombinedRows {
   skipped: Array<{ rule: number; text: string; reason: string; kind?: 'missing-label' }>;
 }
 
-/** 各条规则的结果按模型名合并；仍没有输入或输出单价的模型进 skipped。 */
+/** 各条规则的结果按模型名合并；没有单价（无分档 input + output，也没有 tiers）的模型进 skipped。 */
 export function combineRules(outcomes: RuleOutcome[]): CombinedRows {
-  const merged = new Map<string, { entry: PartialEntry; rule: number }>();
+  const merged = new Map<string, { entry: PartialEntry; rule: number; tierRule?: number }>();
   const skipped: CombinedRows['skipped'] = [];
   for (const outcome of outcomes) {
     for (const row of outcome.skipped) skipped.push({ rule: outcome.rule, ...row });
     for (const row of outcome.rows) {
       const current = merged.get(row.model);
       if (!current) {
-        merged.set(row.model, { entry: { ...row }, rule: outcome.rule });
+        merged.set(row.model, { entry: { ...row }, rule: outcome.rule, ...(row.tiers ? { tierRule: outcome.rule } : {}) });
         continue;
       }
       for (const key of FIELD_KEYS) {
@@ -45,12 +47,24 @@ export function combineRules(outcomes: RuleOutcome[]): CombinedRows {
           );
         }
       }
-      if (row.longPrompt) {
-        const previous = current.entry.longPrompt;
-        if (!previous) current.entry.longPrompt = row.longPrompt;
-        else if (stableJson(previous) !== stableJson(row.longPrompt)) {
-          throw new Error(`模型 ${row.model} 的 longPrompt 在不同规则里给出不同值`);
+      const priced = row.input !== undefined || row.output !== undefined;
+      const tiered = (current.entry.tiers?.length ?? 0) > 0;
+      if (row.tiers) {
+        if (priced || current.entry.input !== undefined || current.entry.output !== undefined) {
+          throw new Error(`模型 ${row.model} 在一条规则里有无分档单价、在另一条规则里有档位`);
         }
+        const tiers = new Map<string, ModelPriceTier>((current.entry.tiers ?? []).map((tier) => [tier.id, tier]));
+        for (const tier of row.tiers) {
+          const previous = tiers.get(tier.id);
+          if (previous && stableJson(previous) !== stableJson(tier)) {
+            throw new Error(`模型 ${row.model} 的档位 ${tier.id} 在不同规则里给出不同值`);
+          }
+          tiers.set(tier.id, tier);
+        }
+        current.entry.tiers = [...tiers.values()];
+        current.tierRule ??= outcome.rule;
+      } else if (priced && tiered) {
+        throw new Error(`模型 ${row.model} 在一条规则里有无分档单价、在另一条规则里有档位`);
       }
       if (row.efforts) {
         // 按协议合并：不同规则可以各给一种协议（如 Anthropic / OpenAI 两个页），同一种协议不同值即失败。
@@ -67,8 +81,12 @@ export function combineRules(outcomes: RuleOutcome[]): CombinedRows {
     }
   }
   const models: ModelPriceEntry[] = [];
-  for (const { entry, rule } of merged.values()) {
-    if (entry.input === undefined || entry.output === undefined) {
+  for (const { entry, rule, tierRule } of merged.values()) {
+    if (entry.tiers) {
+      // 不同规则给的档位取并集后按不变量校验；不满足即这条规则失败，不取其中一部分。
+      const problem = tiersProblem(entry.tiers);
+      if (problem) throw new Error(`第 ${tierRule ?? rule} 条规则：模型 ${entry.model} 的档位 ${problem}`);
+    } else if (entry.input === undefined || entry.output === undefined) {
       skipped.push({ rule, text: entry.model, reason: '没有单价（input / output）' });
       continue;
     }
@@ -78,27 +96,41 @@ export function combineRules(outcomes: RuleOutcome[]): CombinedRows {
 }
 
 function toEntry(entry: PartialEntry): ModelPriceEntry {
-  const out: ModelPriceEntry = { model: entry.model, input: entry.input!, output: entry.output! };
-  if (entry.cacheRead !== undefined) out.cacheRead = entry.cacheRead;
-  if (entry.cacheWrite5m !== undefined) out.cacheWrite5m = entry.cacheWrite5m;
-  if (entry.cacheWrite1h !== undefined) out.cacheWrite1h = entry.cacheWrite1h;
+  const out: ModelPriceEntry = { model: entry.model };
+  if (entry.tiers) out.tiers = entry.tiers;
+  else {
+    out.input = entry.input!;
+    out.output = entry.output!;
+    if (entry.cacheRead !== undefined) out.cacheRead = entry.cacheRead;
+    if (entry.cacheWrite5m !== undefined) out.cacheWrite5m = entry.cacheWrite5m;
+    if (entry.cacheWrite1h !== undefined) out.cacheWrite1h = entry.cacheWrite1h;
+  }
   if (entry.maxOutputTokens !== undefined) out.maxOutputTokens = entry.maxOutputTokens;
   if (entry.contextWindow !== undefined) out.contextWindow = entry.contextWindow;
-  if (entry.longPrompt) out.longPrompt = entry.longPrompt;
   if (entry.efforts) out.efforts = entry.efforts;
   return out;
 }
 
 /**
  * 与已收录的数据合并：只覆盖解析结果里出现的字段，页面没解析到的字段保留原值；
- * 页面没出现的旧型号整体保留，避免旧会话所用型号突然变成未知单价。
+ * 页面没出现的旧型号整体保留，避免旧会话所用型号突然变成未知单价。单价结构二选一：
+ * 解析结果给了档位就换掉旧的无分档单价，给了无分档单价就换掉旧的档位。
  */
 export function mergeVendorModels(vendor: ModelPriceVendor, entries: ModelPriceEntry[]): ModelPriceEntry[] {
-  const merged = vendor.models.map((entry) => ({ ...entry }));
+  const merged = vendor.models.map((entry) => structuredClone(entry));
   for (const entry of entries) {
     const index = merged.findIndex((item) => item.model === entry.model);
-    if (index >= 0) merged[index] = { ...merged[index]!, ...entry };
-    else merged.push(entry);
+    if (index < 0) {
+      merged.push(entry);
+      continue;
+    }
+    const next: ModelPriceEntry = { ...merged[index]!, ...entry };
+    if (entry.tiers !== undefined) {
+      for (const key of PRICE_FIELDS) delete next[key];
+    } else if (entry.input !== undefined || entry.output !== undefined) {
+      delete next.tiers;
+    }
+    merged[index] = next;
   }
   return merged;
 }
@@ -111,15 +143,16 @@ export function diffVendor(vendor: ModelPriceVendor, next: ModelPriceEntry[]): M
     const prev = before.get(model);
     if (!prev) {
       const added = FIELD_KEYS.filter((key) => entry[key] !== undefined).map(String);
+      if (entry.tiers) added.push('tiers');
       if (entry.efforts) added.push('efforts');
       changes.push({ model, status: 'added', after: entry, fields: added });
       continue;
     }
     const fields = FIELD_KEYS.filter((key) => prev[key] !== entry[key]).map(String);
     if (stableJson(prev.efforts ?? null) !== stableJson(entry.efforts ?? null)) fields.push('efforts');
-    const longChanged = stableJson(prev.longPrompt ?? null) !== stableJson(entry.longPrompt ?? null);
-    if (fields.length || longChanged) {
-      changes.push({ model, status: 'changed', before: prev, after: entry, fields: longChanged ? [...fields, 'longPrompt'] : fields });
+    const tiersChanged = stableJson(prev.tiers ?? null) !== stableJson(entry.tiers ?? null);
+    if (fields.length || tiersChanged) {
+      changes.push({ model, status: 'changed', before: prev, after: entry, fields: tiersChanged ? [...fields, 'tiers'] : fields });
     }
   }
   return changes;

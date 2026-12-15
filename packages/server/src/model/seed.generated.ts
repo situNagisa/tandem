@@ -229,23 +229,35 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "claude-haiku-5-5",
-        "input": 0.1,
-        "output": 0.5,
-        "cacheRead": 0.01,
-        "cacheWrite5m": 0.125,
-        "cacheWrite1h": 0.2,
         "maxOutputTokens": 128000,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 100000,
-          "rates": {
-            "input": 0.5,
-            "output": 2.5,
-            "cacheRead": 0.05,
-            "cacheWrite5m": 0.625,
-            "cacheWrite1h": 1
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 100000,
+            "rates": {
+              "input": 0.1,
+              "output": 0.5,
+              "cacheRead": 0.01,
+              "cacheWrite5m": 0.125,
+              "cacheWrite1h": 0.2
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:100000",
+            "from": 100000,
+            "rates": {
+              "input": 0.5,
+              "output": 2.5,
+              "cacheRead": 0.05,
+              "cacheWrite5m": 0.625,
+              "cacheWrite1h": 1
+            }
           }
-        }
+        ]
       },
       {
         "model": "claude-haiku-4-5",
@@ -933,8 +945,25 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
           "maxOutputTokens": "MAX OUTPUT",
           "contextWindow": "CONTEXT LENGTH"
         },
-        "variant": "PEAK",
-        "nth": 1
+        "nth": 1,
+        "timeTiers": {
+          "sentence": "Peak hours are [\\d:]+ - [\\d:]+ and [\\d:]+ - [\\d:]+ (UTC), Monday through Friday",
+          "tiers": [
+            {
+              "id": "time:peak",
+              "label": "高峰",
+              "variant": "PEAK",
+              "windows": "(\\d{2}:\\d{2}) - (\\d{2}:\\d{2})",
+              "weekdays": "Monday through Friday"
+            },
+            {
+              "id": "time:offpeak",
+              "label": "低谷",
+              "variant": "OFF-PEAK",
+              "otherwise": true
+            }
+          ]
+        }
       },
       {
         "url": "https://api-docs.deepseek.com/guides/thinking_mode.md",
@@ -1444,63 +1473,111 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3.7-plus",
-        "input": 0.276,
-        "output": 1.101,
-        "cacheRead": 0.056,
         "maxOutputTokens": 131072,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 256000,
-          "rates": {
-            "input": 0.826,
-            "output": 3.301,
-            "cacheRead": 0.166
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 256000,
+            "rates": {
+              "input": 0.276,
+              "output": 1.101,
+              "cacheRead": 0.056
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 0.826,
+              "output": 3.301,
+              "cacheRead": 0.166
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen3.6-plus",
-        "input": 0.276,
-        "output": 1.651,
         "maxOutputTokens": 65536,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 256000,
-          "rates": {
-            "input": 1.101,
-            "output": 6.602
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 256000,
+            "rates": {
+              "input": 0.276,
+              "output": 1.651
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 1.101,
+              "output": 6.602
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen3.5-plus",
-        "input": 0.115,
-        "output": 0.688,
         "maxOutputTokens": 65536,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 128000,
-          "rates": {
-            "input": 0.287,
-            "output": 1.72
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 128000,
+            "rates": {
+              "input": 0.115,
+              "output": 0.688
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "rates": {
+              "input": 0.287,
+              "output": 1.72
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen-plus",
-        "input": 0.115,
-        "output": 0.287,
-        "cacheRead": 0.023,
         "maxOutputTokens": 32768,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 128000,
-          "rates": {
-            "input": 0.345,
-            "output": 2.868,
-            "cacheRead": 0.069
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 128000,
+            "rates": {
+              "input": 0.115,
+              "output": 0.287,
+              "cacheRead": 0.023
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "rates": {
+              "input": 0.345,
+              "output": 2.868,
+              "cacheRead": 0.069
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen3.8-flash",
@@ -1512,63 +1589,111 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3.7-flash",
-        "input": 0.028,
-        "output": 0.11,
-        "cacheRead": 0.006,
         "maxOutputTokens": 131072,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 32000,
-          "rates": {
-            "input": 0.083,
-            "output": 0.33,
-            "cacheRead": 0.017
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 32000,
+            "rates": {
+              "input": 0.028,
+              "output": 0.11,
+              "cacheRead": 0.006
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:32000",
+            "from": 32000,
+            "rates": {
+              "input": 0.083,
+              "output": 0.33,
+              "cacheRead": 0.017
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen3.6-flash",
-        "input": 0.165,
-        "output": 0.99,
         "maxOutputTokens": 65536,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 256000,
-          "rates": {
-            "input": 0.66,
-            "output": 3.961
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 256000,
+            "rates": {
+              "input": 0.165,
+              "output": 0.99
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 0.66,
+              "output": 3.961
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen3.5-flash",
-        "input": 0.029,
-        "output": 0.287,
         "maxOutputTokens": 65536,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 128000,
-          "rates": {
-            "input": 0.115,
-            "output": 1.147
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 128000,
+            "rates": {
+              "input": 0.029,
+              "output": 0.287
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "rates": {
+              "input": 0.115,
+              "output": 1.147
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen-flash",
-        "input": 0.022,
-        "output": 0.216,
-        "cacheRead": 0.005,
         "maxOutputTokens": 32768,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 128000,
-          "rates": {
-            "input": 0.087,
-            "output": 0.861,
-            "cacheRead": 0.018
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 128000,
+            "rates": {
+              "input": 0.022,
+              "output": 0.216,
+              "cacheRead": 0.005
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "rates": {
+              "input": 0.087,
+              "output": 0.861,
+              "cacheRead": 0.018
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen-plus-character",
@@ -1588,19 +1713,31 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3-coder-flash",
-        "input": 0.144,
-        "output": 0.574,
-        "cacheRead": 0.029,
         "maxOutputTokens": 65536,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 32000,
-          "rates": {
-            "input": 0.216,
-            "output": 0.861,
-            "cacheRead": 0.044
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 32000,
+            "rates": {
+              "input": 0.144,
+              "output": 0.574,
+              "cacheRead": 0.029
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:32000",
+            "from": 32000,
+            "rates": {
+              "input": 0.216,
+              "output": 0.861,
+              "cacheRead": 0.044
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen-mt-plus",
@@ -1668,59 +1805,107 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3.5-122b-a10b",
-        "input": 0.115,
-        "output": 0.917,
         "maxOutputTokens": 65536,
         "contextWindow": 262144,
-        "longPrompt": {
-          "threshold": 128000,
-          "rates": {
-            "input": 0.287,
-            "output": 2.294
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 128000,
+            "rates": {
+              "input": 0.115,
+              "output": 0.917
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "rates": {
+              "input": 0.287,
+              "output": 2.294
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen3.5-27b",
-        "input": 0.086,
-        "output": 0.688,
         "maxOutputTokens": 65536,
         "contextWindow": 262144,
-        "longPrompt": {
-          "threshold": 128000,
-          "rates": {
-            "input": 0.258,
-            "output": 2.064
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 128000,
+            "rates": {
+              "input": 0.086,
+              "output": 0.688
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "rates": {
+              "input": 0.258,
+              "output": 2.064
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen3.5-35b-a3b",
-        "input": 0.057,
-        "output": 0.459,
         "maxOutputTokens": 65536,
         "contextWindow": 262144,
-        "longPrompt": {
-          "threshold": 128000,
-          "rates": {
-            "input": 0.229,
-            "output": 1.835
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 128000,
+            "rates": {
+              "input": 0.057,
+              "output": 0.459
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "rates": {
+              "input": 0.229,
+              "output": 1.835
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen3.5-397b-a17b",
-        "input": 0.172,
-        "output": 1.032,
         "maxOutputTokens": 65536,
         "contextWindow": 262144,
-        "longPrompt": {
-          "threshold": 128000,
-          "rates": {
-            "input": 0.43,
-            "output": 2.58
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 128000,
+            "rates": {
+              "input": 0.172,
+              "output": 1.032
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "rates": {
+              "input": 0.43,
+              "output": 2.58
+            }
           }
-        }
+        ]
       },
       {
         "model": "qwen4-max",
@@ -1752,7 +1937,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "url": "https://platform.minimax.io/docs/guides/pricing-paygo",
         "type": "html-table",
         "table": "table",
-        "nth": 2,
+        "nth": 3,
         "columns": {
           "model": 0,
           "input": 1,
@@ -1778,11 +1963,12 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "protocol": "anthropic",
             "models": [
               "minimax-m4",
+              "minimax-m4-highspeed",
               "minimax-m3.1-flash"
             ],
             "field": "output_config\\.effort",
-            "levels": "[Tt]hinking depth; accepts ((?:`[a-z]+`(?:,\\s+(?:and\\s+)?)?)+)",
-            "default": "both default to `([a-z]+)` when omitted"
+            "levels": "through `output_config.effort`, from ((?:`[a-z]+`(?:,\\s+)?(?:through|to)?\\s*)+)",
+            "default": "all default to `([a-z]+)` when omitted"
           }
         ]
       },
@@ -1794,11 +1980,12 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "protocol": "openai",
             "models": [
               "minimax-m4",
+              "minimax-m4-highspeed",
               "minimax-m3.1-flash"
             ],
             "field": "reasoning_effort",
-            "levels": "[Tt]hinking depth; accepts ((?:`[a-z]+`(?:,\\s+(?:and\\s+)?)?)+)",
-            "default": "both default to `([a-z]+)` when omitted"
+            "levels": "through `reasoning_effort`, from ((?:`[a-z]+`(?:,\\s+)?(?:through|to)?\\s*)+)",
+            "default": "all default to `([a-z]+)` when omitted"
           }
         ]
       }
@@ -1865,19 +2052,31 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "minimax-m3",
-        "input": 0.3,
-        "output": 1.2,
-        "cacheRead": 0.06,
         "contextWindow": 1000000,
-        "longPrompt": {
-          "threshold": 512000,
-          "rates": {
-            "input": 0.6,
-            "output": 2.4,
-            "cacheRead": 0.12
+        "tiers": [
+          {
+            "kind": "prompt",
+            "id": "prompt:0",
+            "from": 0,
+            "to": 512000,
+            "rates": {
+              "input": 0.3,
+              "output": 1.2,
+              "cacheRead": 0.06
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:512000",
+            "from": 512000,
+            "rates": {
+              "input": 0.6,
+              "output": 2.4,
+              "cacheRead": 0.12
+            }
           }
-        }
+        ]
       }
     ]
   }
-];
+]

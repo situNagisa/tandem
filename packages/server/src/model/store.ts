@@ -4,21 +4,23 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
-import type { ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
-import { DEFAULT_MAX_OUTPUT_TOKENS } from './defaults.js';
+import type { EffortProtocol, ModelPriceEntry, ModelPriceTable, ModelPriceVendor } from '@tandem/protocol';
+import { commitCustomPrices, customTable, loadCustomPrices } from './custom.js';
 import { loadLitellm } from './litellm.js';
 import { mergeVendorModels } from './merge.js';
 import { normalizeEntry, normalizeVendor } from './normalize.js';
 import { isValidModelName } from './model-name.js';
 import { dataFileProblem } from './validate.js';
+import { presetForMigratedModel } from './preset-migration.js';
+import { loadPresets, presetById } from './presets.js';
 import { parseRules } from './rules.js';
 import { DEFAULT_VENDORS } from './seed.generated.js';
 
 const PRICE_FILE = 'model-prices.json';
+const EFFORT_PROTOCOLS: EffortProtocol[] = ['anthropic', 'openai'];
 
 let current: ModelPriceTable = {
   version: MODEL_PRICE_TABLE_VERSION,
-  defaultMaxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
   vendors: structuredClone(DEFAULT_VENDORS),
 };
 let currentHome: string | undefined;
@@ -33,10 +35,20 @@ export function currentTable(): ModelPriceTable {
   return current;
 }
 
-/** 读价格表；文件不存在时用内置快照建立，读不出来或版本不符时改名保留后重建。 */
+/**
+ * 载入模型数值：LiteLLM 副本、官方模型表（文件不存在时用内置快照建立，读不出来或版本不符时改名保留后重建）、
+ * 价格页手填值与思考档位预设；最后做一次预设迁移（MODEL-46）。
+ */
 export function loadModelPrices(home: string): void {
   currentHome = home;
   loadLitellm(home);
+  loadOfficialPrices(home);
+  loadCustomPrices(home);
+  loadPresets(home);
+  migratePresets();
+}
+
+function loadOfficialPrices(home: string): void {
   const file = priceFileFor(home);
   let notice: string | undefined;
   if (existsSync(file)) {
@@ -64,7 +76,6 @@ export function loadModelPrices(home: string): void {
       const savedNotice = typeof data?.notice === 'string' && data.notice.trim() ? data.notice : undefined;
       current = {
         version: MODEL_PRICE_TABLE_VERSION,
-        defaultMaxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
         vendors,
         ...(savedNotice ? { notice: savedNotice } : {}),
       };
@@ -81,10 +92,36 @@ export function loadModelPrices(home: string): void {
   }
   current = {
     version: MODEL_PRICE_TABLE_VERSION,
-    defaultMaxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
     vendors,
     ...(notice ? { notice } : {}),
   };
+}
+
+/**
+ * 预设迁移（MODEL-46）：升级后第一次载入做一次，给官方模型表里每个型号、每种协议按旧规则选一份预设，
+ * 写进手填值文件并记下「迁移已做」的标记；标记存在就不再做，用户清掉或改掉的预设不会被重新选上。
+ */
+function migratePresets(): void {
+  if (customTable().presetMigrated) return;
+  const table = customTable();
+  for (const vendor of current.vendors) {
+    for (const entry of vendor.models) {
+      for (const protocol of EFFORT_PROTOCOLS) {
+        const presetId = presetForMigratedModel(entry.model, protocol, vendor.id);
+        if (!presetId || !presetById(presetId)) continue;
+        const custom = (table.models[entry.model] ??= {});
+        const efforts = (custom.efforts ??= {})[protocol] ?? {};
+        efforts.presetId ??= presetId;
+        custom.efforts![protocol] = efforts;
+      }
+    }
+  }
+  table.presetMigrated = true;
+  try {
+    commitCustomPrices(table, true);
+  } catch (err) {
+    console.warn('[tandem] 预设迁移写盘失败，本次不生效：', (err as Error).message);
+  }
 }
 
 /** 把原数据文件改名保留，返回写进 notice 的说明。 */
@@ -107,11 +144,10 @@ function stamp(): string {
   return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
 }
 
-/** 当前价格表（副本）；带上文件位置、重建说明与全局默认输出上限供设置页显示。 */
+/** 当前价格表（副本）；带上文件位置与重建说明供设置页显示。 */
 export function modelPriceTable(): ModelPriceTable {
   return {
     version: current.version,
-    defaultMaxOutputTokens: current.defaultMaxOutputTokens,
     vendors: structuredClone(current.vendors),
     ...(currentHome ? { file: priceFileFor(currentHome) } : {}),
     ...(current.notice ? { notice: current.notice } : {}),
@@ -134,7 +170,7 @@ function saveVendors(vendors: ModelPriceVendor[], notice?: string): void {
 /** 用户保存/写入成功：清掉重建说明（MODEL-21）。 */
 function commit(vendors: ModelPriceVendor[]): void {
   saveVendors(vendors);
-  current = { version: MODEL_PRICE_TABLE_VERSION, defaultMaxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS, vendors };
+  current = { version: MODEL_PRICE_TABLE_VERSION, vendors };
 }
 
 function today(): string {

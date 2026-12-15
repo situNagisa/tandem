@@ -5,20 +5,10 @@ import type {
   ModelPriceEntry,
   ModelPriceVendor,
   ReasoningEffort,
-  UnitPrice,
 } from '@tandem/protocol';
-import { EFFORT_LEVELS } from './fields.js';
+import { EFFORT_LEVELS, PRICE_FIELDS } from './fields.js';
 import { normalizeRules } from './rules.js';
-
-export function withoutModel(entry: ModelPriceEntry): UnitPrice {
-  const { model, longPrompt, maxOutputTokens, contextWindow, efforts, ...rates } = entry;
-  void model;
-  void longPrompt;
-  void maxOutputTokens;
-  void contextWindow;
-  void efforts;
-  return rates;
-}
+import { cleanTiers, tiersProblem } from './tiers.js';
 
 /** 合法的思考档位（MODEL-28）；任何一处不合法时整个 efforts 字段丢掉。 */
 export function normalizeEfforts(raw: unknown): Partial<Record<EffortProtocol, ModelEffortSpec>> | undefined {
@@ -47,37 +37,32 @@ function normalizeEffortSpec(raw: unknown): ModelEffortSpec | undefined {
   return { levels, ...(def !== undefined ? { defaultEffort: def as ReasoningEffort } : {}) };
 }
 
+/** 一条条目：要么有完整的无分档 input + output，要么有满足不变量的 tiers 且没有无分档字段。 */
 export function normalizeEntry(raw: unknown): ModelPriceEntry | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const item = raw as Record<string, unknown>;
   const model = typeof item.model === 'string' ? item.model.trim().toLowerCase() : '';
-  const input = Number(item.input);
-  const output = Number(item.output);
-  if (!model || !Number.isFinite(input) || !Number.isFinite(output)) return undefined;
-  const out: ModelPriceEntry = { model, input, output };
-  const cacheRead = Number(item.cacheRead);
-  const cacheWrite5m = Number(item.cacheWrite5m);
-  const cacheWrite1h = Number(item.cacheWrite1h);
-  if (item.cacheRead !== undefined && Number.isFinite(cacheRead)) out.cacheRead = cacheRead;
-  if (item.cacheWrite5m !== undefined && Number.isFinite(cacheWrite5m)) out.cacheWrite5m = cacheWrite5m;
-  if (item.cacheWrite1h !== undefined && Number.isFinite(cacheWrite1h)) out.cacheWrite1h = cacheWrite1h;
+  if (!model) return undefined;
+  const out: ModelPriceEntry = { model };
+  const written = PRICE_FIELDS.filter((key) => Number.isFinite(Number(item[key])) && item[key] !== undefined);
+  if (item.tiers !== undefined) {
+    if (written.length || tiersProblem(item.tiers)) return undefined;
+    out.tiers = cleanTiers(item.tiers as NonNullable<ModelPriceEntry['tiers']>);
+  } else {
+    if (!written.includes('input') || !written.includes('output')) return undefined;
+    for (const key of written) out[key] = Number(item[key]);
+  }
   const maxOutput = Number(item.maxOutputTokens);
   if (Number.isInteger(maxOutput) && maxOutput > 0) out.maxOutputTokens = maxOutput;
   const context = Number(item.contextWindow);
   if (Number.isInteger(context) && context > 0) out.contextWindow = context;
   const efforts = normalizeEfforts(item.efforts);
   if (efforts) out.efforts = efforts;
-  const long = item.longPrompt as { threshold?: unknown; rates?: Record<string, unknown> } | undefined;
-  const threshold = Number(long?.threshold);
-  if (long?.rates && Number.isFinite(threshold)) {
-    const rates = normalizeEntry({ model, ...long.rates });
-    if (rates) out.longPrompt = { threshold, rates: withoutModel(rates) };
-  }
   return out;
 }
 
 export function normalizeVendor(raw: unknown): ModelPriceVendor | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const item = raw as Record<string, unknown>;
   const id = typeof item.id === 'string' ? item.id.trim() : '';
   const label = typeof item.label === 'string' ? item.label.trim() : '';
