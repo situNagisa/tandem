@@ -3,15 +3,20 @@
 // 执行器与工作站都在本机回环；远端文件建在测试目录里，由执行器（而非工作站进程）读写。
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { chromium } from 'playwright'
 import WebSocket from 'ws'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const CLI = path.join(ROOT, 'packages/server/dist/cli.js')
+/** 官方模型表数据文件的格式版本，唯一出处是协议包。 */
+const { MODEL_PRICE_TABLE_VERSION } = await import(
+  pathToFileURL(path.join(ROOT, 'packages/protocol/dist/model-prices.js')).href
+)
 const TRIGGER = '远端写入并读回'
 const PAYLOAD = `hello from executor ${randomUUID().slice(0, 8)}`
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -103,6 +108,22 @@ function mockProvider(target) {
 
 function startWorkstation(home) {
   mkdirSync(home, { recursive: true })
+  // 夹具型号的数值写在官方模型表里（取值链：手填 → 官方 → LiteLLM），启动前落盘。
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        {
+          id: 'e2e-fixture',
+          label: '回归夹具',
+          source: 'https://example.test/pricing',
+          rules: [],
+          models: [{ model: 'exec-model', input: 1, output: 2, maxOutputTokens: 64000, contextWindow: 200000 }],
+        },
+      ],
+    }),
+  )
   const child = spawn(process.execPath, [CLI, '--port', '0', '--host', '127.0.0.1'], {
     cwd: ROOT,
     env: {
@@ -192,7 +213,6 @@ export async function runExecutorCheck(home) {
           apiKey: `sk-exec-${randomUUID()}`,
           models: ['exec-model'],
           defaultModel: 'exec-model',
-          modelCapabilities: { 'exec-model': { maxOutputTokens: 64000, contextWindow: 200_000 } },
         }),
       },
       alice.accessToken,

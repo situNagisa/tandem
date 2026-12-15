@@ -12,10 +12,15 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createRunDir, installSignalCleanup, removeTree } from '../scripts/lib/tmp-run.mjs'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const HOST_ENTRY = path.join(ROOT, 'packages/server/dist/cli.js')
+/** 官方模型表数据文件的格式版本，唯一出处是协议包。 */
+const { MODEL_PRICE_TABLE_VERSION } = await import(
+  pathToFileURL(path.join(ROOT, 'packages/protocol/dist/model-prices.js')).href
+)
 const RUN = createRunDir('tandem-board')
 const HOME = path.join(RUN, 'tandem-board')
 const HOST_HOME = path.join(RUN, 'home')
@@ -142,10 +147,24 @@ function seedHome(mockPort) {
           apiKey: 'board-key',
           models: ['mock-1'],
           defaultModel: 'mock-1',
-          modelCapabilities: { 'mock-1': { maxOutputTokens: 64000, contextWindow: 200_000 } },
-          // 1000 美元 / 百万 token：COST 2000 ≈ 2 美元，用来测单卡预算
-          price: { 'mock-1': { input: 1000, output: 1000 } },
           createdAt: Date.now(),
+        },
+      ],
+    }),
+  )
+  // 夹具型号的数值写在官方模型表里（取值链：手填 → 官方 → LiteLLM），启动前落盘。
+  // 1000 美元 / 百万 token：COST 2000 ≈ 2 美元，用来测单卡预算
+  writeFileSync(
+    path.join(HOME, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        {
+          id: 'e2e-fixture',
+          label: '回归夹具',
+          source: 'https://example.test/pricing',
+          rules: [],
+          models: [{ model: 'mock-1', input: 1000, output: 1000, maxOutputTokens: 64000, contextWindow: 200000 }],
         },
       ],
     }),

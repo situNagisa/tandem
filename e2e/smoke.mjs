@@ -13,11 +13,16 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
 import { clearRetained, createRunDir, installSignalCleanup, removeTree, retain } from '../scripts/lib/tmp-run.mjs'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const HOST_ENTRY = path.join(ROOT, 'packages/server/dist/cli.js')
+/** 官方模型表数据文件的格式版本，唯一出处是协议包。 */
+const { MODEL_PRICE_TABLE_VERSION } = await import(
+  pathToFileURL(path.join(ROOT, 'packages/protocol/dist/model-prices.js')).href
+)
 const SETTINGS_PAGES = [
   'general', 'hosts', 'profiles', 'routing', 'usage-budgets', 'permissions', 'secrets',
   'agent', 'schedules', 'memory', 'shares', 'appearance', 'notifications', 'voice',
@@ -127,6 +132,22 @@ function createMockProvider() {
 function startWorkstation({ home }) {
   const configDir = path.join(home, '.tandem')
   mkdirSync(path.join(configDir, 'sessions'), { recursive: true })
+  // 夹具型号的数值写在官方模型表里（取值链：手填 → 官方 → LiteLLM），启动前落盘。
+  writeFileSync(
+    path.join(configDir, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        {
+          id: 'e2e-fixture',
+          label: '回归夹具',
+          source: 'https://example.test/pricing',
+          rules: [],
+          models: [{ model: 'smoke-model', input: 1, output: 2, maxOutputTokens: 64000, contextWindow: 200000 }],
+        },
+      ],
+    }),
+  )
 
   const child = spawn(process.execPath, [HOST_ENTRY, '--port', '0'], {
     cwd: ROOT,
@@ -239,8 +260,6 @@ async function main() {
         apiKey: 'smoke-key',
         models: ['smoke-model'],
         defaultModel: 'smoke-model',
-        // 表外模型名：显式给出单次输出上限（MODEL-17）。
-        modelCapabilities: { 'smoke-model': { maxOutputTokens: 64000, contextWindow: 200_000 } },
       }),
     })
 

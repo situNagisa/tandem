@@ -2,14 +2,19 @@
 // /h/<hostId> 转发与浏览器登录；调试版自动添加本机与演示主机。
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import WebSocket from 'ws'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const CLI = path.join(ROOT, 'packages/server/dist/cli.js')
+/** 官方模型表数据文件的格式版本，唯一出处是协议包。 */
+const { MODEL_PRICE_TABLE_VERSION } = await import(
+  pathToFileURL(path.join(ROOT, 'packages/protocol/dist/model-prices.js')).href
+)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** 递归读取目录下所有文本文件，用于断言主机本机文件里没有 Key 明文。 */
@@ -89,6 +94,22 @@ function mockProvider() {
 
 function startWorkstation({ home, debug = false }) {
   mkdirSync(home, { recursive: true })
+  // 夹具型号的数值写在官方模型表里（取值链：手填 → 官方 → LiteLLM），启动前落盘。
+  writeFileSync(
+    path.join(home, 'model-prices.json'),
+    JSON.stringify({
+      version: MODEL_PRICE_TABLE_VERSION,
+      vendors: [
+        {
+          id: 'e2e-fixture',
+          label: '回归夹具',
+          source: 'https://example.test/pricing',
+          rules: [],
+          models: [{ model: 'ws-model', input: 1, output: 2, maxOutputTokens: 64000, contextWindow: 200000 }],
+        },
+      ],
+    }),
+  )
   const env = {
     ...process.env,
     TANDEM_HOME: home,
@@ -304,7 +325,6 @@ export async function runWorkstationCheck(home) {
         apiKey: aliceKey1,
         models: ['ws-model'],
         defaultModel: 'ws-model',
-        modelCapabilities: { 'ws-model': { maxOutputTokens: 64000, contextWindow: 200_000 } },
       }),
     }, alice.accessToken)
     const snapshot = await json(WS, '/api/workstation/profiles', {}, alice.accessToken)
@@ -343,7 +363,6 @@ export async function runWorkstationCheck(home) {
         apiKey: bobKey,
         models: ['ws-model'],
         defaultModel: 'ws-model',
-        modelCapabilities: { 'ws-model': { maxOutputTokens: 64000, contextWindow: 200_000 } },
         balanceQuery: {
           platform: 'custom',
           url: `http://127.0.0.1:${mockPort}/balance`,

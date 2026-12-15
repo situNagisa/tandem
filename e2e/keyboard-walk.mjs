@@ -15,11 +15,16 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
 import { createRunDir, installSignalCleanup, removeTree } from '../scripts/lib/tmp-run.mjs'
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname)
 const HOST_ENTRY = path.join(ROOT, 'packages/server/dist/cli.js')
+/** 官方模型表数据文件的格式版本，唯一出处是协议包。 */
+const { MODEL_PRICE_TABLE_VERSION } = await import(
+  pathToFileURL(path.join(ROOT, 'packages/protocol/dist/model-prices.js')).href
+)
 const HOME = process.env.KBD_HOME ? path.resolve(process.env.KBD_HOME) : createRunDir('tandem-kbd')
 const PORT = Number(process.env.KBD_PORT ?? 8271)
 const HOST_ID = 'kbd-host'
@@ -117,10 +122,6 @@ function createMockProvider() {
 
 function seed(configDir, repo, mockPort) {
   const now = Date.now()
-  const capabilities = {
-    'mock-1': { efforts: ['low', 'medium', 'high'], maxOutputTokens: 64000, contextWindow: 200_000 },
-    'mock-2': { maxOutputTokens: 64000, contextWindow: 200_000 },
-  }
   writeJson(path.join(configDir, 'profiles.json'), {
     profiles: [
       {
@@ -131,8 +132,38 @@ function seed(configDir, repo, mockPort) {
         apiKey: 'kbd-fake-key',
         models: ['mock-1', 'mock-2'],
         defaultModel: 'mock-1',
-        modelCapabilities: capabilities,
         createdAt: now,
+      },
+    ],
+  })
+  // 夹具型号的数值写在官方模型表里（取值链：手填 → 官方 → LiteLLM），启动前落盘。
+  // 走查切到 Mock 2 之后才选思考强度，两个型号都要有档位。
+  writeJson(path.join(configDir, 'model-prices.json'), {
+    version: MODEL_PRICE_TABLE_VERSION,
+    vendors: [
+      {
+        id: 'e2e-fixture',
+        label: '回归夹具',
+        source: 'https://example.test/pricing',
+        rules: [],
+        models: [
+          {
+            model: 'mock-1',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 64000,
+            contextWindow: 200000,
+            efforts: { openai: { levels: ['low', 'medium', 'high'] } },
+          },
+          {
+            model: 'mock-2',
+            input: 1,
+            output: 2,
+            maxOutputTokens: 64000,
+            contextWindow: 200000,
+            efforts: { openai: { levels: ['low', 'medium', 'high'] } },
+          },
+        ],
       },
     ],
   })
