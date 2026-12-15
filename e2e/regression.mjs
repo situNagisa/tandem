@@ -116,9 +116,8 @@ async function main() {
   // [MODEL-21] 用例断言「模型价格」页顶部显示这条说明。
   mkdirSync(wsHome, { recursive: true })
   writeFileSync(path.join(wsHome, 'model-prices.json'), '{ 这份价格表读不出来')
-  // MODEL-33/37：LiteLLM 汇总数据夹具（只用测试自己的 e2e-litellm-* 型号，不影响其它用例）。
-  // e2e-litellm-partial-model：官方表里有这一行、但官方没有最大输出与上下文长度，应由 LiteLLM 补上；
-  // e2e-litellm-only-model：官方表里没有，只在 LiteLLM 里，价格页另列。
+  // MODEL-33/37：LiteLLM 汇总数据夹具。官方表里没有的夹具型号（mock-*、quota-*、aigw-* 等）的单价、
+  // 最大输出与上下文长度都来自这里，否则按 MODEL-1/17/23 它们不能发送。
   // 原始文件形状在 lib/litellm-fixture.json：本地副本与 Host 子进程里的抓取应答（lib/litellm-stub.mjs）共用这一份。
   const { parseLitellm } = await import(path.join(ROOT, 'packages/server/dist/model/litellm-parse.js'))
   writeFileSync(
@@ -568,8 +567,8 @@ async function main() {
     if ((FROM !== null || TO !== null) && !selected.length) throw new Error(`--from/--to ${FROM ?? ''}..${TO ?? ''} 没有匹配任何用例`)
     if (CHANGED && !selected.length) throw new Error('--changed 没有匹配任何用例')
 
-    // 价格表是同一 Host 上的共享文件：[MODEL-6] 刷新会改写它。每条用例结束后恢复快照，
-    // 避免后续用例读到前序用例改过的官方价（登记用例本身不改）。
+    // 官方模型表是同一 Host 上的共享数据，刷新会改写它。官方表只能由刷新写入（MODEL-6），
+    // 所以改写它的用例都在自己的 finally 里恢复；这里只核对，漂移时写明是哪个厂商，方便定位漏恢复的用例。
     let priceSnapshot = null
     const readPriceTable = () => api(base, token, '/api/model-prices')
     const capturePriceTable = async () => {
@@ -578,22 +577,14 @@ async function main() {
     const restorePriceTable = async () => {
       if (!priceSnapshot) return
       const now = await readPriceTable()
-      if (JSON.stringify(now.vendors) === JSON.stringify(priceSnapshot.vendors)) return
-      for (const vendor of priceSnapshot.vendors) {
-        await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(vendor.id)}`, {
-          method: 'PUT',
-          body: JSON.stringify({ source: vendor.source, rules: vendor.rules ?? [] }),
-        })
-        await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(vendor.id)}/apply`, {
-          method: 'POST',
-          body: JSON.stringify({ models: vendor.models }),
-        })
+      for (const vendor of now.vendors) {
+        const before = priceSnapshot.vendors.find((item) => item.id === vendor.id)
+        if (before && JSON.stringify(before.models) === JSON.stringify(vendor.models)) continue
+        console.warn(`regression: 厂商「${vendor.label}」的官方模型表在用例结束后没有恢复`)
       }
-      // 恢复后更新快照（apply 会刷新 updatedAt），后续用例以恢复后的表为准。
-      await capturePriceTable()
     }
     await capturePriceTable().catch((error) => {
-      console.warn(`regression: 价格表快照失败，跳过用例间恢复：${error.message}`)
+      console.warn(`regression: 价格表快照失败，跳过用例间核对：${error.message}`)
     })
 
     /** 跑一条用例；gate/offline/win32 等用例各自建独立 context（共享 context 会带上前面用例的存储）。 */
