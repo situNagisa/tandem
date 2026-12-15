@@ -124,8 +124,6 @@ export interface MenuProps {
   /** 列表区的额外样式（如高度上限）。 */
   bodyClassName?: string
   modal?: boolean
-  /** 焦点移到菜单外时是否关闭菜单；菜单里会再开一个菜单（右键菜单）时关掉。 */
-  dismissOnFocusOutside?: boolean
   'aria-label'?: string
 }
 
@@ -177,7 +175,6 @@ function MenuRoot({
   footer,
   bodyClassName,
   modal = true,
-  dismissOnFocusOutside = true,
   'aria-label': ariaLabel,
 }: MenuProps) {
   const [internalOpen, setInternalOpen] = useState(false)
@@ -219,7 +216,7 @@ function MenuRoot({
             if (useFeedbackStore.getState().active) e.preventDefault()
           }}
           onFocusOutside={(e) => {
-            if (!dismissOnFocusOutside || useFeedbackStore.getState().active) e.preventDefault()
+            if (useFeedbackStore.getState().active) e.preventDefault()
           }}
           onInteractOutside={(e) => {
             if (useFeedbackStore.getState().active) e.preventDefault()

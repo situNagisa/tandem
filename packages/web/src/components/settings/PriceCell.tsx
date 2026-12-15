@@ -115,50 +115,49 @@ export function PriceCell({
       data-price-tier={tier?.id}
       rowSpan={rowSpan}
       onClick={() => setEditing(true)}
-      className={rateCellClass(value === undefined ? 'text-muted' : 'text-text-soft')}
+      className={rateCellClass('relative', value === undefined ? 'text-muted' : 'text-text-soft')}
     >
+      <span className={cn('relative inline-flex max-w-full items-center justify-end', editing && 'invisible')}>
+      {/* 来自 LiteLLM 的值：数值下加虚线、悬停显示条目键；来源链接在行悬停时出现在数值左侧（MODEL-37）。 */}
+      {litellm?.source ? (
+        <a
+          href={litellm.source}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`LiteLLM 条目 ${litellm.key} 的来源`}
+          data-tip="打开 LiteLLM 来源"
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-none absolute right-full top-1/2 mr-1 -translate-y-1/2 text-muted opacity-0 transition-opacity hover:text-text focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100"
+        >
+          <ExternalLink size={11} />
+        </a>
+      ) : null}
+      <button
+        data-raw-button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="inline-flex max-w-full items-center justify-end rounded px-0.5 outline-none hover:bg-[var(--t-bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--t-focus-ring)]"
+      >
+        {/* 只给读屏保留的列名，保证单价单元格在表格外被读出时也知道是哪一项。 */}
+        <span className="sr-only">{label} </span>
+        <span
+          {...(litellm ? { 'data-litellm': 'true', 'data-tip': `LiteLLM 条目 ${litellm.key}` } : {})}
+          className={cn(litellm && 'underline decoration-dotted decoration-text-tertiary underline-offset-4')}
+        >
+          {token ? tokenText(value) : money(value)}
+        </span>
+        {resolved.source === 'custom' ? <CustomTag /> : null}
+      </button>
+      </span>
       {editing ? (
         <InlineEdit
           value={editText}
           onCommit={commit}
           onCancel={() => setEditing(false)}
           ariaLabel={`${model} 的${label}`}
-          className="h-6 w-20 px-1 text-right font-mono text-[12.5px]"
+          className="absolute right-2 top-1/2 z-10 h-6 w-20 -translate-y-1/2 px-1 text-right font-mono text-[12.5px]"
         />
-      ) : (
-        <span className="relative inline-flex max-w-full items-center justify-end">
-          {/* 来自 LiteLLM 的值：数值下加虚线、悬停显示条目键；来源链接在行悬停时出现在数值左侧（MODEL-37）。 */}
-          {litellm?.source ? (
-            <a
-              href={litellm.source}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`LiteLLM 条目 ${litellm.key} 的来源`}
-              data-tip="打开 LiteLLM 来源"
-              onClick={(e) => e.stopPropagation()}
-              className="pointer-events-none absolute right-full top-1/2 mr-1 -translate-y-1/2 text-muted opacity-0 transition-opacity hover:text-text focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100"
-            >
-              <ExternalLink size={11} />
-            </a>
-          ) : null}
-          <button
-            data-raw-button
-            type="button"
-            onClick={() => setEditing(true)}
-            className="inline-flex max-w-full items-center justify-end rounded px-0.5 outline-none hover:bg-[var(--t-bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--t-focus-ring)]"
-          >
-            {/* 只给读屏保留的列名，保证单价单元格在表格外被读出时也知道是哪一项。 */}
-            <span className="sr-only">{label} </span>
-            <span
-              {...(litellm ? { 'data-litellm': 'true', 'data-tip': `LiteLLM 条目 ${litellm.key}` } : {})}
-              className={cn(litellm && 'underline decoration-dotted decoration-text-tertiary underline-offset-4')}
-            >
-              {token ? tokenText(value) : money(value)}
-            </span>
-            {resolved.source === 'custom' ? <CustomTag /> : null}
-          </button>
-        </span>
-      )}
+      ) : null}
     </td>
   )
 }

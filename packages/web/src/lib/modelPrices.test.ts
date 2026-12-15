@@ -18,7 +18,6 @@ import {
   resolveMaxOutput,
   resolveRate,
   rulesText,
-  sameEffortView,
   tierLabel,
   tierTip,
 } from './modelPrices'
@@ -255,20 +254,4 @@ describe('思考档位的显示', () => {
     expect(wrongShape.levels).toEqual([])
   })
 
-  test('两种协议生效的预设与档位都相同时才合并成一个下拉', () => {
-    const both: ModelPriceEntry = {
-      model: 'm',
-      efforts: {
-        anthropic: { levels: ['low', 'high'], defaultEffort: 'high' },
-        openai: { levels: ['low', 'high'], defaultEffort: 'high' },
-      },
-    }
-    const a = effortViewFor(both, undefined, presets, 'anthropic')
-    const o = effortViewFor(both, undefined, presets, 'openai')
-    expect(sameEffortView(a, o)).toBe(true)
-    expect(sameEffortView(a, effortViewFor(official, undefined, presets, 'openai'))).toBe(false)
-    // 选预设只记到形状对应的协议下：之后两种协议不同，拆成两个下拉。
-    const withPreset = effortViewFor(both, { efforts: { anthropic: { presetId: 'anthropic' } } }, presets, 'anthropic')
-    expect(sameEffortView(withPreset, o)).toBe(false)
-  })
 })

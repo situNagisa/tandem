@@ -179,12 +179,6 @@ export const EFFORT_PROTOCOL_LABEL: Record<EffortProtocol, string> = {
   openai: 'OpenAI',
 }
 
-export const EFFORT_SHAPE_LABEL: Record<ModelEffortShape, string> = {
-  'anthropic-budget': 'Anthropic 预算',
-  'anthropic-adaptive': 'Anthropic 自适应',
-  openai: 'OpenAI',
-}
-
 /** 预设的形状能在哪种协议下用。 */
 export function effortShapeProtocol(shape: ModelEffortShape): EffortProtocol {
   return shape === 'openai' ? 'openai' : 'anthropic'
@@ -232,15 +226,6 @@ export function effortViewFor(
     ...(defaultLevel !== undefined ? { defaultLevel } : {}),
     custom: false,
   }
-}
-
-/** 两种协议当前生效的预设与档位是否相同（相同则价格页只画一个下拉）。 */
-export function sameEffortView(a: EffortView, b: EffortView): boolean {
-  return (
-    a.presetId === b.presetId &&
-    a.levels.join('/') === b.levels.join('/') &&
-    (a.defaultLevel ?? '') === (b.defaultLevel ?? '')
-  )
 }
 
 /** 模型数值（单价、输出上限、上下文长度）的来源，与 ModelInfo 的来源字段同名。 */
