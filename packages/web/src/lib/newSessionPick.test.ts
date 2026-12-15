@@ -84,7 +84,7 @@ describe('思考强度记忆', () => {
 
   it('非法的强度值读取时丢弃', () => {
     const store = memory()
-    store.set('tandem.newSessionPick.v1', JSON.stringify({ h1: { model: 'mock-2', effort: 'turbo' } }))
+    store.set('tandem.newSessionPick.v1', JSON.stringify({ h1: { model: 'mock-2', effort: 'Bad Name' } }))
     expect(loadNewSessionPick('h1')).toEqual({ model: 'mock-2' })
   })
 

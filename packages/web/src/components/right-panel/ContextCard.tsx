@@ -1,6 +1,7 @@
 import { cn } from '../../lib/cn'
 import { EmptyState } from '../ui/EmptyState'
-import { formatTokens, limitSourceLabel } from '../../lib/format'
+import { formatTokens } from '../../lib/format'
+import { valueSourceLabel, type ModelValueSource } from '../../lib/modelPrices'
 import { quotaLine } from '../../lib/quota'
 import {
   CONTEXT_PART_META,
@@ -26,7 +27,7 @@ function LimitRow({
   attr,
 }: {
   label: string
-  value?: { contextWindow?: number; maxOutputTokens?: number; source: 'group' | 'official' | 'litellm' | 'default' }
+  value?: { contextWindow?: number; maxOutputTokens?: number; source: ModelValueSource }
   attr?: 'data-output-limit' | 'data-context-limit'
 }) {
   const amount = value?.contextWindow ?? value?.maxOutputTokens
@@ -37,7 +38,7 @@ function LimitRow({
     >
       <span>{label}</span>
       <span className="font-mono tabular-nums text-text-soft">
-        {amount !== undefined && value ? `${formatTokens(amount)}（${limitSourceLabel(value.source)}）` : '未知'}
+        {amount !== undefined && value ? `${formatTokens(amount)}（${valueSourceLabel(value.source)}）` : '未知'}
       </span>
     </div>
   )

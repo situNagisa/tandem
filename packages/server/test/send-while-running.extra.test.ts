@@ -169,7 +169,7 @@ async function makeEnv(baseUrl: string, config?: Partial<HostConfig>): Promise<E
     JSON.stringify({
       version: MODEL_PRICE_TABLE_VERSION,
       vendors: [
-        { id: 'swr-vendor', label: '运行中发送验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: 'claude-swr', input: 1, output: 2 }] },
+        { id: 'swr-vendor', label: '运行中发送验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: 'claude-swr', input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 }] },
       ],
     }),
   );
@@ -185,8 +185,6 @@ async function makeEnv(baseUrl: string, config?: Partial<HostConfig>): Promise<E
     apiKey: 'sk-swr',
     models: ['claude-swr'],
     defaultModel: 'claude-swr',
-    // 夹具模型不在官方模型表里：显式给出单次输出上限（MODEL-17）。
-    modelCapabilities: { 'claude-swr': { maxOutputTokens: 64_000, contextWindow: 200_000 } },
   } as ProfileInput);
   const session = await host.createSession({
     cwd,
