@@ -131,6 +131,12 @@ export type ModelPriceRule = {
 /** 思考档位的两种协议：Anthropic 兼容（档位发在 output_config.effort）与 OpenAI 兼容（档位发在 reasoning_effort）。 */
 export type EffortProtocol = 'anthropic' | 'openai';
 
+/** 每个预设自带的档位：不带思考强度的字段，由上游自己决定。 */
+export const AUTO_EFFORT = 'auto';
+
+/** 预设列表里「官方」预设的 id：档位取官方模型表里这个模型在该协议下收录的；不可改名、删除。 */
+export const OFFICIAL_PRESET_ID = '@official';
+
 /** 官方模型表里一个模型在一种协议下的思考档位（MODEL-28）。 */
 export interface ModelEffortSpec {
   /** 可选档位，按官方页面上列出的顺序；不含「关」。 */
@@ -147,7 +153,7 @@ export interface ModelEffortPreset {
   id: string;          // 稳定的 id；用户新增的由服务端生成
   name: string;        // 去空白后非空、不超过 40 字
   shape: ModelEffortShape;
-  levels: ModelEffortLevel[];                            // 档位列表：不重复，每项符合档位名规则；新增的预设可以先不带档位
+  levels: ModelEffortLevel[];                            // 档位列表（不含每个预设自带的 auto）：不重复，每项符合档位名规则；新增的预设可以先不带档位
   labels: Partial<Record<ModelEffortLevel, string>>;     // 各档显示名：键必须在 levels 里，值非空、不超过 40 字
   budgets?: Partial<Record<ModelEffortLevel, number>>;   // 每档的 token 预算（正整数）：只给 anthropic-budget 形状，off 没有预算
 }
@@ -234,8 +240,8 @@ export const MODEL_PRICE_CUSTOM_VERSION = 1;
 /** 价格页能手填的数值字段：单价各项、最大输出、上下文长度。 */
 export type ModelValueField = keyof UnitPrice | 'maxOutputTokens' | 'contextWindow';
 
-/** 一个模型在一种协议下的手填思考档位内容（MODEL-30/46）：presetId = 选中的预设 id；defaultEffort = 手填默认档（写入时须在当前档位列表里）；addedLevels = 新增档位（按添加顺序）。 */
-export interface ModelPriceCustomEfforts { presetId?: string; defaultEffort?: ModelEffortLevel; addedLevels?: ModelEffortLevel[] }
+/** 一个模型在一种协议下选的预设（MODEL-30/46）：presetId = 用户预设的 id，或 OFFICIAL_PRESET_ID；没有就是没选。 */
+export interface ModelPriceCustomEfforts { presetId?: string }
 
 /** 一个模型的手填值（MODEL-38）：每个字段可选，缺省 = 这一格没有手填；前两项正整数，单价各项非负有限数。 */
 export interface ModelPriceCustomEntry {
@@ -259,22 +265,18 @@ export interface ModelPriceCustomTable {
   models: Record<string, ModelPriceCustomEntry>;   // 按官方模型表里的模型名索引（精确同名，小写）
 }
 
-/** 价格页上的一个可手填格子（MODEL-38/46）：数值格（tier 是档位 id）、选中的预设、手填默认档、新增档位。 */
-export type ModelPriceCell =
-  | { field: ModelValueField; tier?: string }
-  | { effort: EffortProtocol; preset: string }
-  | { effort: EffortProtocol; defaultEffort: true }
-  | { effort: EffortProtocol; level: ModelEffortLevel };
+/** 价格页上的一个可手填格子（MODEL-38/46）：数值格（tier 是档位 id）、选中的预设。 */
+export type ModelPriceCell = { field: ModelValueField; tier?: string } | { effort: EffortProtocol; preset: string };
 
-/** 手填 / 清空一个格子（PUT /api/model-prices/custom/cell）。value：数值格是数值，清空传 null；预设 true 选中、null 取消；默认档是档位名，清空传 null；新增档位 true 添加、null 删除。 */
-export interface ModelPriceCellInput { model: string; cell: ModelPriceCell; value: number | ModelEffortLevel | true | null }
+/** 手填 / 清空一个格子（PUT /api/model-prices/custom/cell）。value：数值格是数值，清空传 null；预设 true 选中、null 取消。 */
+export interface ModelPriceCellInput { model: string; cell: ModelPriceCell; value: number | true | null }
 
 /** 刷新预览里的一处冲突（MODEL-41）：这一格的手填值与这次刷新后的远端值不同。 */
 export interface ModelPriceConflict {
   model: string;
-  cell: { field: ModelValueField; tier?: string } | { effort: EffortProtocol; defaultEffort: true };   // 数值格或手填默认档格
-  manual: number | ModelEffortLevel;    // 手填值：数值格是数，默认档格是档位名
-  remote?: number | ModelEffortLevel;   // 采用远端后这一格会生效的值；默认档格在远端没有默认档时缺省
+  cell: { field: ModelValueField; tier?: string };   // 数值格
+  manual: number;    // 手填值
+  remote?: number;   // 采用远端后这一格会生效的值
   remoteSource: 'official' | 'litellm';
 }
 

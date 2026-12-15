@@ -15,6 +15,7 @@ import type {
   TimePriceTier,
   UnitPrice,
 } from '@tandem/protocol'
+import { OFFICIAL_PRESET_ID } from '@tandem/protocol'
 
 /** 规则数组 → 编辑框里的 JSON 文本。 */
 export function rulesText(rules: ModelPriceRule[]): string {
@@ -189,22 +190,19 @@ export function effortShapeProtocol(shape: ModelEffortShape): EffortProtocol {
   return shape === 'openai' ? 'openai' : 'anthropic'
 }
 
-/** 一个模型在一种协议下当前显示的档位（MODEL-27/30/46），与服务端 `effortsFor` 同一套规则。 */
+/** 一个模型在一种协议下当前生效的预设与档位（MODEL-27/30/46），与服务端 `effortsFor` 同一套规则。 */
 export interface EffortView {
-  /** 档位列表：预设档位或官方档位，再加新增档位。 */
+  /** 生效的预设：用户预设的 id 或「官方」；都没有时没有。 */
+  presetId?: string
+  /** 预设显示名。 */
+  name?: string
+  /** 「官方」只读；用户预设可以改。 */
+  readOnly: boolean
+  /** 档位列表（不含每个预设自带的 auto）。 */
   levels: ModelEffortLevel[]
-  /** 各档显示名，只来自预设。 */
-  labels: Partial<Record<ModelEffortLevel, string>>
-  preset?: ModelEffortPreset
-  /** 新增档位（按添加顺序）。 */
-  addedLevels: ModelEffortLevel[]
-  /** 手填默认档；不在档位列表里时不生效。 */
-  manualDefault?: ModelEffortLevel
-  /** 官方默认档；不在档位列表里时不取。 */
-  officialDefault?: ModelEffortLevel
-  /** 下拉选中项：手填默认档 ?? 官方默认档。 */
-  defaultEffort?: ModelEffortLevel
-  /** 选了预设、新增了档位，或手填默认档与官方默认档不同。 */
+  /** 已知是默认的档位（只在「官方」里有）。 */
+  defaultLevel?: ModelEffortLevel
+  /** 选了用户预设。 */
   custom: boolean
 }
 
@@ -214,41 +212,34 @@ export function effortViewFor(
   presets: ModelEffortPreset[],
   protocol: EffortProtocol,
 ): EffortView {
-  const manual = custom?.efforts?.[protocol]
+  const ref = custom?.efforts?.[protocol]?.presetId
   const official = entry.efforts?.[protocol]
-  const preset = manual?.presetId ? presets.find((item) => item.id === manual.presetId) : undefined
-  const base = preset ? preset.levels : (official?.levels ?? [])
-  const addedLevels = (manual?.addedLevels ?? []).filter((level) => !base.includes(level))
-  const levels = [...base, ...addedLevels]
-  const manualDefault =
-    manual?.defaultEffort !== undefined && levels.includes(manual.defaultEffort)
-      ? manual.defaultEffort
-      : undefined
-  const officialDefault =
-    official?.defaultEffort !== undefined && levels.includes(official.defaultEffort)
+  const chosen = ref && ref !== OFFICIAL_PRESET_ID ? presets.find((item) => item.id === ref) : undefined
+  const preset = chosen && effortShapeProtocol(chosen.shape) === protocol ? chosen : undefined
+  if (preset) {
+    return { presetId: preset.id, name: preset.name, readOnly: false, levels: preset.levels, custom: true }
+  }
+  if (!official) return { readOnly: true, levels: [], custom: false }
+  const defaultLevel =
+    official.defaultEffort !== undefined && official.levels.includes(official.defaultEffort)
       ? official.defaultEffort
       : undefined
-  const defaultEffort = manualDefault ?? officialDefault
   return {
-    levels,
-    labels: preset?.labels ?? {},
-    ...(preset ? { preset } : {}),
-    addedLevels,
-    ...(manualDefault !== undefined ? { manualDefault } : {}),
-    ...(officialDefault !== undefined ? { officialDefault } : {}),
-    ...(defaultEffort !== undefined ? { defaultEffort } : {}),
-    custom:
-      !!preset ||
-      addedLevels.length > 0 ||
-      (manualDefault !== undefined && manualDefault !== officialDefault),
+    presetId: OFFICIAL_PRESET_ID,
+    name: '官方',
+    readOnly: true,
+    levels: official.levels,
+    ...(defaultLevel !== undefined ? { defaultLevel } : {}),
+    custom: false,
   }
 }
 
-/** 两种协议当前的档位与默认档是否相同（相同则价格页只画一个下拉）。 */
+/** 两种协议当前生效的预设与档位是否相同（相同则价格页只画一个下拉）。 */
 export function sameEffortView(a: EffortView, b: EffortView): boolean {
   return (
+    a.presetId === b.presetId &&
     a.levels.join('/') === b.levels.join('/') &&
-    (a.defaultEffort ?? '') === (b.defaultEffort ?? '')
+    (a.defaultLevel ?? '') === (b.defaultLevel ?? '')
   )
 }
 

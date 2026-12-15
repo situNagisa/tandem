@@ -209,25 +209,13 @@ function parseCellInput(body: unknown): ModelPriceCellInput {
       if (value !== true && value !== null) throw new Error(`模型 ${model}：预设格只接受 true（选中）或 null（取消）`);
       return { model, cell: { effort, preset: cell.preset }, value };
     }
-    if (cell.defaultEffort === true) {
-      if (value !== null && typeof value !== 'string') {
-        throw new Error(`模型 ${model}：默认档格需要档位名，清空这一格请传 null`);
-      }
-      return { model, cell: { effort, defaultEffort: true }, value: value as ModelEffortLevel | null };
-    }
-    if (typeof cell.level === 'string') {
-      if (value !== true && value !== null) throw new Error(`模型 ${model}：新增档位格只接受 true（添加）或 null（删除）`);
-      return { model, cell: { effort, level: cell.level }, value };
-    }
   }
   throw new Error(`模型 ${model}：格子类型无效`);
 }
 
-/** 冲突与选择的同一格标识：模型名 + 数值字段与档位 id，或协议下的默认档。 */
+/** 冲突与选择的同一格标识：模型名 + 数值字段与档位 id。 */
 function cellKey(model: string, cell: ModelPriceConflict['cell']): string {
-  return 'field' in cell
-    ? `${model}\u0000${cell.field}\u0000${cell.tier ?? ''}`
-    : `${model}\u0000${cell.effort}\u0000default`;
+  return `${model}\u0000${cell.field}\u0000${cell.tier ?? ''}`;
 }
 
 function parseChoices(value: unknown): ModelPriceChoice[] {
@@ -249,9 +237,6 @@ function parseChoices(value: unknown): ModelPriceChoice[] {
         cell: { field: cell.field as ModelValueField, ...(tier ? { tier } : {}) },
         choice,
       };
-    }
-    if (cell.effort === 'anthropic' || cell.effort === 'openai') {
-      return { model, cell: { effort: cell.effort, defaultEffort: true }, choice };
     }
     throw new Error('选择与预览不一致，请重新刷新');
   });

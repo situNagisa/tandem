@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { AUTO_EFFORT } from '@tandem/protocol';
 import type {
   EffortProtocol,
   ModelEffortLevel,
@@ -91,6 +92,7 @@ export function validatePreset(preset: ModelEffortPreset): void {
   const levels = preset.levels;
   if (!Array.isArray(levels)) throw new Error('预设的档位需要是列表');
   for (const level of levels) {
+    if (level === AUTO_EFFORT) throw new Error('auto 是每个预设自带的档位，不能写进档位列表');
     if (!isEffortLevelName(level)) throw new Error(EFFORT_LEVEL_NAME_MESSAGE);
   }
   if (new Set(levels).size !== levels.length) throw new Error(`预设「${name}」的档位有重复`);
@@ -109,9 +111,6 @@ export function validatePreset(preset: ModelEffortPreset): void {
     if (!levels.includes(level)) throw new Error(`预设「${name}」的预算档位「${level}」不在档位列表里`);
     if (level === 'off') throw new Error(`预设「${name}」的档位 off 没有预算`);
     if (!Number.isInteger(budget) || (budget as number) <= 0) throw new Error(`预设「${name}」的档位 ${level} 的预算需要是正整数`);
-  }
-  for (const level of levels) {
-    if (level !== 'off' && budgets?.[level] === undefined) throw new Error(`预设「${name}」的档位 ${level} 没有预算`);
   }
 }
 

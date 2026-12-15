@@ -1,4 +1,4 @@
-// 模型能力下发：思考档位按 价格页选的预设 / 新增档位 → 官方模型表 → 上游模型列表声明 取（MODEL-27/32/46）；
+// 模型能力下发：思考档位按 价格页选的预设（用户预设或「官方」）→ 官方模型表 → 上游模型列表声明 取（MODEL-27/32/46）；
 // 上下文长度与单次输出上限只由 model/ 的入口解析（MODEL-17/23）。
 import type { ModelCapabilities, ModelInfo, ProviderKind } from '@tandem/protocol';
 import {
@@ -12,7 +12,7 @@ import {
 
 /**
  * 把能力写进 ModelInfo（协议由 effortProtocolFor(kind) 得出）：
- * 预设 / 官方模型表给出档位时用它，显示名只来自预设，默认档 手填 ?? 官方 ?? 上游声明；
+ * 预设 / 官方模型表给出档位时用它（列表第一项是 auto），显示名只来自用户预设，默认档 官方 ?? 上游声明；
  * 都没有时以上游声明为准；三处都没有就不返回 efforts 与 defaultEffort，界面不显示思考强度。
  * efforts 为空数组表示明确不支持思考，缺省表示未知。
  */

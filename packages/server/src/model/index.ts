@@ -63,7 +63,6 @@ export {
   validatePreset,
 } from './presets.js';
 export {
-  presetAffected,
   previewConflicts,
   remoteValuesBefore,
   resolveConflicts,

@@ -1,8 +1,8 @@
 // 价格页手填格子的写入（MODEL-38/40/46）：一个格子一个格子地改手填值表并写盘。
-import type { EffortProtocol, ModelEffortLevel, ModelPriceCell, ModelPriceCellInput, ModelPriceCustomEntry, ModelPriceCustomTable } from '@tandem/protocol';
+import { OFFICIAL_PRESET_ID } from '@tandem/protocol';
+import type { EffortProtocol, ModelPriceCell, ModelPriceCellInput, ModelPriceCustomEntry, ModelPriceCustomTable } from '@tandem/protocol';
 import { customTable, saveCustomPrices } from './custom.js';
-import { EFFORT_LEVEL_NAME_MESSAGE, isEffortLevelName } from './effort-level.js';
-import { effortsFor } from './efforts.js';
+import { officialEffortsFor } from './efforts.js';
 import { findEntry, priceFor } from './lookup.js';
 import { presetById, presetFitsProtocol, shapeMismatchMessage } from './presets.js';
 import { currentTable } from './store.js';
@@ -72,48 +72,28 @@ function setValueCell(
 function setEffortCell(
   entry: ModelPriceCustomEntry,
   model: string,
-  cell: Exclude<ModelPriceCell, { field: unknown }>,
+  cell: Extract<ModelPriceCell, { effort: unknown }>,
   value: ModelPriceCellInput['value'],
 ): void {
   const protocol = cell.effort;
   const efforts = (entry.efforts ??= {})[protocol] ?? {};
   entry.efforts![protocol] = efforts;
-  const where = `模型 ${model} 的${PROTOCOL_LABELS[protocol]}协议档位`;
-  if ('preset' in cell) {
-    if (value === null) {
-      delete efforts.presetId;
-      return;
+  if (value === null) {
+    delete efforts.presetId;
+    if (!Object.keys(efforts).length) delete entry.efforts![protocol];
+    return;
+  }
+  if (value !== true) throw new Error('选择预设的值只能是 true（选中）或 null（取消）');
+  if (cell.preset === OFFICIAL_PRESET_ID) {
+    if (!officialEffortsFor(model, protocol)) {
+      throw new Error(`模型 ${model} 在官方模型表里没有${PROTOCOL_LABELS[protocol]}协议的思考档位`);
     }
-    if (value !== true) throw new Error('选择预设的值只能是 true（选中）或 null（取消）');
+  } else {
     const preset = presetById(cell.preset);
     if (!preset) throw new Error('预设不存在');
     if (!presetFitsProtocol(preset, protocol)) throw new Error(shapeMismatchMessage(preset, protocol));
-    efforts.presetId = preset.id;
-    return;
   }
-  if ('defaultEffort' in cell) {
-    if (value === null) {
-      delete efforts.defaultEffort;
-      return;
-    }
-    if (!isEffortLevelName(value)) throw new Error(EFFORT_LEVEL_NAME_MESSAGE);
-    if (!effortsFor(model, protocol).levels.includes(value)) throw new Error(`档位「${value}」不在${where}列表里`);
-    efforts.defaultEffort = value;
-    return;
-  }
-  const level = cell.level;
-  if (!isEffortLevelName(level)) throw new Error(EFFORT_LEVEL_NAME_MESSAGE);
-  const added = efforts.addedLevels ?? [];
-  if (value === true) {
-    if (effortsFor(model, protocol).levels.includes(level)) throw new Error(`档位「${level}」已经在${where}列表里`);
-    efforts.addedLevels = [...added, level as ModelEffortLevel];
-    return;
-  }
-  if (value !== null) throw new Error('新增档位的值只能是 true（添加）或 null（删除）');
-  if (!added.includes(level)) throw new Error(`档位「${level}」不是新增档位，不能删除`);
-  efforts.addedLevels = added.filter((item) => item !== level);
-  // 删除的正是手填默认档时，手填默认档一并清空。
-  if (efforts.defaultEffort === level) delete efforts.defaultEffort;
+  efforts.presetId = cell.preset;
 }
 
 /** 清空一个厂商当前所有型号的全部手填内容（MODEL-40）；返回新的手填值表与有手填值被清掉的模型名。 */

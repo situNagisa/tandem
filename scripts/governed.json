@@ -139,7 +139,7 @@
           "reason": "档位全集以服务端 ModelInfo.efforts 为准（MODEL-27）；这里只给官方名字排序、取显示名，不产生任何档位。"
         }
       ],
-      "note": "思考档位按 预设与新增档位 > 官方模型表 > 上游声明 的顺序取（MODEL-27/30/32/46），入口是 packages/server/src/model/ 的 effortsFor；发给上游的字段按选中预设的请求形状（MODEL-28/31/47）。",
+      "note": "思考档位按 预设 > 官方模型表 > 上游声明 的顺序取（MODEL-27/30/32/46），入口是 packages/server/src/model/ 的 effortsFor；发给上游的字段按选中预设的请求形状（MODEL-28/31/47）。",
       "enforced": false
     },
     {

@@ -10,7 +10,6 @@ import type {
   ModelPriceCustomEfforts,
   ModelPriceCustomTable,
 } from '@tandem/protocol';
-import { isEffortLevelName } from './effort-level.js';
 import { isValidModelName } from './model-name.js';
 
 const CUSTOM_FILE = 'model-prices-custom.json';
@@ -72,7 +71,7 @@ export function loadCustomPrices(home: string): void {
     current = {
       version: MODEL_PRICE_CUSTOM_VERSION,
       revision: table.revision,
-      models: table.models,
+      models: withoutLegacyEfforts(table.models),
       ...(table.notice ? { notice: table.notice } : {}),
       ...(table.presetMigrated ? { presetMigrated: true as const } : {}),
     };
@@ -151,6 +150,7 @@ export function customTableProblem(raw: unknown): string | undefined {
       for (const [protocol, efforts] of Object.entries(entry.efforts)) {
         if (!(PROTOCOLS as string[]).includes(protocol)) return `模型 ${model} 的 efforts 协议「${protocol}」不认`;
         if (!isRecord(efforts)) return `模型 ${model} 的 efforts.${protocol} 不是对象`;
+        // defaultEffort 与 addedLevels 是旧版字段：读入时接受，载入后丢掉，不再写回。
         for (const key of Object.keys(efforts)) {
           if (key !== 'presetId' && key !== 'defaultEffort' && key !== 'addedLevels') {
             return `模型 ${model} 的 efforts.${protocol} 的字段「${key}」不认`;
@@ -159,20 +159,29 @@ export function customTableProblem(raw: unknown): string | undefined {
         if (efforts.presetId !== undefined && (typeof efforts.presetId !== 'string' || !efforts.presetId)) {
           return `模型 ${model} 的 efforts.${protocol}.presetId 需要是非空字符串`;
         }
-        if (efforts.defaultEffort !== undefined && !isEffortLevelName(efforts.defaultEffort)) {
-          return `模型 ${model} 的 efforts.${protocol}.defaultEffort 不是合法的档位名`;
-        }
-        if (efforts.addedLevels !== undefined) {
-          const added = efforts.addedLevels;
-          if (!Array.isArray(added) || added.some((level) => !isEffortLevelName(level))) {
-            return `模型 ${model} 的 efforts.${protocol}.addedLevels 需要是合法档位名的数组`;
-          }
-          if (new Set(added).size !== added.length) return `模型 ${model} 的 efforts.${protocol}.addedLevels 里有重复`;
-        }
       }
     }
   }
   return undefined;
+}
+
+/** 旧版手填值里的 defaultEffort 与 addedLevels 不再使用：载入时丢掉，之后的写盘不再带它们。 */
+function withoutLegacyEfforts(models: Record<string, ModelPriceCustomEntry>): Record<string, ModelPriceCustomEntry> {
+  const out: Record<string, ModelPriceCustomEntry> = {};
+  for (const [model, entry] of Object.entries(models)) {
+    if (!entry.efforts) {
+      out[model] = entry;
+      continue;
+    }
+    const efforts = Object.fromEntries(
+      Object.entries(entry.efforts).map(([protocol, value]) => [
+        protocol,
+        { ...(value?.presetId !== undefined ? { presetId: value.presetId } : {}) },
+      ]),
+    );
+    out[model] = { ...entry, efforts };
+  }
+  return out;
 }
 
 /** 去掉空壳：空的档位、没有任何手填值的协议与模型条目都不写进文件。 */
@@ -185,7 +194,6 @@ function pruneEntry(entry: ModelPriceCustomEntry): ModelPriceCustomEntry | undef
   }
   if (entry.efforts) {
     for (const [protocol, efforts] of Object.entries(entry.efforts) as Array<[EffortProtocol, ModelPriceCustomEfforts]>) {
-      if (efforts.addedLevels && !efforts.addedLevels.length) delete efforts.addedLevels;
       if (!Object.keys(efforts).length) delete entry.efforts[protocol];
     }
     if (!Object.keys(entry.efforts).length) delete entry.efforts;

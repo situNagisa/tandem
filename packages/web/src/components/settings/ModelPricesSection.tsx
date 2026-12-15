@@ -3,7 +3,6 @@ import { RefreshCw, TriangleAlert } from 'lucide-react'
 import type {
   EffortProtocol,
   LitellmVendorView,
-  ModelEffortShape,
   ModelEffortSpec,
   ModelPriceCellInput,
   ModelPriceChange,
@@ -40,7 +39,6 @@ import { Modal } from '../ui/Modal'
 import { SettingNote, SettingRow } from '../ui/SettingRow'
 import { Spinner } from '../ui/Spinner'
 import { EffortCells } from './EffortCells'
-import { NewPresetDialog } from './NewPresetDialog'
 import { conflictKey, PriceConflicts, type ConflictChoice } from './PriceConflicts'
 import { LitellmMark, money, PriceCell, rateCellClass, tokenText, VALUE_FIELD_LABEL } from './PriceCell'
 import { inputCls } from './profiles/shared'
@@ -225,8 +223,14 @@ export function ModelPricesSection() {
   const [litellm, setLitellm] = useState<LitellmVendorView | null>(null)
   const [litellmFailed, setLitellmFailed] = useState(false)
   const [litellmReload, setLitellmReload] = useState(0)
-  /** 正在新增预设时它的请求形状；null 表示没有打开新增预设的弹窗。 */
-  const [newPresetShape, setNewPresetShape] = useState<ModelEffortShape | null>(null)
+  /** 删预设后手填值表里指向它的选择被服务端清掉了：重新读一遍价格表。 */
+  const reloadTable = () => {
+    if (!host) return
+    void api
+      .priceTable(host)
+      .then(setTable)
+      .catch(() => undefined)
+  }
   const [clearOpen, setClearOpen] = useState(false)
   const [clearing, setClearing] = useState(false)
   /** 刷新预览里每处冲突的选择，键是 conflictKey。 */
@@ -723,9 +727,11 @@ export function ModelPricesSection() {
                                 entry={entry}
                                 custom={custom}
                                 presets={table.presets}
+                                host={host}
                                 rowSpan={rows.length}
                                 onSave={(inputs) => void saveCells(inputs)}
-                                onNewPreset={(shape) => setNewPresetShape(shape)}
+                                onPresets={(presets) => setTable((prev) => (prev ? { ...prev, presets } : prev))}
+                                onPresetDeleted={reloadTable}
                               />
                               <PriceCell
                                 model={entry.model}
@@ -806,18 +812,6 @@ export function ModelPricesSection() {
         <p className="text-[13px] leading-5 text-text-soft">清空后这些格子回到官方或 LiteLLM 的值；这一页之外的手填值不动。</p>
       </Modal>
 
-      {host ? (
-        <NewPresetDialog
-          open={newPresetShape !== null}
-          host={host}
-          shape={newPresetShape ?? 'anthropic-budget'}
-          onClose={() => setNewPresetShape(null)}
-          onCreated={(preset) => {
-            setTable((prev) => (prev ? { ...prev, presets: [...prev.presets, preset] } : prev))
-            toast('已新增预设')
-          }}
-        />
-      ) : null}
 
       <Modal
         open={!!preview}
@@ -873,8 +867,6 @@ export function ModelPricesSection() {
               <PriceConflicts
                 conflicts={preview.conflicts}
                 preview={preview}
-                custom={table.custom}
-                presets={table.presets}
                 choices={choices}
                 onChoose={(key, choice) => setChoices((prev) => ({ ...prev, [key]: choice }))}
               />

@@ -830,6 +830,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+  updateEffortPreset: (h: HostConfig, id: string, patch: Partial<ModelEffortPresetInput>) =>
+    request<{ preset: ModelEffortPreset }>(h, `/api/effort-presets/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  deleteEffortPreset: (h: HostConfig, id: string) =>
+    request<{ presets: ModelEffortPreset[] }>(h, `/api/effort-presets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   memory: (h: HostConfig, scope: MemoryScope, project?: string) =>
     request<MemoryFile>(h, `/api/memory${qs({ scope, project })}`),

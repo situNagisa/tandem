@@ -8,6 +8,7 @@ import type {
   ModelPriceTier,
   TimePriceTier,
 } from '@tandem/protocol'
+import { OFFICIAL_PRESET_ID } from '@tandem/protocol'
 import {
   customEntryFor,
   effortViewFor,
@@ -208,47 +209,53 @@ describe('思考档位的显示', () => {
       name: 'anthropic',
       shape: 'anthropic-budget',
       levels: ['off', 'low', 'medium', 'high', 'max'],
-      labels: { off: '关', low: '低 · 2K', medium: '中 · 8K', high: '高 · 16K', max: '最高 · 32K' },
+      labels: {},
       budgets: { low: 2048, medium: 8192, high: 16384, max: 32000 },
     },
   ]
 
-  test('没有手填时显示官方档位与官方默认档', () => {
+  test('没有手填时显示「官方」：官方档位与官方默认档', () => {
     const view = effortViewFor(official, undefined, presets, 'anthropic')
+    expect(view.presetId).toBe(OFFICIAL_PRESET_ID)
+    expect(view.name).toBe('官方')
+    expect(view.readOnly).toBe(true)
     expect(view.levels).toEqual(['low', 'medium', 'high'])
-    expect(view.defaultEffort).toBe('high')
+    expect(view.defaultLevel).toBe('high')
     expect(view.custom).toBe(false)
-    expect(effortViewFor(official, undefined, presets, 'openai').levels).toEqual([])
+    const none = effortViewFor(official, undefined, presets, 'openai')
+    expect(none.presetId).toBeUndefined()
+    expect(none.levels).toEqual([])
   })
 
-  test('选了预设：档位与显示名用预设的，官方档位不再并入', () => {
+  test('选了预设：档位用预设的；选了「官方」回到官方', () => {
     const custom: ModelPriceCustomEntry = { efforts: { anthropic: { presetId: 'anthropic' } } }
     const view = effortViewFor(official, custom, presets, 'anthropic')
+    expect(view.presetId).toBe('anthropic')
+    expect(view.name).toBe('anthropic')
+    expect(view.readOnly).toBe(false)
     expect(view.levels).toEqual(['off', 'low', 'medium', 'high', 'max'])
-    expect(view.labels.high).toBe('高 · 16K')
-    // 官方默认档 high 仍在预设里：显示为默认，不算自定义。
-    expect(view.defaultEffort).toBe('high')
-    expect(view.custom).toBe(true)
-  })
-
-  test('新增档位接在后面；手填默认档不在列表里时不生效', () => {
-    const custom: ModelPriceCustomEntry = {
-      efforts: { anthropic: { addedLevels: ['none', 'low'], defaultEffort: 'none' } },
-    }
-    const view = effortViewFor(official, custom, presets, 'anthropic')
-    expect(view.levels).toEqual(['low', 'medium', 'high', 'none'])
-    expect(view.addedLevels).toEqual(['none'])
-    expect(view.manualDefault).toBe('none')
-    expect(view.defaultEffort).toBe('none')
+    expect(view.defaultLevel).toBeUndefined()
     expect(view.custom).toBe(true)
 
-    const stale = effortViewFor(official, { efforts: { anthropic: { defaultEffort: 'xhigh' } } }, presets, 'anthropic')
-    expect(stale.manualDefault).toBeUndefined()
-    expect(stale.defaultEffort).toBe('high')
-    expect(stale.custom).toBe(false)
+    const back = effortViewFor(
+      official,
+      { efforts: { anthropic: { presetId: OFFICIAL_PRESET_ID } } },
+      presets,
+      'anthropic',
+    )
+    expect(back.presetId).toBe(OFFICIAL_PRESET_ID)
+    expect(back.levels).toEqual(['low', 'medium', 'high'])
   })
 
-  test('两种协议的档位与默认档都相同时才合并成一个下拉', () => {
+  test('选中的预设不存在或形状与协议不符时按「官方」处理', () => {
+    const missing = effortViewFor(official, { efforts: { anthropic: { presetId: 'gone' } } }, presets, 'anthropic')
+    expect(missing.presetId).toBe(OFFICIAL_PRESET_ID)
+    const wrongShape = effortViewFor(official, { efforts: { openai: { presetId: 'anthropic' } } }, presets, 'openai')
+    expect(wrongShape.presetId).toBeUndefined()
+    expect(wrongShape.levels).toEqual([])
+  })
+
+  test('两种协议生效的预设与档位都相同时才合并成一个下拉', () => {
     const both: ModelPriceEntry = {
       model: 'm',
       efforts: {

@@ -124,6 +124,8 @@ export interface MenuProps {
   /** 列表区的额外样式（如高度上限）。 */
   bodyClassName?: string
   modal?: boolean
+  /** 焦点移到菜单外时是否关闭菜单；菜单里会再开一个菜单（右键菜单）时关掉。 */
+  dismissOnFocusOutside?: boolean
   'aria-label'?: string
 }
 
@@ -175,6 +177,7 @@ function MenuRoot({
   footer,
   bodyClassName,
   modal = true,
+  dismissOnFocusOutside = true,
   'aria-label': ariaLabel,
 }: MenuProps) {
   const [internalOpen, setInternalOpen] = useState(false)
@@ -216,7 +219,7 @@ function MenuRoot({
             if (useFeedbackStore.getState().active) e.preventDefault()
           }}
           onFocusOutside={(e) => {
-            if (useFeedbackStore.getState().active) e.preventDefault()
+            if (!dismissOnFocusOutside || useFeedbackStore.getState().active) e.preventDefault()
           }}
           onInteractOutside={(e) => {
             if (useFeedbackStore.getState().active) e.preventDefault()
@@ -262,6 +265,8 @@ export interface MenuItemProps {
   keepOpen?: boolean
   className?: string
   title?: string
+  /** 右键在这一项上打开菜单。 */
+  onContextMenu?: ReactMouseEventHandler<HTMLDivElement>
 }
 
 const RadixMenuItem = forwardRef<HTMLDivElement, MenuItemProps>(function RadixMenuItem(
@@ -279,6 +284,7 @@ const RadixMenuItem = forwardRef<HTMLDivElement, MenuItemProps>(function RadixMe
     keepOpen = false,
     className,
     title,
+    onContextMenu,
   },
   ref,
 ) {
@@ -289,6 +295,7 @@ const RadixMenuItem = forwardRef<HTMLDivElement, MenuItemProps>(function RadixMe
       disabled={disabled}
       textValue={textValue}
       title={title}
+      onContextMenu={onContextMenu}
       data-selected={selected || undefined}
       onSelect={(event) => {
         if (keepOpen) event.preventDefault()
@@ -468,16 +475,18 @@ export interface MenuSubTriggerProps {
   className?: string
   /** 右侧提示文字（如当前值）。 */
   trailing?: ReactNode
-  /** 当前选中项：右侧显示对勾。 */
+  /** 当前选中项：整行高亮，不显示对勾。 */
   selected?: boolean
   /** 点击选中这一项（回车经菜单的键盘处理转成点击）；子菜单照常在悬停时展开。 */
   onClick?: ReactMouseEventHandler<HTMLDivElement>
+  /** 右键在这一项上打开菜单。 */
+  onContextMenu?: ReactMouseEventHandler<HTMLDivElement>
   /** 右箭头默认隐藏，悬停（或子菜单已展开）时才显示。 */
   chevronOnHover?: boolean
 }
 
 const MenuSubTrigger = forwardRef<HTMLDivElement, MenuSubTriggerProps>(function MenuSubTrigger(
-  { children, icon, hint, disabled, className, trailing, selected, onClick, chevronOnHover },
+  { children, icon, hint, disabled, className, trailing, selected, onClick, onContextMenu, chevronOnHover },
   ref,
 ) {
   return (
@@ -485,9 +494,11 @@ const MenuSubTrigger = forwardRef<HTMLDivElement, MenuSubTriggerProps>(function 
       ref={ref}
       disabled={disabled}
       onClick={onClick}
+      onContextMenu={onContextMenu}
+      data-selected={selected || undefined}
       className={cn(ROW_BASE, ROW_STATE, 'data-[state=open]:bg-[var(--t-bg-hover)]', className)}
     >
-      <RowContent icon={icon} trailing={trailing} selected={selected} labelTitle={hint ? undefined : autoLabelTitle(children)}>
+      <RowContent icon={icon} trailing={trailing} labelTitle={hint ? undefined : autoLabelTitle(children)}>
         {children}
       </RowContent>
       <ChevronRight
