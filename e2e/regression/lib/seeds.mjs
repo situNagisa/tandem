@@ -719,16 +719,12 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       createdAt: Date.now() - 25_000,
       groups: [
         {
-          // MODEL-2 明细会话用分组自定义单价：官方价格表在用例之间可被刷新，不能绑死官方表。
+          // MODEL-2 明细会话：三个模型里 future-model-x 哪里都没有单价，显示「未知单价」。
           id: 'g-price-rows',
           name: '明细会话',
           apiKey: 'reg-key-claude-price',
           models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'future-model-x'],
           defaultModel: 'claude-opus-5-5',
-          price: {
-            'claude-opus-5-5': { input: 4, output: 20 },
-            'claude-sonnet-5-5': { input: 2, output: 10 },
-          },
         },
       ],
     },
@@ -820,13 +816,6 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-route-group',
           models: ['route-mini', 'route-mid', 'route-power', 'route-kimi'],
           defaultModel: 'route-mini',
-          // 自定义单价只在分组里设置；缓存读价显式给出，用量卡不自行折算。
-          price: {
-            'route-mini': { input: 0.1, output: 0.2, cacheRead: 0.05 },
-            'route-mid': { input: 1, output: 2, cacheRead: 0.5 },
-            'route-kimi': { input: 4, output: 12, cacheRead: 2 },
-            'route-power': { input: 10, output: 20, cacheRead: 5 },
-          },
         },
       ],
       createdAt: Date.now() - 28_000,
@@ -929,6 +918,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           models: ['edit-b-model'],
           defaultModel: 'edit-b-model',
           multiplier: 0.8,
+          // 旧数据：分组上的自定义单价，服务端读时直接丢弃（MODEL-42）。
           price: { 'edit-b-model': { input: 1, output: 2 } },
         },
         {
@@ -1007,10 +997,8 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       createdAt: Date.now() - 26_500,
     },
     {
-      // MODEL-17…20 / CONV-20/21：输出上限。四个分组各自独立，避免用例之间互相改坏：
-      // g-limit-a 编辑上限、g-limit-b 展示上限、g-limit-c 截断流程、g-limit-reject 上游拒绝。
-      // MODEL-17：输出上限按分组设置、官方模型表、全局默认值 1,048,576 的顺序取；表里没有的
-      // 模型名在分组上显式写出上限。
+      // MODEL-17…20 / CONV-20/21：输出上限与上下文长度都取自「模型价格」页（手填 → 官方 → LiteLLM），
+      // 分组只留倍率。四个分组各自独立，避免用例之间互相改坏。
       id: 'p-limit',
       name: '输出上限账号',
       kind: 'anthropic',
@@ -1025,6 +1013,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-limit-a',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
+          // 旧数据：分组上的输出上限，服务端读时直接丢弃（MODEL-42）。
           modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
         },
         {
@@ -1033,7 +1022,6 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-limit-b',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
-          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
         },
         {
           id: 'g-limit-c',
@@ -1041,10 +1029,6 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-limit-c',
           models: ['claude-sonnet-5-5', 'claude-sonnet-4-5'],
           defaultModel: 'claude-sonnet-5-5',
-          modelCapabilities: {
-            'claude-sonnet-5-5': { maxOutputTokens: 128000 },
-            'claude-sonnet-4-5': { maxOutputTokens: 64000 },
-          },
         },
         {
           id: 'g-limit-reject',
@@ -1052,76 +1036,49 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           apiKey: 'reg-key-limit-reject',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
-          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
         },
         {
-          // MODEL-24：分组编辑里填上下文长度；没填时占位显示官方值（官方的 Anthropic 型号由快照给出）。
           id: 'g-context-a',
           name: '上下文编辑',
           apiKey: 'reg-key-context-a',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
-          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000 } },
         },
         {
-          // MODEL-25：模型菜单、会话信息与上下文占用的分母显示同一个分组设置值。
           id: 'g-context-b',
           name: '上下文展示',
           apiKey: 'reg-key-context-b',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
-          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000, contextWindow: 300000 } },
         },
         {
-          // MODEL-26：超过 200K 的模型可以选只用 200K。
+          // MODEL-26：超过 200K 的模型可以选 200K。
           id: 'g-context-long',
           name: '上下文 1M',
           apiKey: 'reg-key-context-long',
           models: ['claude-sonnet-5-5'],
           defaultModel: 'claude-sonnet-5-5',
-          modelCapabilities: { 'claude-sonnet-5-5': { maxOutputTokens: 128000, contextWindow: 1000000 } },
         },
         {
-          // MODEL-26：不超过 200K 的模型没有「只用 200K」的选择。
+          // MODEL-26：不超过 200K 的模型没有「200K」的选择。
           id: 'g-context-short',
           name: '上下文 200K',
           apiKey: 'reg-key-context-short',
           models: ['claude-sonnet-4-5'],
           defaultModel: 'claude-sonnet-4-5',
-          modelCapabilities: { 'claude-sonnet-4-5': { maxOutputTokens: 64000, contextWindow: 200000 } },
         },
         {
-          // MODEL-26：有分段价的模型在选择旁显示阈值（分段价由用例通过 /api/model-prices 写入）。
+          // MODEL-26：有分段价的模型在选择旁显示阈值（分段价由用例写进官方模型表）。
           id: 'g-context-threshold',
           name: '上下文分段价',
           apiKey: 'reg-key-context-threshold',
-          models: ['e2e-ctx-threshold-model'],
-          defaultModel: 'e2e-ctx-threshold-model',
-          modelCapabilities: { 'e2e-ctx-threshold-model': { maxOutputTokens: 64000, contextWindow: 1000000 } },
+          models: ['kimi-e2e-threshold'],
+          defaultModel: 'kimi-e2e-threshold',
         },
       ],
       createdAt: Date.now() - 26_800,
     },
   ]
-
-  // MODEL-17：官方模型表里没有的模型名（夹具造的 mock-* / route-* 等）在账号与分组上
-  // 显式写出输出上限，回归里的会话才能发送；已有的设置不动。
-  const FIXTURE_MAX_OUTPUT_TOKENS = 64_000
-  // MODEL-23：表外模型名显式给出上下文长度；官方模型表里的 Anthropic 型号用它自己的值。
-  const FIXTURE_CONTEXT_WINDOW = 200_000
-  const fillOutputLimits = (holder) => {
-    const capabilities = (holder.modelCapabilities ??= {})
-    for (const model of holder.models ?? []) {
-      if (!capabilities[model]) capabilities[model] = { maxOutputTokens: FIXTURE_MAX_OUTPUT_TOKENS }
-      if (!/^claude-/.test(model) && capabilities[model].contextWindow === undefined) {
-        capabilities[model].contextWindow = FIXTURE_CONTEXT_WINDOW
-      }
-    }
-  }
-  for (const profile of profiles) {
-    fillOutputLimits(profile)
-    for (const group of profile.groups ?? []) fillOutputLimits(group)
-  }
 
   const common = {
     cwd: repo,
@@ -1466,7 +1423,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
       model: 'claude-sonnet-5-5',
       updatedAt: Date.now() - 986,
     }),
-    // MODEL-26：超过 200K 与不超过 200K 的两个会话；模型菜单据此决定是否给「只用 200K」。
+    // MODEL-26：超过 200K 与不超过 200K 的两个会话；模型菜单据此决定是否给「200K」。
     mk('ctx-long', '上下文 1M 会话', [
       message('cl1', 'user', '看看这个模型的上下文长度'),
       message('cl2', 'assistant', '按 1M 显示。', { model: 'claude-sonnet-5-5' }),
@@ -1487,11 +1444,11 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     }),
     mk('ctx-threshold', '上下文分段价会话', [
       message('cth1', 'user', '看看这个模型的分段价'),
-      message('cth2', 'assistant', '按分段价显示。', { model: 'e2e-ctx-threshold-model' }),
+      message('cth2', 'assistant', '按分段价显示。', { model: 'kimi-e2e-threshold' }),
     ], {
       profileId: 'p-limit',
       groupId: 'g-context-threshold',
-      model: 'e2e-ctx-threshold-model',
+      model: 'kimi-e2e-threshold',
       updatedAt: Date.now() - 989,
     }),
     // 上下文 200K 的型号：Sonnet 4.5 的官方上下文长度不超过 200K，模型菜单不应出现上下文选择。

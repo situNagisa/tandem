@@ -183,6 +183,17 @@ async function rowOffset(page, id) {
   }, id)
 }
 
+/** 用例期间在「模型价格」页给模型手填输出上限（手填优先），结束后清空这一格。 */
+async function withCustomLimit(model, value, fn) {
+  const body = (v) => JSON.stringify({ model, cell: { field: 'maxOutputTokens' }, value: v })
+  await api(base, token, '/api/model-prices/custom/cell', { method: 'PUT', body: body(value) })
+  try {
+    return await fn()
+  } finally {
+    await api(base, token, '/api/model-prices/custom/cell', { method: 'PUT', body: body(null) }).catch(() => undefined)
+  }
+}
+
 export function register(checks, ctx) {
   const {
     desktop,
@@ -3529,6 +3540,7 @@ desktop('引用条目超过 4 条时限高在内部滚动，输入框与发送�
     })
 
 desktop('[CONV-20] 输出被上限截断时这一轮显示为出错：全思考/部分回答两种提示，不自动重试', async (page) => {
+      await withCustomLimit('claude-sonnet-5-5', 128000, async () => {
       // 约定（供实现者对照）：错误行是消息流末尾的 [role="status"]（内含 [data-tip="回合出错"]）。
       // 「本次输出全是思考、没有产生回答」的文案含上限值（128K / 128,000 / 128000）与「思考」，
       // 不含「一部分」；「回答只输出了一部分」的文案含「一部分」；两条文案不相同。
@@ -3578,9 +3590,12 @@ desktop('[CONV-20] 输出被上限截断时这一轮显示为出错：全思考/
       await box.fill('继续正常聊天')
       await box.press('Enter')
       await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+      })
+
     })
 
 desktop('[CONV-21] 被截断回复里的工具不执行，补「未执行」结果，后续消息正常处理', async (page) => {
+      await withCustomLimit('claude-sonnet-5-5', 128000, async () => {
       // 约定（供实现者对照）：[#truncate-tool] 的 tool_use 输入在 JSON 中途被截断且
       // stop_reason=max_tokens；该工具不执行（假上游想 touch 的标记文件不存在），工具结果文本
       // 含「未执行」，同时出现截断错误行。历史里 tool_use 有配对的 isError tool_result；
@@ -3641,12 +3656,15 @@ desktop('[CONV-21] 被截断回复里的工具不执行，补「未执行」结�
       await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
       assert.ok(provider.pairing.checks > checksBefore, '后续请求没有经过 tool_use/tool_result 配对校验')
       assert.equal(provider.pairing.errors, 0, '后续请求里的 tool_use/tool_result 配对不合法')
+      })
+
     })
 
 desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，并提示实际使用的值', async (page) => {
-      // 约定（供实现者对照）：[#reject-max-tokens] 在模型上限 128K 的会话里，第一次请求
+      await withCustomLimit('claude-sonnet-5-5', 128000, async () => {
+      // 约定（供实现者对照）：[#reject-max-tokens] 在手填上限 128000 的会话里，第一次请求
       // 128000 被假上游以 `max_tokens: 128000 > 64000` 拒绝；自动用 64000 重试一次成功，
-      // 会话里出现提示，写明实际使用的值（含 64000 / 64K / 64,000）。假上游只收到两次请求。
+      // 会话里出现提示，写明两个值并让用户去「模型价格」页调整；这个值不写进分组。假上游只收到两次请求。
       const created = await api(base, token, '/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -3676,16 +3694,20 @@ desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，�
       assert.equal(requests[0].max_tokens, 128000, '首次请求应使用模型输出上限')
       assert.equal(requests[1].max_tokens, 64000, '重试应使用上游给出的最大值')
 
-      // 纠正后的值写进该分组（重开分组编辑回显，且保存进了工作站的数据）。
-      const profiles = (await api(wsBase, token, '/api/workstation/profiles')).profiles
-      const group = profiles
-        .find((item) => item.id === 'p-limit')
-        ?.groups?.find((item) => item.id === 'g-limit-reject')
-      assert.equal(
-        group?.modelCapabilities?.['claude-sonnet-5-5']?.maxOutputTokens,
-        64000,
-        '纠正后的输出上限没有写进该分组',
+      // 会话提示：写明这次请求用的值与上游给出的值，去「模型价格」页调整。
+      const session = await api(base, token, `/api/sessions/${created.id}`)
+      const notices = session.messages.filter((message) => message.notice).map((message) => JSON.stringify(message.content)).join('\n')
+      assert.match(
+        notices,
+        /当前请求最大输出为：128000，上游最大输出值为：64000，请到.模型价格.页调整该值/,
+        `会话提示没有写明两个值与去向：${notices}`,
       )
+      await page.getByText(/请到.模型价格.页调整该值/).first().waitFor({ state: 'visible', timeout: 15_000 })
+
+      // 产品自己不记录这个值：不写进分组，分组编辑里也没有输出上限输入。
+      const profiles = (await api(wsBase, token, '/api/workstation/profiles')).profiles
+      const group = profiles.find((item) => item.id === 'p-limit')?.groups?.find((item) => item.id === 'g-limit-reject')
+      assert.equal(group?.modelCapabilities, undefined, `纠正后的输出上限被写进了分组：${JSON.stringify(group)}`)
       const dialog = await openSettings(page, '账号与模型', 'desktop')
       const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
       await accountRow.waitFor({ timeout: 10_000 })
@@ -3695,10 +3717,25 @@ desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，�
       await card.getByRole('button', { name: '编辑分组 上限拒绝', exact: true }).click()
       const editor = dialog.locator('[data-group-editor]').first()
       await editor.waitFor({ state: 'visible', timeout: 5_000 })
-      const limitInput = editor.locator('input[aria-label="claude-sonnet-5-5 的输出上限"]').first()
-      await limitInput.waitFor({ state: 'visible', timeout: 5_000 })
-      assert.equal(await limitInput.inputValue(), '64000', '重开分组编辑没有回显纠正后的输出上限')
+      assert.equal(
+        await editor.locator('input[aria-label$=" 的输出上限"]').count(),
+        0,
+        '分组编辑里仍有输出上限输入',
+      )
+      await editor.getByRole('button', { name: '取消', exact: true }).click()
+      await editor.waitFor({ state: 'hidden', timeout: 5_000 })
       await closeSettings(page)
+
+      // 下一轮仍按「模型价格」页上的值（手填 128000）发送，没有被上游给的值改掉。
+      await box.fill('上游拒绝之后再发一条')
+      await box.press('Enter')
+      await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+      const later = provider.anthropicRequests
+        .slice(before)
+        .filter((body) => !isTitleRequest(body) && lastAnthropicUserText(body).includes('上游拒绝之后再发一条'))
+      assert.equal(later.length, 1, '后续这一轮应只发一次请求')
+      assert.equal(later[0].max_tokens, 128000, '后续请求没有使用价格页上的输出上限')
+      })
     })
 
 desktop('思考签名经工作站代理与真实工具循环原样保存并带回上游', async (page) => {
