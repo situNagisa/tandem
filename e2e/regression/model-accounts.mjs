@@ -47,9 +47,12 @@ const { MODEL_PRICE_TABLE_VERSION } = await import(
   pathToFileURL(path.join(ROOT, 'packages/protocol/dist/model-prices.js')).href
 )
 
+/** 写测试自己的型号进官方模型表用的厂商：内置快照里它没有档位与分段价，回环 JSON 定价页能原样写回。 */
+const FIXTURE_VENDOR = 'kimi'
+
 export const feature = 'model-accounts'
 // 拆分前的全局用例序号：入口据此排序，保证全量执行顺序与拆分前完全一致。
-export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 260.5, 280, 281, 282, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329]
+export const order = [21, 22, 23, 34, 35, 37, 80, 81, 82, 83, 91, 114, 115, 220, 220.5, 221, 222, 223, 224, 225, 226, 227, 228, 236, 239, 241, 250, 251, 252, 260, 323, 324, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 343, 344, 345]
 
 /** 打开设置里的「模型价格」页：导航分组可折叠，先全部展开，再按页面名点开。 */
 async function openModelPrices(page) {
@@ -75,21 +78,6 @@ async function openModelPrices(page) {
   return dialog
 }
 
-/** 找到包含某段文字的模型行，返回整行文字（向上找同时含金额与「输入/输出」的容器）。 */
-async function modelRowText(scope, pattern) {
-  const label = scope.getByText(pattern).first()
-  if ((await label.count()) === 0) return ''
-  return label.evaluate((el) => {
-    let node = el
-    for (let depth = 0; depth < 5 && node.parentElement; depth += 1) {
-      node = node.parentElement
-      const text = node.innerText ?? ''
-      if (/\$|未知单价/.test(text) && /输入|输出/.test(text)) return text
-    }
-    return node.innerText ?? ''
-  })
-}
-
 /** 用量明细里按模型拆行：模型名（data-tip 是原始模型 id）到下一次出现金额/次数的容器。 */
 async function usageRows(card) {
   return card.evaluate((root) =>
@@ -102,17 +90,6 @@ async function usageRows(card) {
       }
     }),
   )
-}
-
-/** 打开分组编辑（分组行铅笔），返回编辑界面与「{模型} 的输出上限」输入框。 */
-async function openGroupLimitEditor(page, dialog, groupId, groupName) {
-  const card = dialog.locator(`[data-group-card="${groupId}"]`)
-  await card.waitFor({ timeout: 10_000 })
-  await card.getByRole('button', { name: `编辑分组 ${groupName}`, exact: true }).click()
-  const editor = dialog.locator('[data-group-editor]').first()
-  await editor.waitFor({ state: 'visible', timeout: 5_000 })
-  const input = (model) => editor.locator(`input[aria-label="${model} 的输出上限"]`).first()
-  return { editor, input, card }
 }
 
 export function register(checks, ctx) {
@@ -164,6 +141,163 @@ export function register(checks, ctx) {
     seeded,
     host,
   } = ctx
+
+  // ---------- 「模型价格」页：测试自己的官方表条目、手填格子与界面定位 ----------
+
+  const priceApi = (pathname, init) => api(base, token, `/api/model-prices${pathname}`, init)
+  const vendorApi = (id, suffix = '', init) =>
+    api(base, token, `/api/model-prices/vendors/${encodeURIComponent(id)}${suffix}`, init)
+  /** 手填 / 清空一个格子（清空传 null）。 */
+  const setCell = (model, cell, value) =>
+    priceApi('/custom/cell', { method: 'PUT', body: JSON.stringify({ model, cell, value }) })
+  const customFor = async (model) => (await priceApi('')).custom?.models?.[model]
+
+  /** 回环定价页：/pricing 是 JSON 规则读的 models，/efforts 是思考档位规则读的正文。 */
+  const serveFixturePages = async ({ models, effortsText }) => {
+    const server = http.createServer((req, res) => {
+      if (req.url.startsWith('/efforts')) {
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end(effortsText ?? '')
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ models }))
+    })
+    const port = await listen(server)
+    const origin = `http://127.0.0.1:${port}`
+    return { url: `${origin}/pricing`, effortsUrl: `${origin}/efforts`, close: () => server.close() }
+  }
+
+  const pointVendorAt = (id, url, rules) =>
+    vendorApi(id, '', {
+      method: 'PUT',
+      body: JSON.stringify({ source: url, rules: rules ?? [{ type: 'json', url, path: 'models' }] }),
+    })
+  const refreshVendor = async (id) => (await vendorApi(id, '/refresh', { method: 'POST', body: '{}' })).preview
+  const applyPreview = (id, previewId, choices = []) =>
+    vendorApi(id, '/apply', { method: 'POST', body: JSON.stringify({ previewId, choices }) })
+
+  /** 把厂商的来源指向回环定价页并刷新，返回预览（不写入）。 */
+  const previewWith = async (vendorId, { models, efforts, effortsText }) => {
+    const pages = await serveFixturePages({ models, effortsText })
+    try {
+      const rules = [{ type: 'json', url: pages.url, path: 'models' }]
+      if (efforts) rules.push({ type: 'efforts', url: pages.effortsUrl, items: efforts })
+      await pointVendorAt(vendorId, pages.url, rules)
+      return await refreshVendor(vendorId)
+    } finally {
+      pages.close()
+    }
+  }
+
+  const fixtureVendor = async () => {
+    const table = await priceApi('')
+    const vendor = table.vendors.find((item) => item.id === FIXTURE_VENDOR) ?? table.vendors[0]
+    assert.ok(vendor, '官方模型表里没有厂商')
+    return vendor
+  }
+
+  /** 恢复厂商：先清掉这一页的手填内容（否则恢复写入时会被当成冲突），再按原型号写回，最后还原来源与规则。 */
+  const restoreVendor = async (vendor) => {
+    await priceApi(`/custom/vendors/${encodeURIComponent(vendor.id)}`, { method: 'DELETE' }).catch(() => undefined)
+    const preview = await previewWith(vendor.id, { models: vendor.models })
+    await applyPreview(vendor.id, preview.previewId, [])
+    await vendorApi(vendor.id, '', {
+      method: 'PUT',
+      body: JSON.stringify({ source: vendor.source, rules: vendor.rules ?? [] }),
+    }).catch(() => undefined)
+  }
+
+  /** 把测试型号写进官方模型表（保留该厂商原有型号），跑完恢复。 */
+  const withOfficialModels = async (models, fn, options = {}) => {
+    const vendor = await fixtureVendor()
+    const preview = await previewWith(vendor.id, { models: [...vendor.models, ...models], ...options })
+    await applyPreview(vendor.id, preview.previewId, [])
+    try {
+      return await fn(vendor)
+    } finally {
+      await restoreVendor(vendor).catch(() => undefined)
+    }
+  }
+
+  const openPrices = async (page) => {
+    const dialog = await openModelPrices(page)
+    const content = dialog.locator('[data-settings-page-content]').first()
+    await content.waitFor({ state: 'visible', timeout: 10_000 })
+    return { dialog, content }
+  }
+  const showVendor = async (content, vendor) => {
+    const section = content.locator(`[data-price-vendor="${vendor.id}"]`).first()
+    if (!(await section.isVisible().catch(() => false))) {
+      await content.locator('[data-price-vendor-tabs]').getByText(vendor.label, { exact: true }).first().click()
+    }
+    await section.waitFor({ state: 'visible', timeout: 10_000 })
+    return section
+  }
+  const vendorOf = async (model) => {
+    const table = await priceApi('')
+    const vendor = table.vendors.find((item) => item.models.some((entry) => entry.model === model))
+    assert.ok(vendor, `官方模型表里没有 ${model}`)
+    return vendor
+  }
+  const modelRow = async (content, model) => {
+    const section = await showVendor(content, await vendorOf(model))
+    const row = section.locator('tr').filter({ hasText: model }).first()
+    await row.waitFor({ timeout: 10_000 })
+    return row
+  }
+  /** 某个型号占的全部行：模型名单元格跨几行，这个型号就占几行。 */
+  const modelRows = async (content, model) => {
+    const section = await showVendor(content, await vendorOf(model))
+    const count = await section.locator('tr').evaluateAll((rows, name) => {
+      const start = rows.findIndex((row) => (row.textContent ?? '').includes(name))
+      if (start < 0) return 0
+      const span = Number(rows[start].querySelector('td')?.getAttribute('rowspan') ?? 1)
+      let marked = 0
+      for (const row of rows.slice(start, start + span)) {
+        row.setAttribute('data-e2e-model', name)
+        marked += 1
+      }
+      return marked
+    }, model)
+    assert.ok(count > 0, `「模型价格」里没有 ${model} 这一行`)
+    return section.locator(`tr[data-e2e-model="${model}"]`)
+  }
+  const priceCell = (scope, field, tier) =>
+    scope
+      .locator(`td[data-price-cell="${field}"]${tier ? `[data-price-tier="${tier}"]` : ':not([data-price-tier])'}`)
+      .first()
+  const customMark = (scope) => scope.locator('span[data-price-custom="true"]')
+  /** 点开一个数值格：进入编辑后输入框在格子里；提交空内容即清空手填。 */
+  const editCell = async (cell, value) => {
+    await cell.click()
+    const input = cell.locator('input').first()
+    await input.waitFor({ state: 'visible', timeout: 5_000 })
+    await input.fill(value)
+    await input.press('Enter')
+    await input.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {})
+  }
+  const lastMenu = (page) => page.locator('[role="menu"]').last()
+  const menuOptionNames = (page) => lastMenu(page).locator('[role="menuitem"], [role="menuitemradio"]').allInnerTexts()
+  const menuOption = (page, name) =>
+    lastMenu(page)
+      .locator('[role="menuitem"], [role="menuitemradio"]')
+      .filter({ hasText: new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) })
+      .first()
+  /** 悬停提示的文字：标准 tooltip 或 title / data-tip / aria-label。 */
+  const hintText = async (page, locator) => {
+    await locator.hover()
+    await page.waitForTimeout(300)
+    const tip = page.locator('#tandem-tooltip[data-open]')
+    const open = (await tip.count()) ? await tip.first().innerText() : ''
+    const attrs = await locator.evaluate((el) =>
+      [el, el.parentElement, el.closest('td')]
+        .filter(Boolean)
+        .map((node) => ['title', 'data-tip', 'aria-label'].map((name) => node.getAttribute(name) ?? '').join(' '))
+        .join(' '),
+    )
+    return `${open}\n${attrs}`
+  }
 
 desktop('配额将尽时交接卡可切换备用分组', async (page) => {
       await openSession(page, 'quota')
@@ -326,7 +460,8 @@ desktop('模型菜单级联（账号 → 分组 → 模型）逐级飞出且不�
       assert.equal(stored.groupId, 'g2', '会话分组未落库')
     })
 
-desktop('思考强度档位来自模型能力，名称用厂商叫法（#7-05）', async (page) => {
+desktop('思考强度档位来自模型价格页选中的预设，名称用厂商叫法（#7-05）', async (page) => {
+      // 档位来自「模型价格」页里选中的预设（升级时按旧规则选好）：o3 → openai-reasoning。
       await openSession(page, 'priced')
       await waitModelReady(page)
       await page.locator('button[aria-label^="选择模型"]').first().click()
@@ -344,7 +479,8 @@ desktop('思考强度档位来自模型能力，名称用厂商叫法（#7-05）
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
 
-      // 反馈2121#01：Anthropic adaptive 型号按官方 effort 表，不再显示 2K/8K/16K/32K 预算标签。
+      // 升级时按旧规则给官方模型表里的型号一次性选好了预设：Sonnet 5.5 用 anthropic-adaptive
+      // （档位按预设，没有 token 预算标签）。
       await openSession(page, 'claude-effort')
       await waitModelReady(page)
       await page.locator('button[aria-label^="选择模型"]').first().click()
@@ -396,7 +532,7 @@ desktop('旧上下文快照的分母按当前型号与上下文选择实时计�
       await card.waitFor({ state: 'visible', timeout: 15_000 })
       assert.match(await card.innerText(), /61k \/ 1\.00m/, '旧快照初次打开的分母不是 1M')
 
-      // 选「只用 200K」后分母变 200k。
+      // 选「200K」后分母变 200k。
       const switchContext = async (label) => {
         await page.locator('button[aria-label^="选择模型"]').first().click()
         const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
@@ -408,12 +544,12 @@ desktop('旧上下文快照的分母按当前型号与上下文选择实时计�
         await submenu.getByRole('menuitemradio', { name: label }).click()
         await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
       }
-      await switchContext('只用 200K')
-      assert.match(await card.innerText(), /61k \/ 200k/, '选只用 200K 后分母没有变化')
+      await switchContext('200K')
+      assert.match(await card.innerText(), /61k \/ 200k/, '选 200K 后分母没有变化')
       assert.equal(
         (await api(base, token, '/api/sessions/claude-legacy')).context?.contextWindow,
         200_000,
-        '选只用 200K 后快照分母没有落成 200K',
+        '选 200K 后快照分母没有落成 200K',
       )
 
       // 再选「跟随模型」分母回到 1M，刷新页面后保持。
@@ -429,30 +565,55 @@ desktop('旧上下文快照的分母按当前型号与上下文选择实时计�
       assert.match(await reloaded.innerText(), /61k \/ 1\.00m/, '刷新后上下文卡分母不是 1M')
     })
 
-desktop('模型菜单：单价未设置时可跳到该账号的单价覆盖', async (page) => {
-      // 用未被其它用例改过模型的会话，保证看到内置表里没有的 mock-1。
-      await openSession(page, 'nockpt')
-      await waitModelReady(page)
-      // 最近使用记录会让菜单主体改列别的分组模型（决策 menu-recent-models），
-      // 清掉才会回退到当前分组的 mock-1。
-      await page.evaluate(() => localStorage.removeItem('tandem.recentModels.v1'))
-      const modelButton = page.locator('button[aria-label^="选择模型"]').first()
-      await modelButton.click()
-      const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
-      await menu.waitFor()
-      // 反馈 #15：设置单价只在行尾悬停时出现，模型行保持单行。
-      const row = menu.locator('[role="menuitem"]').filter({ hasText: 'mock-1' }).first()
-      await row.hover()
-      const setup = row.getByRole('button', { name: /设置单价/ }).first()
-      await setup.waitFor({ timeout: 10_000 })
-      assert.equal(await menu.getByText('单价未知', { exact: false }).count(), 0, '仍在显示「单价未知」')
-      await setup.click()
-      await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      const dialog = page.getByRole('dialog', { name: '设置' })
-      await dialog.waitFor({ state: 'visible', timeout: 10_000 })
-      const prices = dialog.locator('[data-setting-id="profiles.prices"]')
-      await prices.waitFor({ state: 'visible', timeout: 10_000 })
-      assert.ok(await dialog.getByText('自定义单价').first().isVisible(), '没有定位到单价覆盖区')
+desktop('模型菜单：单价未知的模型给出到「模型价格」页的入口', async (page) => {
+      // 表外型号哪里都没有单价：行尾的入口跳到「模型价格」页（不再去分组的自定义单价）。
+      const profile = await api(wsBase, token, '/api/workstation/profiles', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: '单价未知菜单账号',
+          kind: 'openai-compatible',
+          baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+          apiKey: 'reg-key-price-unknown-menu',
+          models: ['e2e-price-unknown-menu'],
+          defaultModel: 'e2e-price-unknown-menu',
+        }),
+      })
+      try {
+        const session = await api(base, token, '/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify({
+            cwd: repo,
+            profileId: profile.id,
+            model: 'e2e-price-unknown-menu',
+            title: '单价未知菜单',
+          }),
+        })
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await gotoSession(page, session.id)
+        await waitModelReady(page)
+        // 最近使用记录会让菜单主体改列别的分组模型（决策 menu-recent-models），清掉才回退到当前分组的模型。
+        await page.evaluate(() => localStorage.removeItem('tandem.recentModels.v1'))
+        await page.locator('button[aria-label^="选择模型"]').first().click()
+        const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+        await menu.waitFor()
+        const row = menu.locator('[role="menuitem"]').filter({ hasText: 'e2e-price-unknown-menu' }).first()
+        await row.waitFor({ timeout: 10_000 })
+        await row.hover()
+        const setup = row.getByRole('button').first()
+        await setup.waitFor({ timeout: 10_000 })
+        await setup.click()
+        await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+        const dialog = page.getByRole('dialog', { name: '设置' })
+        await dialog.waitFor({ state: 'visible', timeout: 10_000 })
+        await dialog
+          .locator('[data-price-vendor], [data-price-vendor-tabs]')
+          .first()
+          .waitFor({ state: 'visible', timeout: 10_000 })
+        assert.equal(await dialog.getByText('自定义单价').count(), 0, '仍跳到分组的自定义单价')
+        await closeSettings(page)
+      } finally {
+        await api(wsBase, token, `/api/workstation/profiles/${profile.id}`, { method: 'DELETE' }).catch(() => undefined)
+      }
     })
 
 desktop('模型菜单：内置价格表命中时显示「参考价」（R08）', async (page) => {
@@ -513,11 +674,8 @@ desktop('分组倍率在模型菜单注明、不展示乘出来的单价（MODEL
               name: '低价渠道',
               apiKey: 'reg-key-multiplier-group',
               models: ['gpt-4o-mini'],
-              defaultModel: 'gpt-4o-mini',
-              multiplier: 0.8,
-              // 表外模型名：官方模型表里没有它的最大输出与上下文长度，分组上显式写出。
-              modelCapabilities: { 'gpt-4o-mini': { maxOutputTokens: 64000, contextWindow: 200_000 } },
-            },
+              defaultModel: 'gpt-4o-mini',          multiplier: 0.8,
+},
           ],
         }),
       })
@@ -675,18 +833,6 @@ desktop('账号编辑：Key 掩码不回传、拉取模型只选最新、无原�
         list: document.querySelectorAll('input[list]').length,
       }))
       assert.deepEqual(native, { select: 0, datalist: 0, list: 0 }, `仍有浏览器自带下拉：${JSON.stringify(native)}`)
-      // 单价模型输入是可输入的候选列表（ui/Combobox）：自定义单价在分组里设置。
-      await dialog.getByRole('button', { name: /编辑 多代模型账号/ }).first().click()
-      await page.waitForTimeout(300)
-      await page.getByRole('button', { name: /编辑分组 aws/ }).first().click()
-      await page.waitForTimeout(400)
-      const priceInput = page.getByRole('combobox', { name: '自定义单价模型' })
-      await priceInput.focus()
-      await page.waitForTimeout(400)
-      assert.equal(await priceInput.getAttribute('aria-expanded'), 'true', '单价候选列表没有打开')
-      assert.ok((await page.getByRole('menuitem').count()) > 0, '单价候选列表为空')
-      await page.screenshot({ path: path.join(shots, 'fb10-after/06.png') })
-      await page.keyboard.press('Escape')
       await closeSettings(page)
     })
 
@@ -803,345 +949,240 @@ desktop('[MODEL-21] 数据文件被重建时，「模型价格」页顶部显示
     })
 
 desktop('[MODEL-5] 设置「模型价格」按厂商列出官方单价、来源链接与更新时间', async (page) => {
-      // 用测试自己写入的模型断言「最大输出」列：一个有官方值、一个官方没有公布。
-      const table = await api(base, token, '/api/model-prices')
-      assert.equal(table.defaultMaxOutputTokens, 1048576, '价格表接口没有下发全局默认输出上限 1,048,576')
-      const targetVendor = table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
-      await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-        method: 'POST',
-        body: JSON.stringify({
-          models: [
-            ...targetVendor.models,
-            {
-              model: 'e2e-max-output-model',
-              input: 9,
-              output: 9,
-              cacheWrite5m: 1,
-              cacheRead: 0.5,
-              maxOutputTokens: 131072,
-            },
-            { model: 'e2e-no-max-output-model', input: 8, output: 8 },
-          ],
-        }),
-      })
-      const dialog = await openModelPrices(page)
-      const content = dialog.locator('[data-settings-page-content]').first()
-      await content.waitFor({ state: 'visible', timeout: 10_000 })
+  // 用测试自己写进官方模型表的型号断言各列：一个官方值齐全，一个官方没有公布最大输出与上下文长度。
+  await withOfficialModels(
+    [
+      { model: 'kimi-e2e-full', input: 9, output: 9, cacheWrite5m: 1, cacheRead: 0.5, maxOutputTokens: 131072, contextWindow: 1000000 },
+      { model: 'kimi-e2e-nomax', input: 8, output: 8 },
+    ],
+    async (vendor) => {
+      const { content } = await openPrices(page)
       const text = await content.innerText()
-      for (const vendor of table.vendors.map((item) => item.label)) {
-        assert.ok(text.includes(vendor), `「模型价格」没有按厂商分组列出 ${vendor}：${text.slice(0, 400)}`)
+      const table = await priceApi('')
+      for (const item of table.vendors) {
+        assert.ok(text.includes(item.label), `「模型价格」没有按厂商分组列出 ${item.label}：${text.slice(0, 400)}`)
       }
-      for (const header of ['输入', '输出', '缓存写', '缓存读', '最大输出']) {
+      for (const header of ['输入', '输出', '缓存写', '缓存读', '最大输出', '上下文长度', '思考档位']) {
         assert.ok(text.includes(header), `「模型价格」没有列出「${header}」列：${text.slice(0, 400)}`)
       }
 
-      // 测试写入的模型能看到四种官方单价（输入 $9 / 输出 $9 / 缓存写 $1 / 缓存读 $0.5）。
-      const pricedRow = await modelRowText(content, /e2e-max-output-model/)
-      assert.ok(pricedRow, '「模型价格」里没有 e2e-max-output-model 这一行')
-      assert.doesNotMatch(pricedRow, /e2e-no-max-output-model/, `定位到的不是单个模型行：${pricedRow}`)
-      assert.match(pricedRow, /\$9(?:\.0+)?(?![\d.])/, `输入/输出单价没有显示：${pricedRow}`)
-      assert.match(pricedRow, /\$1(?![\d.])/, `缓存写单价没有显示：${pricedRow}`)
-      assert.match(pricedRow, /\$0\.5(?![\d])/, `缓存读单价没有显示：${pricedRow}`)
-
-      // 有官方最大输出的模型显示数值、格子不标默认值；官方没有公布的显示全局默认值 1.05m
-      // 并标明是默认值（该格带 data-max-output-default="true"）。
-      const rowOf = async (model) => {
-        const row = content.locator('tr').filter({ hasText: model }).first()
-        await row.waitFor({ timeout: 10_000 })
-        return row
-      }
-      // 「最大输出」的列号按表头文字定位，不依赖固定列序（表格在「模型」之后新增了「思考档位」等列）。
-      const maxOutputColumn = (row) =>
-        row.evaluate((tr) => {
-          const owner = tr.closest('table')
-          if (!owner) return -1
-          return [...owner.querySelectorAll('thead th')].findIndex((th) =>
-            (th.textContent ?? '').includes('最大输出'),
-          )
-        })
-      const officialRow = await rowOf('e2e-max-output-model')
-      const officialIndex = await maxOutputColumn(officialRow)
-      assert.ok(officialIndex >= 0, '「模型价格」表头里没有「最大输出」列')
-      const officialMaxCell = officialRow.locator('td').nth(officialIndex)
+      const row = await modelRow(content, 'kimi-e2e-full')
+      assert.match(await priceCell(row, 'input').innerText(), /\$9(?:\.0+)?(?![\d.])/, '输入单价没有显示')
+      assert.match(await priceCell(row, 'output').innerText(), /\$9(?:\.0+)?(?![\d.])/, '输出单价没有显示')
+      assert.match(await priceCell(row, 'cacheWrite5m').innerText(), /\$1(?![\d.])/, '缓存写单价没有显示')
+      assert.match(await priceCell(row, 'cacheRead').innerText(), /\$0\.5(?![\d])/, '缓存读单价没有显示')
       assert.match(
-        await officialMaxCell.innerText(),
+        await priceCell(row, 'maxOutputTokens').innerText(),
         /131[,\s]*072|131\s*K/i,
-        `有官方最大输出的模型没有显示数值：${await officialMaxCell.innerText()}`,
+        '有官方最大输出的模型没有显示数值',
       )
-      assert.equal(
-        await officialMaxCell.getAttribute('data-max-output-default'),
-        null,
-        '有官方最大输出的格子不应标成默认值',
-      )
+      assert.equal(await customMark(row).count(), 0, '没有手填的格子不应标「自定义」')
+      assert.equal(await row.getByText('默认').count(), 0, '最大输出仍显示「默认」标记')
 
-      const defaultRow = await rowOf('e2e-no-max-output-model')
-      assert.ok(defaultRow, '「模型价格」里没有 e2e-no-max-output-model 这一行')
-      const defaultIndex = await maxOutputColumn(defaultRow)
-      assert.ok(defaultIndex >= 0, '「模型价格」表头里没有「最大输出」列')
-      const defaultMaxCell = defaultRow.locator('td').nth(defaultIndex)
-      const defaultMaxText = await defaultMaxCell.innerText()
-      assert.match(defaultMaxText, /1\.05\s*m/i, `官方没有最大输出的格子没有显示全局默认值 1.05m：${defaultMaxText}`)
-      assert.match(defaultMaxText, /默认/, `官方没有最大输出的格子没有标明是默认值：${defaultMaxText}`)
-      assert.equal(
-        await defaultMaxCell.getAttribute('data-max-output-default'),
-        'true',
-        '官方没有最大输出的格子没有带 data-max-output-default="true"',
-      )
+      // 官方没有公布的格子显示「—」，没有全局默认值。
+      const sparse = await modelRow(content, 'kimi-e2e-nomax')
+      assert.match(await priceCell(sparse, 'maxOutputTokens').innerText(), /—/, '官方没有最大输出的格子没有显示「—」')
+      assert.match(await priceCell(sparse, 'contextWindow').innerText(), /—/, '官方没有上下文长度的格子没有显示「—」')
+      assert.equal(await sparse.locator('[data-max-output-default]').count(), 0, '仍带 data-max-output-default')
 
       // 来源链接与更新时间必须看得见、可核对。
       const links = await content.locator('a[href]').evaluateAll((nodes) =>
         nodes.map((node) => node.getAttribute('href') ?? ''),
       )
-      const sourceHost = new URL(targetVendor.source).host
+      const sourceHost = new URL(vendor.source).host
       assert.ok(
         links.some((href) => href.includes(sourceHost)),
         `「模型价格」没有厂商官方来源链接（${sourceHost}）：${JSON.stringify(links.slice(0, 10))}`,
       )
       assert.match(text, /\d{4}[-/年]\s*\d{1,2}[-/月]\s*\d{1,2}/, '「模型价格」没有显示更新时间')
       await closeSettings(page)
-    })
+    },
+  )
+})
 
 desktop('[MODEL-6] 定价页地址与解析规则可编辑；刷新先预览差异、确认后写入；失败保留旧价', async (page) => {
-      // 解析规则是 JSON 数组（每条写明 url 与取哪些字段）；JSON 页面里的 `models` 数组每项
-      // { id, input, output, cacheWrite, cacheRead, maxOutputTokens }。刷新用的服务都在回环
-      // 随机端口，不访问公网。
-      const good = http.createServer((req, res) => {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(
-          JSON.stringify({
-            source: `http://127.0.0.1:${req.socket.localPort}/pricing`,
-            updatedAt: '2026-11-18T00:00:00.000Z',
-            models: [
-              { model: 'claude-opus-5-5', input: 4.37, output: 21.9, cacheWrite5m: 5.43, cacheRead: 0.237, maxOutputTokens: 64000 },
-              { model: 'claude-haiku-test', input: 1.07, output: 2.13, cacheWrite5m: 0.57, cacheRead: 0.11, maxOutputTokens: 32000 },
-            ],
-          }),
-        )
-      })
-      const bad = http.createServer((req, res) => {
-        res.writeHead(500, { 'content-type': 'text/plain' })
-        res.end('pricing unavailable')
-      })
-      const goodPort = await listen(good)
-      const badPort = await listen(bad)
-      try {
-        const dialog = await openModelPrices(page)
-        const content = dialog.locator('[data-settings-page-content]').first()
-        await content.waitFor({ state: 'visible', timeout: 10_000 })
+  // 解析规则是 JSON 数组（每条写明 url 与取哪些字段）；JSON 页面里的 `models` 数组每项
+  // { model, input, output, cacheWrite5m, cacheRead, maxOutputTokens }。刷新用的服务都在回环
+  // 随机端口，不访问公网。
+  const good = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        source: `http://127.0.0.1:${req.socket.localPort}/pricing`,
+        updatedAt: '2026-11-18T00:00:00.000Z',
+        models: [
+          { model: 'kimi-e2e-refresh', input: 4.37, output: 21.9, cacheWrite5m: 5.43, cacheRead: 0.237, maxOutputTokens: 64000 },
+          { model: 'kimi-e2e-refresh-small', input: 1.07, output: 2.13, cacheWrite5m: 0.57, cacheRead: 0.11, maxOutputTokens: 32000 },
+        ],
+      }),
+    )
+  })
+  const bad = http.createServer((req, res) => {
+    res.writeHead(500, { 'content-type': 'text/plain' })
+    res.end('pricing unavailable')
+  })
+  const goodPort = await listen(good)
+  const badPort = await listen(bad)
+  const vendor = await fixtureVendor()
+  try {
+    const { dialog, content } = await openPrices(page)
+    const section = await showVendor(content, vendor)
+    const field = (label, fallback) => section.getByLabel(label).or(section.locator(fallback)).first()
+    const setSource = async (url) => {
+      const edit = section.getByRole('button', { name: /配置|编辑|获取方式|定价页|来源/ }).first()
+      if (await edit.count()) await edit.click()
+      await page.waitForTimeout(200)
+      const urlInput = field(
+        /定价页地址|价格页地址|来源地址/,
+        'input[placeholder*="定价页"], input[placeholder*="地址"], input[placeholder*="URL"]',
+      )
+      await urlInput.waitFor({ timeout: 10_000 })
+      await urlInput.fill(url)
+      const rule = field(/解析规则|解析方式/, 'textarea[placeholder*="解析"], input[placeholder*="解析"]')
+      await rule.waitFor({ timeout: 10_000 })
+      await rule.fill(JSON.stringify([{ type: 'json', url, path: 'models' }]))
+      const save = section.getByRole('button', { name: /保存|应用/ }).first()
+      if (await save.count()) await save.click()
+      await page.waitForTimeout(300)
+      // 重开编辑：规则编辑框里是 JSON 数组。
+      const reopen = section.getByRole('button', { name: /配置|编辑|获取方式|定价页|来源/ }).first()
+      if (await reopen.count()) await reopen.click()
+      await page.waitForTimeout(200)
+      const savedRule = field(/解析规则|解析方式/, 'textarea[placeholder*="解析"], input[placeholder*="解析"]')
+      await savedRule.waitFor({ timeout: 10_000 })
+      const raw = await savedRule.inputValue()
+      assert.ok(Array.isArray(JSON.parse(raw)), `规则编辑框里不是 JSON 数组：${raw}`)
+    }
 
-        const vendorSection = async () => {
-          const section = content
-            .locator('[data-price-vendor], section, details, tr')
-            .filter({ hasText: 'Anthropic' })
-            .first()
-          return (await section.count()) ? section : content
-        }
-        const openVendorEditor = async () => {
-          const section = await vendorSection()
-          const edit = section
-            .getByRole('button', { name: /配置|编辑|获取方式|定价页|来源/ })
-            .first()
-          if (await edit.count()) await edit.click()
-          else await section.getByText('Anthropic', { exact: true }).first().click()
-          await page.waitForTimeout(200)
-          return section
-        }
-        const field = (section, label, fallback) =>
-          section.getByLabel(label).or(section.locator(fallback)).first()
-        const setSource = async (url) => {
-          const section = await openVendorEditor()
-          const urlInput = field(
-            section,
-            /定价页地址|价格页地址|来源地址/,
-            'input[placeholder*="定价页"], input[placeholder*="地址"], input[placeholder*="URL"]',
-          )
-          await urlInput.waitFor({ timeout: 10_000 })
-          await urlInput.fill(url)
-          const rule = field(section, /解析规则|解析方式/, 'textarea[placeholder*="解析"], input[placeholder*="解析"]')
-          await rule.waitFor({ timeout: 10_000 })
-          const rules = [{ type: 'json', url, path: 'models' }]
-          await rule.fill(JSON.stringify(rules))
-          const save = section.getByRole('button', { name: /保存|应用/ }).first()
-          if (await save.count()) await save.click()
-          await page.waitForTimeout(300)
-          // 重开编辑：规则编辑框里是 JSON 数组。
-          await openVendorEditor()
-          const savedRule = field(section, /解析规则|解析方式/, 'textarea[placeholder*="解析"], input[placeholder*="解析"]')
-          await savedRule.waitFor({ timeout: 10_000 })
-          const raw = await savedRule.inputValue()
-          assert.ok(Array.isArray(JSON.parse(raw)), `规则编辑框里不是 JSON 数组：${raw}`)
-        }
+    // 改定价页地址与解析规则，刷新后先看到差异预览，确认前表格不变。
+    await setSource(`http://127.0.0.1:${goodPort}/pricing`)
+    await section.getByRole('button', { name: /刷新/ }).first().click()
+    const preview = page
+      .locator('[role="dialog"]:not([aria-label="设置"])')
+      .filter({ hasText: /差异|预览|变更|待确认/ })
+      .last()
+    await preview.waitFor({ state: 'visible', timeout: 10_000 })
+    const previewText = await preview.innerText()
+    assert.match(previewText, /kimi-e2e-refresh/, `差异预览没有列出变更模型：${previewText}`)
+    assert.match(previewText, /4\.37|21\.9|0\.237/, `差异预览没有列出新单价：${previewText}`)
+    assert.match(previewText, /64\s*,?\s*000|64\s*K|32000|32\s*K/i, `差异预览没有列出最大输出的差异：${previewText}`)
+    assert.equal(await preview.locator('[data-price-conflict]').count(), 0, '没有手填值时不应有冲突')
+    assert.doesNotMatch(await content.innerText(), /kimi-e2e-refresh/, '差异预览阶段已经把新价格写进表格')
+    const apply = preview.locator('[data-price-apply]').first()
+    assert.equal(await apply.count(), 1, '差异预览没有「写入」按钮')
+    await apply.click()
+    await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    await page.waitForTimeout(400)
+    let tableText = await content.innerText()
+    assert.match(tableText, /kimi-e2e-refresh/, '确认后表格没有写入新模型')
+    assert.match(tableText, /4\.37/, '确认后表格没有写入新单价')
 
-        // 改定价页地址与解析规则，刷新后先看到差异预览，确认前表格不变。
-        await setSource(`http://127.0.0.1:${goodPort}/pricing`)
-        let section = await vendorSection()
-        const refreshButton = async (scope) => {
-          const scoped = scope.getByRole('button', { name: /刷新/ }).first()
-          return (await scoped.count()) ? scoped : content.getByRole('button', { name: /刷新/ }).first()
-        }
-        await (await refreshButton(section)).click()
+    // 模拟刷新失败：如实显示原因，旧价格保留。
+    await setSource(`http://127.0.0.1:${badPort}/pricing`)
+    const errorPattern = /刷新失败|请求失败|无法|不可达|超时|500/
+    assert.equal(await dialog.getByText(errorPattern).count(), 0, '刷新失败前页面已经显示错误提示')
+    await section.getByRole('button', { name: /刷新/ }).first().click()
+    await dialog.getByText(errorPattern).first().waitFor({ timeout: 10_000 })
+    assert.match(await content.innerText(), errorPattern, '刷新失败没有显示原因')
+    tableText = await content.innerText()
+    assert.match(tableText, /4\.37/, '刷新失败后旧价格被清掉')
+    assert.match(tableText, /kimi-e2e-refresh/, '刷新失败后旧模型行被清掉')
+    await closeSettings(page)
+  } finally {
+    good.close()
+    bad.close()
+    await restoreVendor(vendor).catch(() => undefined)
+  }
+})
 
-        const preview = page
-          .locator('[role="dialog"]:not([aria-label="设置"])')
-          .filter({ hasText: /差异|预览|变更|待确认/ })
-          .last()
-        await preview.waitFor({ state: 'visible', timeout: 10_000 })
-        const previewText = await preview.innerText()
-        assert.match(previewText, /claude-haiku-test|claude-opus-5-5/, `差异预览没有列出变更模型：${previewText}`)
-        assert.match(previewText, /4\.37|21\.9|0\.237/, `差异预览没有列出新单价：${previewText}`)
-        assert.match(previewText, /64\s*,?\s*000|64\s*K|32000|32\s*K/i, `差异预览没有列出最大输出的差异：${previewText}`)
-        assert.doesNotMatch(
-          await content.innerText(),
-          /claude-haiku-test/,
-          '差异预览阶段已经把新价格写进表格',
-        )
-        const confirm = preview.getByRole('button', { name: /确认|写入|应用/ }).first()
-        assert.ok(await confirm.count(), '差异预览没有确认按钮')
-        await confirm.click()
-        await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
-        await page.waitForTimeout(400)
-        let tableText = await content.innerText()
-        assert.match(tableText, /claude-haiku-test/, '确认后表格没有写入新模型')
-        assert.match(tableText, /4\.37/, '确认后表格没有写入新单价')
-
-        // 模拟刷新失败：如实显示原因，旧价格保留。
-        await setSource(`http://127.0.0.1:${badPort}/pricing`)
-        const errorPattern = /刷新失败|请求失败|无法|不可达|超时|500/
-        assert.equal(
-          await dialog.getByText(errorPattern).count(),
-          0,
-          '刷新失败前页面已经显示错误提示',
-        )
-        section = await vendorSection()
-        await (await refreshButton(section)).click()
-        await dialog.getByText(errorPattern).first().waitFor({ timeout: 10_000 })
-        const failureText = await content.innerText()
-        assert.match(failureText, errorPattern, '刷新失败没有显示原因')
-        tableText = await content.innerText()
-        assert.match(tableText, /4\.37/, '刷新失败后旧价格被清掉')
-        assert.match(tableText, /claude-haiku-test/, '刷新失败后旧模型行被清掉')
-        await closeSettings(page)
-      } finally {
-        good.close()
-        bad.close()
-      }
-    })
-
-desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析，刷新预览后写入', async (page) => {
-      // 解析规则约定（HTML 定价页）：JSON 数组，一条规则
-      // [{ "type":"html-table", "url":…, "table":"table#pricing",
-      //    "columns":{"model":0,"input":1,"output":2,"cacheWrite":3,"cacheRead":4,"maxOutputTokens":5} }]
-      // 表格列：模型名 | 输入 | 输出 | 缓存写 | 缓存读 | 最大输出；单价单元格写成 "$x / MTok"。
-      // 定价页由回环随机端口提供，不访问公网。
-      const html = `<!doctype html><html><body>
+desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析；别家型号不收，刷新预览后写入', async (page) => {
+  // 解析规则约定（HTML 定价页）：JSON 数组，一条规则
+  // [{ "type":"html-table", "url":…, "table":"table#pricing",
+  //    "columns":{"model":0,"input":1,"output":2,"cacheWrite":3,"cacheRead":4,"maxOutputTokens":5} }]
+  // 表格列：模型名 | 输入 | 输出 | 缓存写 | 缓存读 | 最大输出；单价单元格写成 "$x / MTok"。
+  // 定价页由回环随机端口提供，不访问公网。
+  const html = `<!doctype html><html><body>
         <h1>Pricing</h1>
         <table id="pricing">
           <thead><tr><th>模型</th><th>输入</th><th>输出</th><th>缓存写</th><th>缓存读</th><th>最大输出</th></tr></thead>
           <tbody>
-            <tr><td>e2e-html-model-a</td><td>$4.63 / MTok</td><td>$23.7 / MTok</td><td>$5.79 / MTok</td><td>$0.463 / MTok</td><td>64000</td></tr>
-            <tr><td>e2e-html-model-b</td><td>$1.13 / MTok</td><td>$6.7 / MTok</td><td>$1.41 / MTok</td><td>$0.113 / MTok</td><td>128K</td></tr>
-            <tr><td>e2e-html-skip-row</td><td>$1 / MTok</td><td>$2 / MTok</td><td>$1 / MTok</td><td>$0.1 / MTok</td><td>8000 / 16000</td></tr>
+            <tr><td>kimi-e2e-html-a</td><td>$4.63 / MTok</td><td>$23.7 / MTok</td><td>$5.79 / MTok</td><td>$0.463 / MTok</td><td>64000</td></tr>
+            <tr><td>kimi-e2e-html-b</td><td>$1.13 / MTok</td><td>$6.7 / MTok</td><td>$1.41 / MTok</td><td>$0.113 / MTok</td><td>128K</td></tr>
+            <tr><td>kimi-e2e-html-skip-row</td><td>$1 / MTok</td><td>$2 / MTok</td><td>$1 / MTok</td><td>$0.1 / MTok</td><td>8000 / 16000</td></tr>
+            <tr><td>deepseek-flash</td><td>$1 / MTok</td><td>$2 / MTok</td><td>$1 / MTok</td><td>$0.1 / MTok</td><td>8000</td></tr>
           </tbody>
         </table>
       </body></html>`
-      const server = http.createServer((req, res) => {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-        res.end(html)
-      })
-      const port = await listen(server)
-      try {
-        const dialog = await openModelPrices(page)
-        const content = dialog.locator('[data-settings-page-content]').first()
-        await content.waitFor({ state: 'visible', timeout: 10_000 })
-        const vendor = 'OpenAI'
-        const sectionFor = async () => {
-          const section = content
-            .locator('[data-price-vendor], section, details, tr')
-            .filter({ hasText: vendor })
-            .first()
-          return (await section.count()) ? section : content
-        }
-        const openEditor = async () => {
-          const section = await sectionFor()
-          const edit = section
-            .getByRole('button', { name: /配置|编辑|获取方式|定价页|来源/ })
-            .first()
-          if (await edit.count()) await edit.click()
-          else await section.getByText(vendor, { exact: true }).first().click()
-          await page.waitForTimeout(200)
-          return section
-        }
-        const field = (section, label, fallback) =>
-          section.getByLabel(label).or(section.locator(fallback)).first()
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(html)
+  })
+  const port = await listen(server)
+  const vendor = await fixtureVendor()
+  try {
+    const { content } = await openPrices(page)
+    const section = await showVendor(content, vendor)
+    const edit = section.getByRole('button', { name: /配置|编辑|获取方式|定价页|来源/ }).first()
+    if (await edit.count()) await edit.click()
+    await page.waitForTimeout(200)
+    const field = (label, fallback) => section.getByLabel(label).or(section.locator(fallback)).first()
+    const urlInput = field(
+      /定价页地址|价格页地址|来源地址/,
+      'input[placeholder*="定价页"], input[placeholder*="地址"], input[placeholder*="URL"]',
+    )
+    await urlInput.waitFor({ timeout: 10_000 })
+    await urlInput.fill(`http://127.0.0.1:${port}/pricing`)
+    const rule = field(/解析规则|解析方式/, 'textarea[placeholder*="解析"], input[placeholder*="解析"]')
+    await rule.waitFor({ timeout: 10_000 })
+    await rule.fill(
+      JSON.stringify([
+        {
+          type: 'html-table',
+          url: `http://127.0.0.1:${port}/pricing`,
+          table: 'table#pricing',
+          columns: { model: 0, input: 1, output: 2, cacheWrite: 3, cacheRead: 4, maxOutputTokens: 5 },
+        },
+      ]),
+    )
+    const save = section.getByRole('button', { name: /保存|应用/ }).first()
+    if (await save.count()) await save.click()
+    await page.waitForTimeout(300)
 
-        let section = await openEditor()
-        const urlInput = field(
-          section,
-          /定价页地址|价格页地址|来源地址/,
-          'input[placeholder*="定价页"], input[placeholder*="地址"], input[placeholder*="URL"]',
-        )
-        await urlInput.waitFor({ timeout: 10_000 })
-        await urlInput.fill(`http://127.0.0.1:${port}/pricing`)
-        const rule = field(
-          section,
-          /解析规则|解析方式/,
-          'textarea[placeholder*="解析"], input[placeholder*="解析"]',
-        )
-        await rule.waitFor({ timeout: 10_000 })
-        await rule.fill(
-          JSON.stringify([
-            {
-              type: 'html-table',
-              url: `http://127.0.0.1:${port}/pricing`,
-              table: 'table#pricing',
-              columns: { model: 0, input: 1, output: 2, cacheWrite: 3, cacheRead: 4, maxOutputTokens: 5 },
-            },
-          ]),
-        )
-        const save = section.getByRole('button', { name: /保存|应用/ }).first()
-        if (await save.count()) await save.click()
-        await page.waitForTimeout(300)
-
-        section = await sectionFor()
-        const refresh = section.getByRole('button', { name: /刷新/ }).first()
-        await ((await refresh.count()) ? refresh : content.getByRole('button', { name: /刷新/ }).first()).click()
-
-        const preview = page
-          .locator('[role="dialog"]:not([aria-label="设置"])')
-          .filter({ hasText: /差异|预览|变更|待确认/ })
-          .last()
-        await preview.waitFor({ state: 'visible', timeout: 10_000 })
-        const previewText = await preview.innerText()
-        assert.match(previewText, /e2e-html-model-a/, `HTML 定价页没有解析出新模型：${previewText}`)
-        assert.match(previewText, /e2e-html-model-b/, `HTML 定价页没有解析出第二个新模型：${previewText}`)
-        assert.match(previewText, /4\.63|23\.7|0\.463/, `HTML 定价页没有解析出表格中的单价：${previewText}`)
-        assert.match(previewText, /128\s*,?\s*000|128\s*K/i, `HTML 定价页没有解析出最大输出：${previewText}`)
-        assert.match(previewText, /8000\s*\/\s*16000/, `预览没有列出 skipped 行的原文：${previewText}`)
-        assert.match(
-          previewText,
-          /取不出|无法|不确定|多个|歧义|不是数字|缺少/,
-          `预览没有列出 skipped 行的原因：${previewText}`,
-        )
-        assert.doesNotMatch(
-          await content.innerText(),
-          /e2e-html-model-a/,
-          '差异预览阶段已经把 HTML 表格的新价格写进表格',
-        )
-        const confirm = preview.getByRole('button', { name: /确认|写入|应用/ }).first()
-        assert.ok(await confirm.count(), 'HTML 刷新预览没有确认按钮')
-        await confirm.click()
-        await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
-        await page.waitForTimeout(400)
-        const tableText = await content.innerText()
-        assert.match(tableText, /e2e-html-model-a/, '确认后表格没有写入 HTML 定价页的新模型')
-        assert.match(tableText, /4\.63/, '确认后表格没有写入 HTML 表格的单价')
-        assert.match(tableText, /128\s*,?\s*000|128\s*K/i, '确认后表格没有写入最大输出')
-        assert.doesNotMatch(tableText, /e2e-html-skip-row/, '取不出数值的行被写进了表格')
-        await closeSettings(page)
-      } finally {
-        server.close()
-      }
-    })
+    await section.getByRole('button', { name: /刷新/ }).first().click()
+    const preview = page
+      .locator('[role="dialog"]:not([aria-label="设置"])')
+      .filter({ hasText: /差异|预览|变更|待确认/ })
+      .last()
+    await preview.waitFor({ state: 'visible', timeout: 10_000 })
+    const previewText = await preview.innerText()
+    assert.match(previewText, /kimi-e2e-html-a/, `HTML 定价页没有解析出新模型：${previewText}`)
+    assert.match(previewText, /kimi-e2e-html-b/, `HTML 定价页没有解析出第二个新模型：${previewText}`)
+    assert.match(previewText, /4\.63|23\.7|0\.463/, `HTML 定价页没有解析出表格中的单价：${previewText}`)
+    assert.match(previewText, /128\s*,?\s*000|128\s*K/i, `HTML 定价页没有解析出最大输出：${previewText}`)
+    assert.match(previewText, /8000\s*\/\s*16000/, `预览没有列出 skipped 行的原文：${previewText}`)
+    assert.match(previewText, /取不出|无法|不确定|多个|歧义|不是数字|缺少/, `预览没有列出 skipped 行的原因：${previewText}`)
+    // 厂商页上列出的第三方模型不收（MODEL-43）。
+    assert.match(previewText, /deepseek-flash/, `预览没有列出别家型号：${previewText}`)
+    assert.match(previewText, /不是.*的模型/, `预览没有写明别家型号不收：${previewText}`)
+    assert.match(previewText, /第三方模型不收/, `预览没有写明第三方模型不收：${previewText}`)
+    assert.doesNotMatch(await content.innerText(), /kimi-e2e-html-a/, '差异预览阶段已经把 HTML 表格的新价格写进表格')
+    const apply = preview.locator('[data-price-apply]').first()
+    assert.equal(await apply.count(), 1, 'HTML 刷新预览没有「写入」按钮')
+    await apply.click()
+    await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    await page.waitForTimeout(400)
+    const tableText = await content.innerText()
+    assert.match(tableText, /kimi-e2e-html-a/, '确认后表格没有写入 HTML 定价页的新模型')
+    assert.match(tableText, /4\.63/, '确认后表格没有写入 HTML 表格的单价')
+    assert.match(tableText, /128\s*,?\s*000|128\s*K/i, '确认后表格没有写入最大输出')
+    assert.doesNotMatch(tableText, /kimi-e2e-html-skip-row/, '取不出数值的行被写进了表格')
+    assert.doesNotMatch(tableText, /deepseek-flash/, '别家型号被写进了表格')
+    await closeSettings(page)
+  } finally {
+    server.close()
+    await restoreVendor(vendor).catch(() => undefined)
+  }
+})
 
 desktop('[MODEL-2] 未收录单价的模型显示「未知单价」与去设置入口，不显示 $0', async (page) => {
       await openSession(page, 'price-rows')
@@ -1158,7 +1199,7 @@ desktop('[MODEL-2] 未收录单价的模型显示「未知单价」与去设置�
       assert.ok(row, '用量明细没有 future-model-x 行')
       assert.match(row.text, /未知单价/, `未知单价行显示不对：${row.text}`)
       assert.doesNotMatch(row.text, /\$0(?:\.00)?(?!\d)/, `未知单价行出现 $0：${row.text}`)
-      assert.ok(text.includes('去设置'), '未知单价没有给出去设置单价的入口')
+      assert.ok((await card.getByRole('button').count()) >= 1, '未知单价没有给出去「模型价格」页的入口')
 
       const usage = await api(base, token, '/api/sessions/price-rows/usage')
       assert.equal(usage.prices['future-model-x'], undefined, '服务端给未收录模型下发了单价')
@@ -1169,15 +1210,12 @@ desktop('[MODEL-2] 未收录单价的模型显示「未知单价」与去设置�
         assert.equal(usage.prices['claude-opus-5-5']?.input, official.input, '已收录模型没有下发官方表里的单价')
       }
 
-      await card.getByRole('button', { name: '去设置' }).first().click()
+      await card.getByRole('button').first().click()
       const dialog = page.getByRole('dialog', { name: '设置' })
       await dialog.waitFor({ state: 'visible', timeout: 10_000 })
-      const profiles = dialog.locator('[data-settings-page-content="profiles"]')
-      if ((await profiles.count()) === 0) {
-        await dialog.getByText('自定义单价').first().waitFor({ timeout: 10_000 })
-      } else {
-        await profiles.getByText('自定义单价').first().waitFor({ timeout: 10_000 })
-      }
+      // 入口去的是「模型价格」页，不是分组的自定义单价。
+      await dialog.locator('[data-price-vendor], [data-price-vendor-tabs]').first().waitFor({ state: 'visible', timeout: 10_000 })
+      assert.equal(await dialog.getByText('自定义单价').count(), 0, '仍跳到分组的自定义单价')
       await closeSettings(page)
     })
 
@@ -1516,7 +1554,7 @@ desktop('分组编辑器：删光映射项保存后，重开不再出现、存�
       assert.equal(await dialog.locator('[data-model-map-item]').count(), 0, '重开后被删的映射项又出现了')
     })
 
-desktop('Combobox 点一次输入框就展开候选，选中写入（反馈1126#05 映射与单价）', async (page) => {
+desktop('Combobox 点一次输入框就展开候选，选中写入（反馈1126#05 映射）', async (page) => {
       await openSession(page, 'model-map')
       await waitModelReady(page)
       const dialog = await openSettings(page, '账号与模型', 'desktop')
@@ -1524,7 +1562,7 @@ desktop('Combobox 点一次输入框就展开候选，选中写入（反馈1126#
       await page.waitForTimeout(300)
       await page.getByRole('button', { name: /编辑分组 中转/ }).first().click()
       await page.waitForTimeout(300)
-      await page.getByRole('button', { name: /自动拉取模型/ }).click()
+      await dialog.getByRole('button', { name: /自动拉取模型/ }).click()
       await dialog.getByText('claude-sonnet-5-5', { exact: true }).first().waitFor({ timeout: 15_000 })
 
       // 映射表的上游 id：点一次输入框就展开候选（不靠聚焦或方向键）。
@@ -1544,19 +1582,8 @@ desktop('Combobox 点一次输入框就展开候选，选中写入（反馈1126#
       assert.equal(await upstream.getAttribute('aria-expanded'), 'false', '选中候选后下拉没有收起')
       assert.equal(await page.locator('.popover-panel').count(), 0, '选中候选后候选面板还挂着')
       assert.ok(await upstream.evaluate((el) => el === document.activeElement), '选中候选后焦点不在输入框')
-
-      // 自定义单价：同样点一次输入框就展开，点候选写入。
-      const priceInput = page.getByRole('combobox', { name: '自定义单价模型' })
-      await priceInput.click()
-      await page.waitForTimeout(200)
-      assert.equal(await priceInput.getAttribute('aria-expanded'), 'true', '点自定义单价输入框没有展开候选')
-      const priceOptions = page.getByRole('menuitem')
-      assert.ok((await priceOptions.count()) > 0, '自定义单价候选列表为空')
-      const picked = (await priceOptions.first().innerText()).trim()
-      await priceOptions.first().click()
-      await page.waitForTimeout(200)
-      assert.equal(await priceInput.inputValue(), picked, '选中候选没有写进自定义单价模型')
-      assert.equal(await priceInput.getAttribute('aria-expanded'), 'false', '自定义单价选中后下拉没有收起')
+      await page.keyboard.press('Escape')
+      await closeSettings(page)
     })
 
 desktop('[MODEL-14] 分组行的铅笔直接打开分组编辑：没有下一步/保存账号，取消回到分组列表', async (page) => {
@@ -1793,6 +1820,7 @@ desktop('[MODEL-16] 从分组行铅笔改倍率保存：编辑器关闭、只改
       const after = await snapshotOf()
       const afterGroup = after.groups.find((g) => g.id === 'g-groups-b')
       assert.equal(afterGroup?.multiplier, 1.6, '分组倍率没有保存')
+      assert.equal(afterGroup?.price, undefined, '分组仍带自定义单价')
       assert.equal(after.name, before.name, '保存分组改动了账号名称')
       assert.equal(after.baseUrl, before.baseUrl, '保存分组改动了账号 Base URL')
       assert.deepEqual(after.models, before.models, '保存分组改动了账号的模型列表')
@@ -1804,7 +1832,6 @@ desktop('[MODEL-16] 从分组行铅笔改倍率保存：编辑器关闭、只改
         models: group.models,
         defaultModel: group.defaultModel,
         multiplier: group.multiplier,
-        price: group.price,
         modelMap: group.modelMap,
       })
       for (const id of ['g-groups-a', 'g-groups-c']) {
@@ -1884,74 +1911,10 @@ desktop('分组编辑：更换 Key 只改分组行显示的那个，没有 Key �
       await closeSettings(page)
     })
 
-desktop('[MODEL-18] 分组编辑里设置模型的输出上限，保存后读回一致，新会话请求使用该值', async (page) => {
-      // 约定（供实现者对照）：设置 → 账号与模型 → 展开「输出上限账号」→ 点分组行铅笔
-      // 「编辑分组 上限编辑」；在「自定义单价」同一区域为每个已选模型提供输出上限输入框
-      // （token、正整数），aria-label 为「{模型} 的输出上限」；点「保存分组」写进该分组的
-      // ProfileGroupInput.modelCapabilities[model].maxOutputTokens。夹具 p-limit / g-limit-a。
-      // 假上游（Anthropic /v1/messages）记录请求体，断言新会话的这一轮 max_tokens=20000。
-      const dialog = await openSettings(page, '账号与模型', 'desktop')
-      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
-      await accountRow.waitFor({ timeout: 10_000 })
-      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+// ---------- 输出上限：展示、未知、手填（MODEL-17 / 19） ----------
 
-      const opened = await openGroupLimitEditor(page, dialog, 'g-limit-a', '上限编辑')
-      const limitInput = opened.input('claude-sonnet-5-5')
-      await limitInput.waitFor({ state: 'visible', timeout: 5_000 })
-      await limitInput.fill('20000')
-      await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
-      await opened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
-
-      const saved = (await api(wsBase, token, '/api/workstation/profiles')).profiles
-        .find((item) => item.id === 'p-limit')
-        ?.groups?.find((item) => item.id === 'g-limit-a')
-      assert.equal(
-        saved?.modelCapabilities?.['claude-sonnet-5-5']?.maxOutputTokens,
-        20000,
-        '保存分组没有写入输出上限',
-      )
-
-      const reopened = await openGroupLimitEditor(page, dialog, 'g-limit-a', '上限编辑')
-      const reopenedInput = reopened.input('claude-sonnet-5-5')
-      await reopenedInput.waitFor({ state: 'visible', timeout: 5_000 })
-      assert.equal(await reopenedInput.inputValue(), '20000', '重开分组编辑没有回显输出上限')
-      await reopened.editor.getByRole('button', { name: '取消', exact: true }).click()
-      await reopened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
-      await closeSettings(page)
-      await page.waitForTimeout(1500)
-
-      const created = await api(base, token, '/api/sessions', {
-        method: 'POST',
-        body: JSON.stringify({
-          cwd: repo,
-          profileId: 'p-limit',
-          groupId: 'g-limit-a',
-          model: 'claude-sonnet-5-5',
-          title: '输出上限编辑',
-        }),
-      })
-      const before = provider.anthropicRequests.length
-      await gotoSession(page, created.id)
-      await waitModelReady(page)
-      const box = page.locator('[aria-label="消息输入框"]').first()
-      await box.fill('检查输出上限是否生效')
-      await box.press('Enter')
-      await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
-      const requests = provider.anthropicRequests
-        .slice(before)
-        .filter((body) => !isTitleRequest(body) && lastAnthropicUserText(body).includes('检查输出上限是否生效'))
-      assert.ok(requests.length >= 1, '假上游没有收到这一轮请求')
-      assert.equal(requests[0].max_tokens, 20000, '新请求没有使用分组设置的输出上限')
-    })
-
-desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限，分组覆盖后两处同步', async (page) => {
-      // 约定（供实现者对照）：模型芯片打开的菜单里，当前模型那一行
-      // （[role="menuitem"][data-selected]）的可见文字或 tooltip（行内 hidden Tip 的文本，
-      // 用 textContent 读）出现「128K / 128,000 / 128000」；右栏上下文卡 [data-context-card]
-      // 里出现 [data-output-limit] 元素，文本同样带上限。分组覆盖为 20000 后两处都显示
-      // 20K/20,000/20000（夹具 p-limit，先看默认 g-limit-b=128K，再改成分组覆盖 20000）。
-      // 表里没有、分组也没设置的模型（运行期新建的账号）两处都显示「未知」；模型菜单只列最近
-      // 使用的模型，先发一条让它进入最近列表（这一轮因上限未知报错）。
+desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限并注明来源；价格页手填后两处同步，清空后回到官方值', async (page) => {
+      // 官方值由接口读出（不钉快照里的数字）；手填走「模型价格」页的格子，菜单与会话信息注明「自定义」。
       const created = await api(base, token, '/api/sessions', {
         method: 'POST',
         body: JSON.stringify({
@@ -1969,53 +1932,54 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
       await box.press('Enter')
       await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
 
-      const readMenuLimit = async () => {
-        await page.locator('button[aria-label^="选择模型"]').first().click()
-        const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
-        await menu.waitFor()
-        const row = menu.locator('[role="menuitem"][data-selected]').first()
-        await row.waitFor({ timeout: 10_000 })
-        const text = await row.evaluate((el) => el.textContent ?? '')
-        await page.keyboard.press('Escape')
-        await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-        return text
-      }
-
-      const menuText = await readMenuLimit()
-      assert.match(menuText, /128\s*,?\s*000|128\s*K/i, `模型菜单当前行没有输出上限：${menuText}`)
-
-      if (!(await page.locator('[data-group]').count())) {
-        await page.getByRole('button', { name: '切换信息面板' }).first().click()
-      }
-      const contextCard = page.locator('[data-group="context"] [data-context-card]').first()
-      await contextCard.waitFor({ state: 'visible', timeout: 15_000 })
-      const limitLine = contextCard.locator('[data-output-limit]').first()
-      await limitLine.waitFor({ state: 'visible', timeout: 10_000 })
-      assert.match(await limitLine.innerText(), /128\s*,?\s*000|128\s*K/i, '会话信息里没有输出上限')
-
-      const dialog = await openSettings(page, '账号与模型', 'desktop')
-      const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
-      await accountRow.waitFor({ timeout: 10_000 })
-      if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
-      const opened = await openGroupLimitEditor(page, dialog, 'g-limit-b', '上限展示')
-      const input = opened.input('claude-sonnet-5-5')
-      await input.waitFor({ state: 'visible', timeout: 5_000 })
-      await input.fill('20000')
-      await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
-      await opened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
-      await closeSettings(page)
-      await page.waitForTimeout(1500)
-
-      await waitUntil('模型菜单显示 20K', async () => /20\s*,?\s*000|20\s*K/i.test(await readMenuLimit()), 20_000)
-      const updatedMenu = await readMenuLimit()
-      assert.doesNotMatch(updatedMenu, /128\s*,?\s*000|128\s*K/i, '覆盖后模型菜单仍显示 128K')
-      await waitUntil(
-        '会话信息显示 20K',
-        async () => /20\s*,?\s*000|20\s*K/i.test(await limitLine.innerText().catch(() => '')),
-        20_000,
+      const info = await api(
+        base,
+        token,
+        '/api/models/capabilities?profileId=p-limit&groupId=g-limit-b&model=claude-sonnet-5-5',
       )
+      const official = info.maxOutputTokens
+      assert.ok(official, `官方模型表里 claude-sonnet-5-5 没有最大输出：${JSON.stringify(info)}`)
+      assert.equal(info.maxOutputTokensSource, 'official', '没有手填时来源应是官方')
 
-      // 表里没有、分组也没设置的模型：两处都显示「未知」。
+      const menuText = await readSelectedModelRow(page)
+      assert.ok(showsTokens(menuText, official), `模型菜单当前行没有输出上限：${menuText}`)
+      assert.match(menuText, /官方/, `模型菜单没有注明来源是官方：${menuText}`)
+      const limitLine = (await readContextCard(page)).locator('[data-output-limit]').first()
+      await limitLine.waitFor({ state: 'visible', timeout: 10_000 })
+      assert.ok(showsTokens(await limitLine.innerText(), official), '会话信息里没有输出上限')
+
+      try {
+        const { content } = await openPrices(page)
+        const row = await modelRow(content, 'claude-sonnet-5-5')
+        const cell = priceCell(row, 'maxOutputTokens')
+        await editCell(cell, '20000')
+        assert.equal(await customMark(cell).count(), 1, '手填后格子没有标「自定义」')
+        await closeSettings(page)
+
+        await waitUntil('模型菜单显示 20K', async () => showsTokens(await readSelectedModelRow(page), 20_000), 20_000)
+        const updatedMenu = await readSelectedModelRow(page)
+        assert.ok(!showsTokens(updatedMenu, official), `手填后模型菜单仍显示官方值：${updatedMenu}`)
+        assert.match(updatedMenu, /自定义/, `手填后模型菜单没有注明来源：${updatedMenu}`)
+        await waitUntil(
+          '会话信息显示 20K',
+          async () => showsTokens(await limitLine.innerText().catch(() => ''), 20_000),
+          20_000,
+        )
+        assert.match(await limitLine.innerText(), /自定义/, '手填后会话信息没有注明来源')
+
+        // 提交空内容即清空这一格的手填值，回到官方值。
+        const reopened = await openPrices(page)
+        const reopenedCell = priceCell(await modelRow(reopened.content, 'claude-sonnet-5-5'), 'maxOutputTokens')
+        await editCell(reopenedCell, '')
+        assert.equal(await customMark(reopenedCell).count(), 0, '清空后格子仍标「自定义」')
+        assert.ok(showsTokens(await reopenedCell.innerText(), official), '清空后格子没有回到官方值')
+        await closeSettings(page)
+        await waitUntil('模型菜单回到官方值', async () => showsTokens(await readSelectedModelRow(page), official), 20_000)
+      } finally {
+        await setCell('claude-sonnet-5-5', { field: 'maxOutputTokens' }, null).catch(() => undefined)
+      }
+
+      // 哪里都没有输出上限的表外模型：两处都显示「未知」。
       const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
         method: 'POST',
         body: JSON.stringify({
@@ -2049,11 +2013,9 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
           async () => (await api(base, token, `/api/sessions/${unknownSession.id}`)).status !== 'running',
           15_000,
         )
-        const unknownMenu = await readMenuLimit()
+        const unknownMenu = await readSelectedModelRow(page)
         assert.match(unknownMenu, /未知/, `上限未知时模型菜单没有显示「未知」：${unknownMenu}`)
-        const unknownCard = page.locator('[data-group="context"] [data-context-card]').first()
-        await unknownCard.waitFor({ state: 'visible', timeout: 15_000 })
-        const unknownLine = unknownCard.locator('[data-output-limit]').first()
+        const unknownLine = (await readContextCard(page)).locator('[data-output-limit]').first()
         await unknownLine.waitFor({ state: 'visible', timeout: 10_000 })
         assert.match(await unknownLine.innerText(), /未知/, '上限未知时会话信息没有显示「未知」')
       } finally {
@@ -2063,206 +2025,81 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
       }
     })
 
-desktop('[MODEL-19] 官方没有公布最大输出的模型：菜单与会话信息显示 1.05m（默认），分组编辑占位符 1.05m，填入后同步', async (page) => {
-      // 官方模型表里有 minimax-m4、官方没有最大输出 → 全局默认值 1,048,576，显示为「1.05m（默认）」
-      // （MODEL-17、MODEL-19）。分组编辑里没设置时占位符也是 1.05m；填入 20000 后菜单与会话信息同步为分组值。
-      const priceTable = await api(base, token, '/api/model-prices')
-      const official = priceTable.vendors.flatMap((vendor) => vendor.models).find((item) => item.model === 'minimax-m4')
-      assert.ok(official, '官方模型表里没有 minimax-m4，换一个官方模型表里有的型号')
-      assert.equal(
-        official.maxOutputTokens,
-        undefined,
-        'minimax-m4 现在有官方最大输出，换一个官方没有公布最大输出的型号',
-      )
-      const profile = await api(wsBase, token, '/api/workstation/profiles', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: '默认上限账号',
-          kind: 'openai-compatible',
-          baseUrl: `http://127.0.0.1:${mockPort}/v1`,
-          apiKey: 'reg-key-default-limit',
-          models: ['minimax-m4'],
-          defaultModel: 'minimax-m4',
-          groups: [
-            {
-              id: 'g-default-limit',
-              name: '默认上限',
-              apiKey: 'reg-key-default-limit-group',
-              models: ['minimax-m4'],
-              defaultModel: 'minimax-m4',
-            },
-          ],
-        }),
-      })
-      try {
-        const created = await api(base, token, '/api/sessions', {
+desktop('[MODEL-17] 用上限未知的模型发消息 → 错误行写明模型名与补法，上游没有收到请求', async (page) => {
+      // 两种文案：模型在官方模型表里 → 去价格页手填这一格；不在官方模型表里 → 去价格页刷新对应厂商。
+      const send = async (model, title) => {
+        const profile = await api(wsBase, token, '/api/workstation/profiles', {
           method: 'POST',
           body: JSON.stringify({
-            cwd: repo,
-            profileId: profile.id,
-            groupId: 'g-default-limit',
-            model: 'minimax-m4',
-            title: '默认上限展示',
-          }),
-        })
-        // 账号是通过 API 新建的：刷新一次让客户端拉到最新账号列表。
-        await page.reload({ waitUntil: 'domcontentloaded' })
-        await gotoSession(page, created.id)
-        await waitModelReady(page)
-        const box = page.locator('[aria-label="消息输入框"]').first()
-        await box.fill('展示默认输出上限')
-        await box.press('Enter')
-        await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
-
-        const menuText = await readSelectedModelRow(page)
-        assert.match(menuText, /1\.05\s*m（默认）/, `模型菜单当前行没有显示默认输出上限：${menuText}`)
-
-        const contextCard = await readContextCard(page)
-        const limitLine = contextCard.locator('[data-output-limit]').first()
-        await limitLine.waitFor({ state: 'visible', timeout: 10_000 })
-        assert.match(await limitLine.innerText(), /1\.05\s*m（默认）/, '会话信息里没有显示默认输出上限')
-
-        // 分组编辑：没有为这个模型设置时，占位符就是它生效的值 1.05m。
-        const dialog = await openSettings(page, '账号与模型', 'desktop')
-        const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '默认上限账号' }).first()
-        await accountRow.waitFor({ timeout: 10_000 })
-        if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
-        const opened = await openGroupLimitEditor(page, dialog, 'g-default-limit', '默认上限')
-        const input = opened.input('minimax-m4')
-        await input.waitFor({ state: 'visible', timeout: 5_000 })
-        assert.equal(
-          await input.getAttribute('placeholder'),
-          '1.05m',
-          '分组编辑里没有为这个模型设置时，占位符不是默认值 1.05m',
-        )
-
-        // 填入分组值后，菜单与会话信息同步为分组值。
-        await input.fill('20000')
-        await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
-        await opened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
-        await closeSettings(page)
-        await page.waitForTimeout(1500)
-
-        await waitUntil('模型菜单显示 20K', async () => /20\s*,?\s*000|20\s*K/i.test(await readSelectedModelRow(page)), 20_000)
-        const updatedMenu = await readSelectedModelRow(page)
-        assert.doesNotMatch(updatedMenu, /1\.05\s*m/, '分组设置后模型菜单仍显示默认值')
-        assert.match(updatedMenu, /（分组）/, `分组设置后模型菜单没有标明来源是分组：${updatedMenu}`)
-        await waitUntil(
-          '会话信息显示 20K',
-          async () => /20\s*,?\s*000|20\s*K/i.test(await limitLine.innerText().catch(() => '')),
-          20_000,
-        )
-        assert.match(await limitLine.innerText(), /（分组）/, '分组设置后会话信息没有标明来源是分组')
-
-        // 官方模型表里没有这个模型、分组也没设置：分组编辑的输出上限占位符仍是「未知」。
-        const unknown = await api(wsBase, token, '/api/workstation/profiles', {
-          method: 'POST',
-          body: JSON.stringify({
-            name: '上限未知编辑账号',
+            name: title,
             kind: 'openai-compatible',
             baseUrl: `http://127.0.0.1:${mockPort}/v1`,
-            apiKey: 'reg-key-default-limit-unknown',
-            models: ['e2e-output-limit-unknown'],
-            defaultModel: 'e2e-output-limit-unknown',
-            groups: [
-              {
-                id: 'g-output-limit-unknown',
-                name: '上限未知',
-                apiKey: 'reg-key-default-limit-unknown-group',
-                models: ['e2e-output-limit-unknown'],
-                defaultModel: 'e2e-output-limit-unknown',
-              },
-            ],
+            apiKey: `reg-key-${title}`,
+            models: [model],
+            defaultModel: model,
           }),
         })
         try {
+          const created = await api(base, token, '/api/sessions', {
+            method: 'POST',
+            body: JSON.stringify({ cwd: repo, profileId: profile.id, model, title }),
+          })
           await page.reload({ waitUntil: 'domcontentloaded' })
-          const unknownDialog = await openSettings(page, '账号与模型', 'desktop')
-          const unknownRow = unknownDialog
-            .locator('button[aria-expanded]')
-            .filter({ hasText: '上限未知编辑账号' })
-            .first()
-          await unknownRow.waitFor({ timeout: 10_000 })
-          if ((await unknownRow.getAttribute('aria-expanded')) !== 'true') await unknownRow.click()
-          const unknownOpened = await openGroupLimitEditor(page, unknownDialog, 'g-output-limit-unknown', '上限未知')
-          const unknownInput = unknownOpened.input('e2e-output-limit-unknown')
-          await unknownInput.waitFor({ state: 'visible', timeout: 5_000 })
-          assert.equal(
-            await unknownInput.getAttribute('placeholder'),
-            '未知',
-            '官方模型表里没有这个模型时，输出上限占位符没有显示「未知」',
+          await gotoSession(page, created.id)
+          await waitModelReady(page)
+          const seenBefore = provider.seenUserTexts.length
+          const box = page.locator('[aria-label="消息输入框"]').first()
+          await box.fill(`[#unknown-limit] ${model}`)
+          await box.press('Enter')
+          const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
+          await capsule.waitFor({ state: 'visible', timeout: 30_000 })
+          await waitUntil(
+            '错误行写明模型名',
+            async () => (await capsule.innerText().catch(() => '')).includes(model),
+            15_000,
           )
-          await unknownOpened.editor.getByRole('button', { name: '取消', exact: true }).click()
-          await unknownOpened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
-          await closeSettings(page)
+          await waitUntil(
+            '回合结束',
+            async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
+            15_000,
+          )
+          assert.equal(
+            provider.seenUserTexts.slice(seenBefore).some((text) => text.includes('[#unknown-limit]')),
+            false,
+            '上限未知时仍向上游发了请求',
+          )
+          return (await capsule.innerText()).replace(/\s+/g, '')
         } finally {
-          await api(wsBase, token, `/api/workstation/profiles/${unknown.id}`, { method: 'DELETE' }).catch(
+          await api(wsBase, token, `/api/workstation/profiles/${profile.id}`, { method: 'DELETE' }).catch(
             () => undefined,
           )
         }
-      } finally {
-        await api(wsBase, token, `/api/workstation/profiles/${profile.id}`, { method: 'DELETE' }).catch(
-          () => undefined,
-        )
       }
-    })
 
-desktop('[MODEL-17] 用上限未知的模型发消息 → 对话里出现错误行，包含模型名，模拟上游没有收到请求', async (page) => {
-      // 待实现者提供：错误行仍用现有的 [role="status"] + [data-tip="回合出错"]；
-      // 文案包含模型名。模型不在官方表里、分组也没设置输出上限。
-      const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: '上限未知发送账号',
-          kind: 'openai-compatible',
-          baseUrl: `http://127.0.0.1:${mockPort}/v1`,
-          apiKey: 'reg-key-limit-unknown-send',
-          models: ['e2e-unknown-send-model'],
-          defaultModel: 'e2e-unknown-send-model',
-        }),
+      // 官方模型表里有这个型号（单价、上下文长度都有，只缺最大输出）。
+      await withOfficialModels([{ model: 'kimi-e2e-nomax', input: 8, output: 8, contextWindow: 200000 }], async () => {
+        const text = await send('kimi-e2e-nomax', '上限未知发送账号')
+        assert.match(
+          text,
+          /单次输出上限未知，无法发送请求。请到.模型价格.页为这个模型手填.最大输出。/,
+          `官方模型表里的型号没有给「手填最大输出」的补法：${text}`,
+        )
+        assert.doesNotMatch(text, /它不在官方模型表里/, `两种文案互相引用了：${text}`)
       })
-      try {
-        const created = await api(base, token, '/api/sessions', {
-          method: 'POST',
-          body: JSON.stringify({
-            cwd: repo,
-            profileId: unknownProfile.id,
-            model: 'e2e-unknown-send-model',
-            title: '上限未知发送',
-          }),
-        })
-        await gotoSession(page, created.id)
-        await waitModelReady(page)
-        const seenBefore = provider.seenUserTexts.length
-        const box = page.locator('[aria-label="消息输入框"]').first()
-        await box.fill('[#unknown-limit] 请回答')
-        await box.press('Enter')
-        const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
-        await capsule.waitFor({ state: 'visible', timeout: 30_000 })
-        await waitUntil(
-          '错误行写明模型名',
-          async () => (await capsule.innerText().catch(() => '')).includes('e2e-unknown-send-model'),
-          15_000,
-        )
-        await waitUntil(
-          '回合结束',
-          async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
-          15_000,
-        )
-        assert.equal(
-          provider.seenUserTexts.slice(seenBefore).some((text) => text.includes('[#unknown-limit]')),
-          false,
-          '上限未知时仍向上游发了请求',
-        )
-      } finally {
-        await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
-          () => undefined,
-        )
-      }
 
+      // 表外型号：价格页没有这一行，手填不到。
+      const outside = await send('e2e-unknown-send-model', '上限未知表外账号')
+      assert.match(
+        outside,
+        /单次输出上限未知，无法发送请求。它不在官方模型表里，请到.模型价格.页刷新对应厂商的官方数据/,
+        `表外型号没有给「刷新对应厂商」的补法：${outside}`,
+      )
+      assert.match(outside, /官方页面上没有这个型号时无法使用/, `表外型号没有写明官方页面上没有时无法使用：${outside}`)
+      assert.match(outside, /手填不到/, `表外型号没有写明价格页没有这一行：${outside}`)
+      assert.doesNotMatch(outside, /为这个模型手填/, `两种文案互相引用了：${outside}`)
     })
 
-// ---------- MODEL-5/6：上下文长度列 ----------
+// ---------- MODEL-5：上下文长度列 ----------
 
 /** 模型菜单当前行 / 会话信息里显示 token 数时可接受的写法。 */
 function tokenTexts(n) {
@@ -2307,268 +2144,136 @@ async function readContextCard(page) {
 }
 
 desktop('[MODEL-5] 「模型价格」页有「上下文长度」列：有值显示数值，没有显示「—」', async (page) => {
-  const table = await api(base, token, '/api/model-prices')
-  const targetVendor =
-    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
-  try {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({
-        models: [
-          ...targetVendor.models,
-          { model: 'e2e-ctx-window-model', input: 9, output: 9, contextWindow: 1000000 },
-          { model: 'e2e-no-ctx-window-model', input: 8, output: 8 },
-        ],
-      }),
-    })
-    const dialog = await openModelPrices(page)
-    const content = dialog.locator('[data-settings-page-content]').first()
-    await content.waitFor({ state: 'visible', timeout: 10_000 })
-    const text = await content.innerText()
-    assert.ok(text.includes('上下文长度'), `「模型价格」没有列出「上下文长度」列：${text.slice(0, 400)}`)
-
-    const withContext = await modelRowText(content, /e2e-ctx-window-model/)
-    assert.ok(withContext, '「模型价格」里没有 e2e-ctx-window-model 这一行')
-    assert.ok(showsTokens(withContext, 1_000_000), `有上下文长度的模型没有显示数值：${withContext}`)
-    const withoutContext = await modelRowText(content, /e2e-no-ctx-window-model/)
-    assert.ok(withoutContext, '「模型价格」里没有 e2e-no-ctx-window-model 这一行')
-    assert.match(withoutContext, /—/, `没有上下文长度的模型没有显示「—」：${withoutContext}`)
-    await closeSettings(page)
-  } finally {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({ models: targetVendor.models }),
-    }).catch(() => undefined)
-  }
-})
-
-// ---------- MODEL-24：分组编辑里的上下文长度 ----------
-
-async function openContextEditor(page) {
-  const dialog = await openSettings(page, '账号与模型', 'desktop')
-  const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '输出上限账号' }).first()
-  await accountRow.waitFor({ timeout: 10_000 })
-  if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
-  const opened = await openGroupLimitEditor(page, dialog, 'g-context-a', '上下文编辑')
-  const input = opened.editor.locator('input[aria-label="claude-sonnet-5-5 的上下文长度"]').first()
-  return { dialog, ...opened, input }
-}
-
-desktop('[MODEL-24] 分组编辑里每个模型有上下文长度输入：没填时占位官方值或「未知」，保存后重开仍在', async (page) => {
-  // 官方值由测试自己写进官方模型表（不用快照里的具体数字）。
-  const official = 555000
-  const table = await api(base, token, '/api/model-prices')
-  const targetVendor =
-    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
-  try {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({
-        models: [
-          ...targetVendor.models.filter((item) => item.model !== 'claude-sonnet-5-5'),
-          { model: 'claude-sonnet-5-5', input: 3, output: 15, contextWindow: official },
-        ],
-      }),
-    })
-    const info = await api(
-      base,
-      token,
-      '/api/models/capabilities?profileId=p-limit&groupId=g-context-a&model=claude-sonnet-5-5',
-    )
-    assert.equal(
-      info.inheritedContextWindow,
-      official,
-      `官方模型表里没有写入 claude-sonnet-5-5 的上下文长度：${JSON.stringify(info)}`,
-    )
-
-    const opened = await openContextEditor(page)
-    await opened.input.waitFor({ state: 'visible', timeout: 5_000 })
-    // 官方值由能力接口异步取回，占位符会先显示「未知」再换成官方值。
-    await waitUntil(
-      '占位符显示官方上下文长度',
-      async () => showsTokens(await opened.input.getAttribute('placeholder'), official),
-      10_000,
-    )
-    await opened.input.fill('300000')
-    await opened.editor.getByRole('button', { name: /^保存/ }).first().click()
-    await opened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
-
-    const saved = (await api(wsBase, token, '/api/workstation/profiles')).profiles
-      .find((item) => item.id === 'p-limit')
-      ?.groups?.find((item) => item.id === 'g-context-a')
-    assert.equal(
-      saved?.modelCapabilities?.['claude-sonnet-5-5']?.contextWindow,
-      300000,
-      '保存分组没有写入上下文长度',
-    )
-
-    const reopened = await openGroupLimitEditor(page, opened.dialog, 'g-context-a', '上下文编辑')
-    const reopenedInput = reopened.editor
-      .locator('input[aria-label="claude-sonnet-5-5 的上下文长度"]')
-      .first()
-    await reopenedInput.waitFor({ state: 'visible', timeout: 5_000 })
-    assert.equal(await reopenedInput.inputValue(), '300000', '重开分组编辑没有回显上下文长度')
-    await reopened.editor.getByRole('button', { name: '取消', exact: true }).click()
-    await reopened.editor.waitFor({ state: 'hidden', timeout: 5_000 })
-    await closeSettings(page)
-  } finally {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({ models: targetVendor.models }),
-    }).catch(() => undefined)
-  }
-
-  // 官方也没有的模型：占位显示「未知」。用运行期新建的专用账号/分组，不碰别的用例。
-  const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
-    method: 'POST',
-    body: JSON.stringify({
-      name: '上下文未知编辑账号',
-      kind: 'openai-compatible',
-      baseUrl: `http://127.0.0.1:${mockPort}/v1`,
-      apiKey: 'reg-key-ctx-unknown-edit',
-      models: ['e2e-ctx-unknown-edit'],
-      defaultModel: 'e2e-ctx-unknown-edit',
-      groups: [
-        {
-          name: '未知上下文分组',
-          apiKey: 'reg-key-ctx-unknown-edit-group',
-          models: ['e2e-ctx-unknown-edit'],
-          defaultModel: 'e2e-ctx-unknown-edit',
-        },
-      ],
-    }),
-  })
-  try {
-    const groupId = unknownProfile.groups?.[0]?.id
-    assert.ok(groupId, '运行期账号没有建出分组')
-    // 账号由 API 直接建在工作站上，客户端的账号列表里还没有它；刷新一次再打开设置。
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    const dialog = await openSettings(page, '账号与模型', 'desktop')
-    const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '上下文未知编辑账号' }).first()
-    await accountRow.waitFor({ timeout: 10_000 })
-    if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
-    const openedUnknown = await openGroupLimitEditor(page, dialog, groupId, '未知上下文分组')
-    const unknownInput = openedUnknown.editor
-      .locator('input[aria-label="e2e-ctx-unknown-edit 的上下文长度"]')
-      .first()
-    await unknownInput.waitFor({ state: 'visible', timeout: 5_000 })
-    assert.equal(
-      await unknownInput.getAttribute('placeholder'),
-      '未知',
-      '官方也没有时占位没有显示「未知」',
-    )
-    await openedUnknown.editor.getByRole('button', { name: '取消', exact: true }).click()
-    await openedUnknown.editor.waitFor({ state: 'hidden', timeout: 5_000 })
-    await closeSettings(page)
-  } finally {
-    await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
-      () => undefined,
-    )
-  }
+  await withOfficialModels(
+    [
+      { model: 'kimi-e2e-full', input: 9, output: 9, contextWindow: 1000000 },
+      { model: 'kimi-e2e-nomax', input: 8, output: 8 },
+    ],
+    async () => {
+      const { content } = await openPrices(page)
+      assert.ok((await content.innerText()).includes('上下文长度'), '「模型价格」没有列出「上下文长度」列')
+      const withContext = priceCell(await modelRow(content, 'kimi-e2e-full'), 'contextWindow')
+      assert.ok(showsTokens(await withContext.innerText(), 1_000_000), '有上下文长度的模型没有显示数值')
+      const withoutContext = priceCell(await modelRow(content, 'kimi-e2e-nomax'), 'contextWindow')
+      assert.match(await withoutContext.innerText(), /—/, '没有上下文长度的模型没有显示「—」')
+      await closeSettings(page)
+    },
+  )
 })
 
 // ---------- MODEL-23：上下文长度未知 ----------
 
-desktop('[MODEL-23] 用上下文长度未知的模型发消息：错误行包含模型名、上游没有收到请求，菜单与会话信息显示「未知」', async (page) => {
-  // 待实现者提供：模型菜单当前行与会话信息（右栏上下文卡）里上下文长度未知时显示「未知」。
-  // 输出上限显式给出，本轮只因上下文长度未知而失败。
-  const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
-    method: 'POST',
-    body: JSON.stringify({
-      name: '上下文未知发送账号',
-      kind: 'openai-compatible',
-      baseUrl: `http://127.0.0.1:${mockPort}/v1`,
-      apiKey: 'reg-key-ctx-unknown-send',
-      models: ['e2e-ctx-unknown-send'],
-      defaultModel: 'e2e-ctx-unknown-send',
-      modelCapabilities: { 'e2e-ctx-unknown-send': { maxOutputTokens: 64000 } },
-    }),
-  })
-  try {
-    // 账号由 API 直接建在工作站上，客户端启动时的账号列表里没有它；刷新一次让模型菜单看到这个账号。
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    const created = await api(base, token, '/api/sessions', {
+desktop('[MODEL-23] 用上下文长度未知的模型发消息：错误行写明模型名与补法，上游没有收到请求，菜单与会话信息显示「未知」', async (page) => {
+  const send = async (model, title) => {
+    const profile = await api(wsBase, token, '/api/workstation/profiles', {
       method: 'POST',
       body: JSON.stringify({
-        cwd: repo,
-        profileId: unknownProfile.id,
-        model: 'e2e-ctx-unknown-send',
-        title: '上下文未知发送',
+        name: title,
+        kind: 'openai-compatible',
+        baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+        apiKey: `reg-key-${title}`,
+        models: [model],
+        defaultModel: model,
       }),
     })
-    await gotoSession(page, created.id)
-    await waitModelReady(page)
-    const seenBefore = provider.seenUserTexts.length
-    const box = page.locator('[aria-label="消息输入框"]').first()
-    await box.fill('[#unknown-context] 请回答')
-    await box.press('Enter')
-    const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
-    await capsule.waitFor({ state: 'visible', timeout: 30_000 })
-    await waitUntil(
-      '错误行写明模型名',
-      async () => (await capsule.innerText().catch(() => '')).includes('e2e-ctx-unknown-send'),
-      15_000,
-    )
-    await waitUntil(
-      '回合结束',
-      async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
-      15_000,
-    )
-    assert.equal(
-      provider.seenUserTexts.slice(seenBefore).some((text) => text.includes('[#unknown-context]')),
-      false,
-      '上下文长度未知时仍向上游发了请求',
-    )
-    const menuText = await readSelectedModelRow(page)
-    assert.match(menuText, /未知/, `上下文长度未知时模型菜单没有显示「未知」：${menuText}`)
-    const card = await readContextCard(page)
-    assert.match(await card.innerText(), /未知/, '上下文长度未知时会话信息没有显示「未知」')
-  } finally {
-    await api(wsBase, token, `/api/workstation/profiles/${unknownProfile.id}`, { method: 'DELETE' }).catch(
-      () => undefined,
-    )
+    try {
+      const created = await api(base, token, '/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ cwd: repo, profileId: profile.id, model, title }),
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await gotoSession(page, created.id)
+      await waitModelReady(page)
+      const seenBefore = provider.seenUserTexts.length
+      const box = page.locator('[aria-label="消息输入框"]').first()
+      await box.fill(`[#unknown-context] ${model}`)
+      await box.press('Enter')
+      const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
+      await capsule.waitFor({ state: 'visible', timeout: 30_000 })
+      await waitUntil(
+        '错误行写明模型名',
+        async () => (await capsule.innerText().catch(() => '')).includes(model),
+        15_000,
+      )
+      await waitUntil(
+        '回合结束',
+        async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
+        15_000,
+      )
+      assert.equal(
+        provider.seenUserTexts.slice(seenBefore).some((text) => text.includes('[#unknown-context]')),
+        false,
+        '上下文长度未知时仍向上游发了请求',
+      )
+      const menuText = await readSelectedModelRow(page)
+      assert.match(menuText, /未知/, `上下文长度未知时模型菜单没有显示「未知」：${menuText}`)
+      const card = await readContextCard(page)
+      assert.match(await card.innerText(), /未知/, '上下文长度未知时会话信息没有显示「未知」')
+      return (await capsule.innerText()).replace(/\s+/g, '')
+    } finally {
+      await api(wsBase, token, `/api/workstation/profiles/${profile.id}`, { method: 'DELETE' }).catch(
+        () => undefined,
+      )
+    }
   }
+
+  // 官方模型表里有这个型号（单价、最大输出都有，只缺上下文长度）。
+  await withOfficialModels([{ model: 'kimi-e2e-noctx', input: 8, output: 8, maxOutputTokens: 64000 }], async () => {
+    const text = await send('kimi-e2e-noctx', '上下文未知发送账号')
+    assert.match(
+      text,
+      /上下文长度未知，无法发送请求。请到.模型价格.页为这个模型手填.上下文长度。/,
+      `官方模型表里的型号没有给「手填上下文长度」的补法：${text}`,
+    )
+    assert.doesNotMatch(text, /它不在官方模型表里/, `两种文案互相引用了：${text}`)
+  })
+
+  const outside = await send('e2e-ctx-unknown-send', '上下文未知表外账号')
+  assert.match(outside, /它不在官方模型表里/, `表外型号没有写明不在官方模型表里：${outside}`)
+  assert.match(outside, /请到.模型价格.页刷新对应厂商的官方数据/, `表外型号没有给「刷新对应厂商」的补法：${outside}`)
 })
 
 // ---------- MODEL-25：同一个值 ----------
 
-desktop('[MODEL-25] 模型菜单、会话信息、上下文占用的分母显示同一个上下文长度', async (page) => {
-  await openSession(page, 'ctx-same')
-  await waitModelReady(page)
-  const box = page.locator('[aria-label="消息输入框"]').first()
-  await box.fill('[#ctx-same] 显示上下文长度')
-  await box.press('Enter')
-  await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
+desktop('[MODEL-25] 模型菜单、会话信息、上下文占用的分母显示同一个上下文长度（价格页手填的值）', async (page) => {
+  await setCell('claude-sonnet-5-5', { field: 'contextWindow' }, 300000)
+  try {
+    await openSession(page, 'ctx-same')
+    await waitModelReady(page)
+    const box = page.locator('[aria-label="消息输入框"]').first()
+    await box.fill('[#ctx-same] 显示上下文长度')
+    await box.press('Enter')
+    await page.getByText('回归回复。', { exact: true }).first().waitFor({ timeout: 20_000 })
 
-  const info = await api(
-    base,
-    token,
-    '/api/models/capabilities?profileId=p-limit&groupId=g-context-b&model=claude-sonnet-5-5',
-  )
-  const breakdown = await api(base, token, '/api/sessions/ctx-same/context')
-  assert.ok(info.contextWindow, '能力接口没有给出上下文长度')
-  assert.equal(breakdown.contextWindow, info.contextWindow, '占用分母与能力接口的值不同')
+    const info = await api(
+      base,
+      token,
+      '/api/models/capabilities?profileId=p-limit&groupId=g-context-b&model=claude-sonnet-5-5',
+    )
+    const breakdown = await api(base, token, '/api/sessions/ctx-same/context')
+    assert.equal(info.contextWindow, 300000, '能力接口没有给出手填的上下文长度')
+    assert.equal(info.contextWindowSource, 'custom', '能力接口没有注明来源是手填')
+    assert.equal(breakdown.contextWindow, 300000, '占用分母与能力接口的值不同')
 
-  await waitUntil(
-    '上下文卡显示同一个值',
-    async () => showsTokens(await (await readContextCard(page)).innerText(), info.contextWindow),
-    15_000,
-  )
-  await waitUntil(
-    '模型菜单显示同一个值',
-    async () => showsTokens(await readSelectedModelRow(page), info.contextWindow),
-    15_000,
-  )
-  const menuText = await readSelectedModelRow(page)
-  const cardText = await (await readContextCard(page)).innerText()
-  assert.ok(showsTokens(menuText, info.contextWindow), `模型菜单的上下文长度与接口不同：${menuText}`)
-  assert.ok(showsTokens(cardText, info.contextWindow), `会话信息的上下文长度与接口不同：${cardText}`)
+    await waitUntil(
+      '上下文卡显示同一个值',
+      async () => showsTokens(await (await readContextCard(page)).innerText(), 300000),
+      15_000,
+    )
+    await waitUntil('模型菜单显示同一个值', async () => showsTokens(await readSelectedModelRow(page), 300000), 15_000)
+    const menuText = await readSelectedModelRow(page)
+    const cardText = await (await readContextCard(page)).innerText()
+    assert.ok(showsTokens(menuText, 300000), `模型菜单的上下文长度与接口不同：${menuText}`)
+    assert.ok(showsTokens(cardText, 300000), `会话信息的上下文长度与接口不同：${cardText}`)
+  } finally {
+    await setCell('claude-sonnet-5-5', { field: 'contextWindow' }, null).catch(() => undefined)
+  }
 })
 
-// ---------- MODEL-26：只用 200K ----------
+// ---------- MODEL-26：200K ----------
 
-desktop('[MODEL-26] 超过 200K 的模型可以选择只用 200K，选了之后占用分母变 200K；不超过的没有这个选择', async (page) => {
-  // 待实现者提供：模型菜单「上下文」子菜单的两个选择命名为「跟随模型」与「只用 200K」。
+desktop('[MODEL-26] 超过 200K 的模型可以选择 200K，选了之后占用分母变 200K；不超过的没有这个选择', async (page) => {
+  // 模型菜单「上下文」子菜单的两个选择命名为「跟随模型」与「200K」。
   await openSession(page, 'ctx-long')
   await waitModelReady(page)
   const box = page.locator('[aria-label="消息输入框"]').first()
@@ -2585,24 +2290,18 @@ desktop('[MODEL-26] 超过 200K 的模型可以选择只用 200K，选了之后�
   await trigger.hover()
   const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
   await submenu.waitFor({ state: 'visible', timeout: 5_000 })
-  assert.equal(
-    await submenu.getByRole('menuitemradio', { name: /跟随模型/ }).count(),
-    1,
-    '上下文选择缺少「跟随模型」',
-  )
-  assert.equal(
-    await submenu.getByRole('menuitemradio', { name: /只用 200K/ }).count(),
-    1,
-    `上下文选择缺少「只用 200K」：${await submenu.innerText()}`,
-  )
+  const submenuText = await submenu.innerText()
+  assert.equal(await submenu.getByRole('menuitemradio', { name: /跟随模型/ }).count(), 1, '上下文选择缺少「跟随模型」')
+  assert.equal(await submenu.getByRole('menuitemradio', { name: /200K/ }).count(), 1, `上下文选择缺少「200K」：${submenuText}`)
+  assert.doesNotMatch(submenuText, /只用 200K/, `上下文选择仍写「只用 200K」：${submenuText}`)
   assert.equal(await submenu.getByRole('menuitemradio', { name: '1M' }).count(), 0, '不应再有 1M 的选择')
-  await submenu.getByRole('menuitemradio', { name: /只用 200K/ }).click()
+  await submenu.getByRole('menuitemradio', { name: /200K/ }).click()
   await menu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
   const stored = await api(base, token, '/api/sessions/ctx-long')
-  assert.equal(stored.longContext, false, '选只用 200K 没有写入会话')
+  assert.equal(stored.longContext, false, '选 200K 没有写入会话')
   const breakdown = await api(base, token, '/api/sessions/ctx-long/context')
-  assert.equal(breakdown.contextWindow, 200_000, '选了只用 200K 后占用分母不是 200K')
+  assert.equal(breakdown.contextWindow, 200_000, '选了 200K 后占用分母不是 200K')
   await waitUntil(
     '上下文卡分母变成 200K',
     async () => showsTokens(await (await readContextCard(page)).innerText(), 200_000),
@@ -2624,279 +2323,403 @@ desktop('[MODEL-26] 超过 200K 的模型可以选择只用 200K，选了之后�
   await shortMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 })
 
-desktop('[MODEL-27] 模型菜单显示官方模型表里的思考档位：只显示官方收录的档位，没有的不显示', async (page) => {
-  // 官方模型表里给两个型号写入档位：一个有（anthropic 协议的 low/high/max，默认 max），
-  // 一个没有。模型菜单只对前者显示「思考强度」，且只列出官方收录的档位。
-  const table = await api(base, token, '/api/model-prices')
-  const targetVendor =
-    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
-  const created = []
-  try {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({
-        models: [
-          ...targetVendor.models,
-          {
-            model: 'e2e-effort-official-model',
-            input: 1,
-            output: 2,
-            maxOutputTokens: 64000,
-            contextWindow: 200000,
-            efforts: { anthropic: { levels: ['low', 'high', 'max'], defaultEffort: 'max' } },
-          },
-          { model: 'e2e-effort-plain-model', input: 1, output: 2, maxOutputTokens: 64000, contextWindow: 200000 },
+desktop('[MODEL-26] 有分段价的模型在「200K」旁注明：提示长度档阈值、时间档高峰与低谷', async (page) => {
+  await withOfficialModels(
+    [
+      {
+        model: 'kimi-e2e-threshold',
+        maxOutputTokens: 64000,
+        contextWindow: 1000000,
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 150000, rates: { input: 1, output: 2 } },
+          { kind: 'prompt', id: 'prompt:150000', from: 150000, rates: { input: 2, output: 8 } },
         ],
-      }),
-    })
-    const openModelMenu = async (model, title) => {
-      const profile = await api(wsBase, token, '/api/workstation/profiles', {
+      },
+      {
+        model: 'kimi-e2e-time-tiers',
+        maxOutputTokens: 64000,
+        contextWindow: 1000000,
+        tiers: [
+          {
+            kind: 'time',
+            id: 'time:peak',
+            label: '高峰',
+            timezone: 'UTC',
+            windows: [
+              { start: '01:00', end: '04:00' },
+              { start: '06:00', end: '10:00' },
+            ],
+            weekdays: [1, 2, 3, 4, 5],
+            rates: { input: 2, output: 8 },
+          },
+          { kind: 'time', id: 'time:offpeak', label: '低谷', timezone: 'UTC', otherwise: true, rates: { input: 1, output: 2 } },
+        ],
+      },
+    ],
+    async () => {
+      const readNote = async (model, groupId) => {
+        const profile = await api(wsBase, token, '/api/workstation/profiles', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: `分段价提示账号 ${model}`,
+            kind: 'openai-compatible',
+            baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+            apiKey: `reg-key-note-${model}`,
+            models: [model],
+            defaultModel: model,
+          }),
+        })
+        const info = await api(
+          base,
+          token,
+          `/api/models/capabilities?profileId=${profile.id}&model=${model}`,
+        )
+        const session = await api(base, token, '/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify({ cwd: repo, profileId: profile.id, model, title: `分段价提示 ${model}` }),
+        })
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await gotoSession(page, session.id)
+        await waitModelReady(page)
+        await page.locator('button[aria-label^="选择模型"]').first().click()
+        const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+        await menu.waitFor()
+        // 分组名也含「上下文」，只认底部的上下文子菜单触发器。
+        const trigger = menu.getByRole('menuitem', { name: /^上下文 (完整|200K)/ }).first()
+        await trigger.waitFor({ timeout: 10_000 })
+        await trigger.hover()
+        const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
+        await submenu.waitFor({ state: 'visible', timeout: 5_000 })
+        const text = await submenu.innerText()
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        return { info, text }
+      }
+
+      const prompt = await readNote('kimi-e2e-threshold', 'g-context-threshold')
+      assert.equal(prompt.info.longContext?.threshold, 150000, '能力接口没有给出提示长度档阈值')
+      assert.ok(showsTokens(prompt.text, 150000), `上下文选择旁没有显示分段价阈值：${prompt.text}`)
+      assert.match(prompt.text, /超过/, `上下文选择旁没有写明「超过多少」：${prompt.text}`)
+      assert.match(prompt.text, /更高的价格/, `上下文选择旁没有写明按更高的价格计费：${prompt.text}`)
+
+      const timed = await readNote('kimi-e2e-time-tiers', 'g-context-threshold')
+      assert.equal(timed.info.longContext?.timeTiers, true, '能力接口没有给出时间档标记')
+      assert.match(timed.text, /高峰与低谷/, `上下文选择旁没有注明高峰与低谷价格不同：${timed.text}`)
+    },
+  )
+})
+
+// ---------- MODEL-27 / 30 / 46：思考档位 ----------
+
+/** 思考档位规则：正文里的句子，套用到这次刷新产出的型号上。 */
+const EFFORT_SENTENCES = [
+  'kimi-e2e-efforts: output_config.effort levels: low, medium, high; default: medium',
+  'kimi-e2e-efforts: reasoning_effort levels: minimal, low, high; default: high',
+  'kimi-e2e-effort-official: output_config.effort levels: low, high, max; default: max',
+].join('\n')
+
+const effortItems = (models) =>
+  models.map(([model, protocol, field]) => ({
+    protocol,
+    models: [model],
+    field: `${model}: ${field.replace('.', '\\.')}`,
+    levels: `${model}: ${field.replace('.', '\\.')} levels: ([a-z, ]+);`,
+    default: `${model}: ${field.replace('.', '\\.')} levels: [a-z, ]+; default: (\\w+)`,
+  }))
+
+const EFFORT_ITEMS = [
+  ...effortItems([['kimi-e2e-efforts', 'anthropic', 'output_config.effort'], ['kimi-e2e-efforts', 'openai', 'reasoning_effort']]),
+  ...effortItems([['kimi-e2e-effort-official', 'anthropic', 'output_config.effort']]),
+]
+
+const EFFORT_MODELS = [
+  { model: 'kimi-e2e-efforts', input: 9, output: 9 },
+  { model: 'kimi-e2e-no-efforts', input: 8, output: 8 },
+  { model: 'kimi-e2e-effort-official', input: 1, output: 2, maxOutputTokens: 64000, contextWindow: 200000 },
+  { model: 'kimi-e2e-effort-plain', input: 1, output: 2, maxOutputTokens: 64000, contextWindow: 200000 },
+]
+
+desktop('[MODEL-27] 模型菜单显示官方模型表里的思考档位：只显示官方收录的档位，没有的不显示', async (page) => {
+  // 官方模型表里给两个型号写入档位：一个有（anthropic 协议的 low/high/max，默认 max），一个没有。
+  await withOfficialModels(
+    EFFORT_MODELS,
+    async () => {
+      const created = []
+      const openModelMenu = async (model, title) => {
+        const profile = await api(wsBase, token, '/api/workstation/profiles', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: title,
+            kind: 'anthropic',
+            baseUrl: `http://127.0.0.1:${mockPort}`,
+            apiKey: `reg-key-${title}`,
+            models: [model],
+            defaultModel: model,
+          }),
+        })
+        created.push(profile.id)
+        const session = await api(base, token, '/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify({ cwd: repo, profileId: profile.id, model, title }),
+        })
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await gotoSession(page, session.id)
+        await waitModelReady(page)
+        await page.locator('button[aria-label^="选择模型"]').first().click()
+        const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
+        await menu.waitFor()
+        return menu
+      }
+      try {
+        // 官方模型表里有档位：只显示 low / high / max 三档，默认档是 max。
+        const officialMenu = await openModelMenu('kimi-e2e-effort-official', '官方档位账号')
+        const trigger = officialMenu.getByRole('menuitem', { name: /思考强度/ }).first()
+        await trigger.waitFor({ timeout: 10_000 })
+        await waitUntil('模型菜单读到官方默认档', async () => /最高/.test(await trigger.innerText().catch(() => '')), 10_000)
+        await trigger.hover()
+        const submenu = page.locator('[role="menu"][aria-label="思考强度"]').first()
+        await submenu.waitFor({ state: 'visible', timeout: 5_000 })
+        for (const label of ['低', '高', '最高']) {
+          assert.equal(
+            await submenu.getByRole('menuitemradio', { name: label, exact: true }).count(),
+            1,
+            `官方档位缺少 ${label}：${await submenu.innerText()}`,
+          )
+        }
+        for (const label of ['中', '极低', '超高']) {
+          assert.equal(
+            await submenu.getByRole('menuitemradio', { name: label, exact: true }).count(),
+            0,
+            `官方没有收录 ${label} 却显示了：${await submenu.innerText()}`,
+          )
+        }
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+
+        // 官方模型表里没有档位的型号：不显示思考强度。
+        const plainMenu = await openModelMenu('kimi-e2e-effort-plain', '无档位账号')
+        await waitUntil(
+          '没有官方档位的型号不显示思考强度',
+          async () => (await plainMenu.getByRole('menuitem', { name: /思考强度/ }).count()) === 0,
+          20_000,
+        )
+        await page.keyboard.press('Escape')
+      } finally {
+        for (const id of created) {
+          await api(wsBase, token, `/api/workstation/profiles/${id}`, { method: 'DELETE' }).catch(() => undefined)
+        }
+      }
+    },
+    { efforts: EFFORT_ITEMS, effortsText: EFFORT_SENTENCES },
+  )
+})
+
+desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新增与删除档位、选择预设，两种协议各一格', async (page) => {
+  await withOfficialModels(
+    EFFORT_MODELS,
+    async () => {
+      const { content } = await openPrices(page)
+      const row = await modelRow(content, 'kimi-e2e-efforts')
+      const anthropic = row.locator('td[data-effort-cell][data-effort-protocol="anthropic"]').first()
+      const openai = row.locator('td[data-effort-cell][data-effort-protocol="openai"]').first()
+      await anthropic.waitFor({ timeout: 10_000 })
+      await openai.waitFor({ timeout: 10_000 })
+      const anthropicSelect = anthropic.locator('[data-effort-select]').first()
+      const openaiSelect = openai.locator('[data-effort-select]').first()
+      assert.match(await anthropicSelect.innerText(), /中/, `Anthropic 格没有显示官方默认档 medium：${await anthropic.innerText()}`)
+      assert.match(await openaiSelect.innerText(), /高/, `OpenAI 格没有显示官方默认档 high：${await openai.innerText()}`)
+      assert.equal(await customMark(anthropic).count(), 0, '没有手填时不应标「自定义」')
+
+      // 两种协议都没有收录档位的型号：一个下拉，停在「—」。
+      const none = (await modelRow(content, 'kimi-e2e-no-efforts')).locator('td[data-effort-cell][data-effort-protocol="both"]').first()
+      await none.waitFor({ timeout: 10_000 })
+      assert.match(await none.locator('[data-effort-select]').first().innerText(), /—/, '没有收录档位的型号没有显示「—」')
+
+      // 下拉：选项是官方收录的档位；选别的档位后这一格标「自定义」，会话没单独选时按它发送。
+      await anthropicSelect.click()
+      const menu = lastMenu(page)
+      await menu.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.deepEqual(
+        (await menu.getByRole('menuitemradio').allInnerTexts()).map((text) => text.trim()),
+        ['低', '中', '高'],
+        '下拉选项不是官方收录的三档',
+      )
+      await menu.getByRole('menuitemradio', { name: '低', exact: true }).click()
+      await waitUntil('手填默认档写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.defaultEffort === 'low', 10_000)
+      assert.equal(await customMark(anthropic).count(), 1, '手动选了别的档位后没有标「自定义」')
+      assert.match(await anthropicSelect.innerText(), /低/, '下拉没有停在手动选的档位')
+
+      // 新增档位：名字手写（不限六个官方名字），下拉里出现；新增的可以删。
+      await anthropic.locator('[data-effort-add]').first().click()
+      const nameInput = anthropic.locator('input').first()
+      await nameInput.waitFor({ state: 'visible', timeout: 5_000 })
+      await nameInput.fill('none')
+      await nameInput.press('Enter')
+      await waitUntil('新增档位写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.addedLevels?.includes('none') === true, 10_000)
+      await anthropicSelect.click()
+      const withAdded = lastMenu(page)
+      await withAdded.waitFor({ state: 'visible', timeout: 5_000 })
+      assert.equal(await withAdded.getByRole('menuitemradio', { name: 'none', exact: true }).count(), 1, '下拉里没有新增的档位')
+      await page.keyboard.press('Escape')
+      const remove = anthropic.getByRole('button', { name: /删除/ }).first()
+      assert.equal(await remove.count(), 1, '新增的档位没有删除按钮')
+      await remove.click()
+      await waitUntil('新增档位被删掉', async () => !(await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.addedLevels?.includes('none'), 10_000)
+
+      // 选择预设：只列形状与当前协议相符的预设；选中后这一格标「自定义」并显示预设名，档位换成预设的档位。
+      await anthropic.locator('[data-effort-preset]').first().click()
+      const presets = lastMenu(page)
+      await presets.waitFor({ state: 'visible', timeout: 5_000 })
+      const presetNames = (await menuOptionNames(page)).map((text) => text.trim())
+      assert.ok(presetNames.includes('anthropic'), `Anthropic 格没有列出 anthropic 预设：${presetNames}`)
+      assert.ok(presetNames.includes('anthropic-adaptive'), `Anthropic 格没有列出 anthropic-adaptive 预设：${presetNames}`)
+      assert.ok(!presetNames.includes('openai-minimal'), `Anthropic 格列出了 OpenAI 形状的预设：${presetNames}`)
+      assert.ok(presetNames.includes('不使用预设'), `没有「不使用预设」：${presetNames}`)
+      await menuOption(page, 'anthropic-adaptive').click()
+      await waitUntil('预设写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.presetId === 'anthropic-adaptive', 10_000)
+      assert.match(await anthropic.innerText(), /anthropic-adaptive/, '选中预设后这一格没有显示预设名')
+      assert.equal(await customMark(anthropic).count(), 1, '选中预设后没有标「自定义」')
+      await anthropicSelect.click()
+      const presetLevels = lastMenu(page)
+      await presetLevels.waitFor({ state: 'visible', timeout: 5_000 })
+      const levelNames = (await presetLevels.getByRole('menuitemradio').allInnerTexts()).map((text) => text.trim())
+      assert.deepEqual(levelNames, ['低 · low', '中 · medium', '高 · high', '超高 · xhigh', '最高 · max'], `档位没有换成预设的档位：${levelNames}`)
+      await page.keyboard.press('Escape')
+
+      // OpenAI 格列的是 OpenAI 形状的预设。
+      await openai.locator('[data-effort-preset]').first().click()
+      const openaiPresets = lastMenu(page)
+      await openaiPresets.waitFor({ state: 'visible', timeout: 5_000 })
+      const openaiNames = (await menuOptionNames(page)).map((text) => text.trim())
+      assert.ok(openaiNames.includes('openai-minimal') && openaiNames.includes('openai-reasoning'), `OpenAI 格没有列出 OpenAI 形状的预设：${openaiNames}`)
+      assert.ok(!openaiNames.includes('anthropic'), `OpenAI 格列出了 Anthropic 形状的预设：${openaiNames}`)
+      await page.keyboard.press('Escape')
+
+      // 取消预设：回到官方档位。
+      await anthropic.locator('[data-effort-preset]').first().click()
+      await menuOption(page, '不使用预设').click()
+      await waitUntil('预设被取消', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.presetId === undefined, 10_000)
+      await closeSettings(page)
+    },
+    { efforts: EFFORT_ITEMS, effortsText: EFFORT_SENTENCES },
+  )
+})
+
+desktop('[MODEL-46] 管理预设：内置七份可查；新增的预设只出现在形状相符的协议下；改预设与删预设后顶部列出受影响的模型', async (page) => {
+  await withOfficialModels(
+    EFFORT_MODELS,
+    async () => {
+      const { dialog, content } = await openPrices(page)
+      const row = await modelRow(content, 'kimi-e2e-efforts')
+      const anthropic = row.locator('td[data-effort-cell][data-effort-protocol="anthropic"]').first()
+      const openai = row.locator('td[data-effort-cell][data-effort-protocol="openai"]').first()
+      await anthropic.waitFor({ timeout: 10_000 })
+
+      // 管理预设：列出随安装带来的七份。
+      await content.locator('[data-effort-presets-manage]').first().click()
+      const manage = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+      await manage.waitFor({ state: 'visible', timeout: 10_000 })
+      const manageText = await manage.innerText()
+      for (const name of ['anthropic', 'anthropic-adaptive', 'openai-minimal', 'openai-reasoning', 'gemini', 'grok-mini', 'grok']) {
+        assert.ok(manageText.includes(name), `管理预设里没有 ${name}：${manageText}`)
+      }
+      await page.keyboard.press('Escape')
+      await manage.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+
+      // 新增一份 OpenAI 形状的预设：只出现在 OpenAI 格里。
+      const { preset } = await api(base, token, '/api/effort-presets', {
         method: 'POST',
         body: JSON.stringify({
-          name: title,
-          kind: 'anthropic',
-          baseUrl: `http://127.0.0.1:${mockPort}`,
-          apiKey: `reg-key-${title}`,
-          models: [model],
-          defaultModel: model,
+          name: 'e2e 预设',
+          shape: 'openai',
+          levels: ['low', 'ultra'],
+          labels: { low: '低 · low', ultra: '极高 · ultra' },
         }),
       })
-      created.push(profile.id)
-      const session = await api(base, token, '/api/sessions', {
-        method: 'POST',
-        body: JSON.stringify({ cwd: repo, profileId: profile.id, model, title }),
-      })
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await gotoSession(page, session.id)
-      await waitModelReady(page)
-      await page.locator('button[aria-label^="选择模型"]').first().click()
-      const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
-      await menu.waitFor()
-      return menu
-    }
+      try {
+        await openai.locator('[data-effort-preset]').first().click()
+        const openaiPresets = lastMenu(page)
+        await openaiPresets.waitFor({ state: 'visible', timeout: 5_000 })
+        assert.equal(await menuOption(page, 'e2e 预设').count(), 1, '新增的预设没有出现在 OpenAI 格')
+        await page.keyboard.press('Escape')
+        await anthropic.locator('[data-effort-preset]').first().click()
+        const anthropicPresets = lastMenu(page)
+        await anthropicPresets.waitFor({ state: 'visible', timeout: 5_000 })
+        assert.equal(await menuOption(page, 'e2e 预设').count(), 0, 'OpenAI 形状的预设出现在了 Anthropic 格')
+        await page.keyboard.press('Escape')
 
-    // 官方模型表里有档位：只显示 low / high / max 三档。
-    const officialMenu = await openModelMenu('e2e-effort-official-model', '官方档位账号')
-    const trigger = officialMenu.getByRole('menuitem', { name: /思考强度/ }).first()
-    await trigger.waitFor({ timeout: 10_000 })
-    // 能力接口返回前先用离线兜底档位，等官方默认档出现再断言。
-    await waitUntil(
-      '模型菜单读到官方默认档',
-      async () => (await trigger.innerText().catch(() => '')).includes('默认（最高）'),
-      10_000,
-    )
-    await trigger.hover()
-    const submenu = page.locator('[role="menu"][aria-label="思考强度"]').first()
-    await submenu.waitFor({ state: 'visible', timeout: 5_000 })
-    await waitUntil(
-      '官方收录的档位生效',
-      async () => (await submenu.getByRole('menuitemradio', { name: '中', exact: true }).count()) === 0,
-      10_000,
-    )
-    for (const label of ['低', '高', '最高']) {
-      assert.equal(
-        await submenu.getByRole('menuitemradio', { name: label, exact: true }).count(),
-        1,
-        `官方档位缺少 ${label}：${await submenu.innerText()}`,
-      )
-    }
-    for (const label of ['中', '极低', '超高']) {
-      assert.equal(
-        await submenu.getByRole('menuitemradio', { name: label, exact: true }).count(),
-        0,
-        `官方没有收录 ${label} 却显示了：${await submenu.innerText()}`,
-      )
-    }
-    assert.match(await trigger.innerText(), /默认（最高）/, '模型菜单没有显示官方默认档')
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
+        // 选它、手填默认档 ultra；改预设把 ultra 去掉 → 手填默认档不在档位列表里，顶部列出受影响的模型。
+        await openai.locator('[data-effort-preset]').first().click()
+        await menuOption(page, 'e2e 预设').click()
+        await waitUntil('预设写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.openai?.presetId === preset.id, 10_000)
+        await openai.locator('[data-effort-select]').first().click()
+        await page.locator('[role="menu"]').last().getByRole('menuitemradio', { name: '极高 · ultra', exact: true }).click()
+        await waitUntil('手填默认档写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.openai?.defaultEffort === 'ultra', 10_000)
 
-    // 官方模型表里没有档位的型号：不显示思考强度。
-    const plainMenu = await openModelMenu('e2e-effort-plain-model', '无档位账号')
-    await waitUntil(
-      '没有官方档位的型号不显示思考强度',
-      async () => (await plainMenu.getByRole('menuitem', { name: /思考强度/ }).count()) === 0,
-      20_000,
-    )
-    await page.keyboard.press('Escape')
-  } finally {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({ models: targetVendor.models }),
-    }).catch(() => undefined)
-    for (const id of created) {
-      await api(wsBase, token, `/api/workstation/profiles/${id}`, { method: 'DELETE' }).catch(() => undefined)
-    }
-  }
+        const changed = await api(base, token, `/api/effort-presets/${encodeURIComponent(preset.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ levels: ['low'], labels: { low: '低 · low' } }),
+        })
+        assert.ok(
+          changed.affected?.some((item) => item.model === 'kimi-e2e-efforts' && item.protocol === 'openai' && item.reason === 'default-removed'),
+          `改预设后没有列出默认档失效的模型：${JSON.stringify(changed.affected)}`,
+        )
+        const affected = content.locator('[data-price-affected]').first()
+        await affected.waitFor({ state: 'visible', timeout: 10_000 })
+        const affectedText = await affected.innerText()
+        assert.ok(affectedText.includes('kimi-e2e-efforts'), `顶部没有列出受影响的模型：${affectedText}`)
+        assert.match(affectedText, /默认档已不在档位列表里/, `顶部没有写明原因：${affectedText}`)
+
+        // 删预设：引用它的模型被列出来，预设引用一并清掉。
+        const removed = await api(base, token, `/api/effort-presets/${encodeURIComponent(preset.id)}`, { method: 'DELETE' })
+        assert.ok(
+          removed.affected?.some((item) => item.model === 'kimi-e2e-efforts' && item.protocol === 'openai' && item.reason === 'preset-removed'),
+          `删预设后没有列出引用它的模型：${JSON.stringify(removed.affected)}`,
+        )
+        await waitUntil(
+          '顶部列出预设被删的模型',
+          async () => /预设已删除/.test(await affected.innerText().catch(() => '')),
+          10_000,
+        )
+        assert.equal((await customFor('kimi-e2e-efforts'))?.efforts?.openai?.presetId, undefined, '删预设后引用没有清掉')
+      } finally {
+        await api(base, token, `/api/effort-presets/${encodeURIComponent(preset.id)}`, { method: 'DELETE' }).catch(() => undefined)
+        await closeSettings(page).catch(() => undefined)
+      }
+    },
+    { efforts: EFFORT_ITEMS, effortsText: EFFORT_SENTENCES },
+  )
 })
 
-desktop('[MODEL-30] 模型价格页列出每个模型的思考档位：两种协议分别列出档位与默认档，没有收录的显示「—」', async (page) => {
-  const table = await api(base, token, '/api/model-prices')
-  const targetVendor =
-    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
-  try {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({
-        models: [
-          ...targetVendor.models,
-          {
-            model: 'e2e-efforts-model',
-            input: 9,
-            output: 9,
-            efforts: {
-              anthropic: { levels: ['low', 'medium', 'high'], defaultEffort: 'medium' },
-              openai: { levels: ['minimal', 'low', 'high'], defaultEffort: 'high' },
-            },
-          },
-          { model: 'e2e-no-efforts-model', input: 8, output: 8 },
-        ],
-      }),
-    })
-    const dialog = await openModelPrices(page)
-    const content = dialog.locator('[data-settings-page-content]').first()
-    await content.waitFor({ state: 'visible', timeout: 10_000 })
-    await waitUntil(
-      '「模型价格」页加载出测试模型',
-      async () => (await content.innerText()).includes('e2e-efforts-model'),
-      20_000,
-    )
-    const pageText = await content.innerText()
-    assert.ok(pageText.includes('思考档位'), `「模型价格」没有「思考档位」列：${pageText.slice(0, 400)}`)
+// ---------- MODEL-37：LiteLLM ----------
 
-    const rowOf = async (model) => {
-      const row = content.locator('tr').filter({ hasText: model }).first()
-      await row.waitFor({ timeout: 10_000 })
-      return row
-    }
-    const effortsRow = await rowOf('e2e-efforts-model')
-    const effortsText = await effortsRow.innerText()
-    for (const level of ['minimal', 'low', 'medium', 'high']) {
-      assert.ok(effortsText.includes(level), `「思考档位」列没有列出档位 ${level}：${effortsText}`)
-    }
-    assert.match(effortsText, /Anthropic|output_config/i, `没有分别列出 anthropic 协议：${effortsText}`)
-    assert.match(effortsText, /OpenAI|reasoning_effort/i, `没有分别列出 openai 协议：${effortsText}`)
-    const effortDefaults = await effortsRow.locator('[data-effort-default="true"]').allInnerTexts()
-    assert.deepStrictEqual(effortDefaults, ['medium', 'high'], `没有标出两种协议各自的默认档：${effortsText}`)
-
-    const noneText = await (await rowOf('e2e-no-efforts-model')).innerText()
-    assert.match(noneText, /—/, `没有收录档位的模型没有显示「—」：${noneText}`)
-    await closeSettings(page)
-  } finally {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({ models: targetVendor.models }),
-    }).catch(() => undefined)
-  }
-})
-
-desktop('[MODEL-26] 有分段价的模型在「只用 200K」旁显示阈值', async (page) => {
-  const table = await api(base, token, '/api/model-prices')
-  const targetVendor =
-    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
-  try {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({
-        models: [
-          ...targetVendor.models,
-          {
-            model: 'e2e-ctx-threshold-model',
-            input: 1,
-            output: 2,
-            maxOutputTokens: 64000,
-            contextWindow: 1000000,
-            longPrompt: { threshold: 150000, rates: { input: 2, output: 8 } },
-          },
-        ],
-      }),
-    })
-    const info = await api(
-      base,
-      token,
-      '/api/models/capabilities?profileId=p-limit&groupId=g-context-threshold&model=e2e-ctx-threshold-model',
-    )
-    assert.equal(info.longContext?.threshold, 150000, '能力接口没有给出分段价阈值')
-
-    await openSession(page, 'ctx-threshold')
-    await waitModelReady(page)
-    await page.locator('button[aria-label^="选择模型"]').first().click()
-    const menu = page.locator('[role="menu"][aria-label="选择模型"]').first()
-    await menu.waitFor()
-    // 分组名「上下文分段价」也含「上下文」，只认底部的上下文子菜单触发器。
-    const trigger = menu.getByRole('menuitem', { name: /^上下文 (完整|200K)/ }).first()
-    await trigger.waitFor({ timeout: 10_000 })
-    await trigger.hover()
-    const submenu = page.locator('[role="menu"][aria-label="上下文"]').first()
-    await submenu.waitFor({ state: 'visible', timeout: 5_000 })
-    const text = await submenu.innerText()
+desktop('[MODEL-37] 模型价格页：官方缺的最大输出与上下文长度显示 LiteLLM 的值，标来源、条目键与取数日期', async (page) => {
+  await withOfficialModels([{ model: 'kimi-e2e-litellm-partial', input: 8, output: 8 }], async (vendor) => {
+    const view = await api(base, token, `/api/model-prices/litellm?vendorId=${encodeURIComponent(vendor.id)}`)
     assert.ok(
-      showsTokens(text, 150000),
-      `上下文选择旁没有显示分段价阈值：${text}`,
-    )
-    await page.keyboard.press('Escape')
-  } finally {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({ models: targetVendor.models }),
-    }).catch(() => undefined)
-  }
-})
-
-desktop('[MODEL-37] 模型价格页：官方缺的最大输出与上下文长度显示 LiteLLM 的值，标来源、条目键与取数日期；仅 LiteLLM 的型号另列', async (page) => {
-  const table = await api(base, token, '/api/model-prices')
-  const targetVendor =
-    table.vendors.find((item) => /anthropic/i.test(`${item.id} ${item.label}`)) ?? table.vendors[0]
-  try {
-    // 官方表里有这一行，但官方没有最大输出与上下文长度；值由 LiteLLM 夹具补上。
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({
-        models: [...targetVendor.models, { model: 'e2e-litellm-partial-model', input: 8, output: 8 }],
-      }),
-    })
-    const view = await api(
-      base,
-      token,
-      `/api/model-prices/litellm?vendorId=${encodeURIComponent(targetVendor.id)}`,
-    )
-    assert.ok(
-      view.matches?.['e2e-litellm-partial-model'],
+      view.matches?.['kimi-e2e-litellm-partial'],
       `接口没有给出官方型号的 LiteLLM 条目：${JSON.stringify(view.matches)}`,
     )
+    assert.equal(view.others, undefined, '接口仍返回只在 LiteLLM 里有的型号')
 
-    const dialog = await openModelPrices(page)
-    const content = dialog.locator('[data-settings-page-content]').first()
-    await content.waitFor({ state: 'visible', timeout: 10_000 })
-    // 「只在 LiteLLM 里有的型号」折叠列出：先把折叠区块展开（details 或 aria-expanded 按钮）。
-    for (const details of await content.locator('details').all()) {
-      await details.evaluate((el) => {
-        el.open = true
-      }).catch(() => undefined)
+    const { content } = await openPrices(page)
+    const row = await modelRow(content, 'kimi-e2e-litellm-partial')
+    for (const [field, value] of [
+      ['maxOutputTokens', 55555],
+      ['contextWindow', 333000],
+    ]) {
+      const cell = priceCell(row, field)
+      assert.equal(await cell.locator('[data-litellm]').count(), 1, `${field} 格子没有标「LiteLLM」`)
+      assert.ok(showsTokens(await cell.innerText(), value), `${field} 没有显示 LiteLLM 的值`)
     }
-    for (const button of await content.locator('[aria-expanded="false"]').all()) {
-      const label = (await button.innerText().catch(() => '')) || ''
-      if (/LiteLLM|只在|其它|其他|更多|型号/i.test(label)) await button.click().catch(() => undefined)
-    }
-
-    const row = content.locator('tr').filter({ hasText: 'e2e-litellm-partial-model' }).first()
-    await row.waitFor({ timeout: 10_000 })
-    const rowText = await row.innerText()
-    assert.match(rowText, /LiteLLM/, `LiteLLM 补上的值旁边没有标「LiteLLM」：${rowText}`)
-    assert.ok(showsTokens(rowText, 55555), `最大输出没有显示 LiteLLM 的值：${rowText}`)
-    assert.ok(showsTokens(rowText, 333000), `上下文长度没有显示 LiteLLM 的值：${rowText}`)
 
     const text = await content.innerText()
-    assert.ok(text.includes('LiteLLM'), `「模型价格」页没有出现「LiteLLM」：${text.slice(0, 400)}`)
-    assert.ok(
-      text.includes('e2e-litellm-only-model'),
-      `只在 LiteLLM 里有的型号没有另列：${text.slice(0, 800)}`,
-    )
+    assert.equal(await content.locator('[data-litellm-others]').count(), 0, '页面仍有「只在 LiteLLM 里有的型号」区块')
     // 取数日期与文件地址以接口返回的为准（前面的刷新用例可能刚更新过副本）。
     const fetched = new Date(view.fetchedAt)
     const fetchedText = `${fetched.getFullYear()}-${String(fetched.getMonth() + 1).padStart(2, '0')}-${String(fetched.getDate()).padStart(2, '0')}`
     assert.ok(text.includes(fetchedText), `页面没有写明 LiteLLM 数据的取数日期（${fetchedText}）：${text.slice(0, 400)}`)
-    assert.ok(text.includes(view.url), `页面没有写明 LiteLLM 数据文件地址（${view.url}）`)
+    assert.ok(text.includes(view.url), '页面没有写明 LiteLLM 数据文件地址')
 
     const links = await content.locator('a[href]').evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute('href') ?? ''),
@@ -2913,21 +2736,16 @@ desktop('[MODEL-37] 模型价格页：官方缺的最大输出与上下文长度
         ),
       )
     assert.ok(
-      `${text}\n${hints.join('\n')}`.includes('anthropic/e2e-litellm-partial-model'),
+      `${text}\n${hints.join('\n')}`.includes('moonshot/kimi-e2e-litellm-partial'),
       '看不到 LiteLLM 条目键',
     )
     await closeSettings(page)
-  } finally {
-    await api(base, token, `/api/model-prices/vendors/${encodeURIComponent(targetVendor.id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({ models: targetVendor.models }),
-    }).catch(() => undefined)
-  }
+  })
 })
 
 // ---------- MODEL-35：单价未知不能发送 ----------
 
-desktop('[MODEL-35] 单价未知的模型发送时报错：错误行写明模型名与两种补法，上游没有收到请求', async (page) => {
+desktop('[MODEL-35] 单价未知的模型发送时报错：错误行写明模型名与补法，上游没有收到请求', async (page) => {
   const unknownProfile = await api(wsBase, token, '/api/workstation/profiles', {
     method: 'POST',
     body: JSON.stringify({
@@ -2937,8 +2755,6 @@ desktop('[MODEL-35] 单价未知的模型发送时报错：错误行写明模型
       apiKey: 'reg-key-price-unknown-send',
       models: ['e2e-price-unknown-send'],
       defaultModel: 'e2e-price-unknown-send',
-      // 输出上限与上下文长度显式给出：本轮只因单价未知而失败。
-      modelCapabilities: { 'e2e-price-unknown-send': { maxOutputTokens: 64000, contextWindow: 200000 } },
     }),
   })
   try {
@@ -2960,20 +2776,23 @@ desktop('[MODEL-35] 单价未知的模型发送时报错：错误行写明模型
     const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
     await capsule.waitFor({ state: 'visible', timeout: 30_000 })
     await waitUntil(
-      '错误行写明模型名与两种补法',
+      '错误行写明模型名与补法',
       async () => {
-        const text = await capsule.innerText().catch(() => '')
-        return text.includes('e2e-price-unknown-send') && /单价/.test(text) && /模型价格/.test(text) && /分组/.test(text)
+        const text = (await capsule.innerText().catch(() => '')).replace(/\s+/g, '')
+        return text.includes('e2e-price-unknown-send') && /单价未知，无法发送请求。它不在官方模型表里，请到.模型价格.页刷新对应厂商的官方数据/.test(text)
       },
       15_000,
     )
+    const text = (await capsule.innerText()).replace(/\s+/g, '')
+    assert.match(text, /官方页面上没有这个型号时无法使用/, `错误行没有写明官方页面上没有时无法使用：${text}`)
+    assert.match(text, /手填不到/, `错误行没有写明价格页没有这一行：${text}`)
     await waitUntil(
       '回合结束',
       async () => (await api(base, token, `/api/sessions/${created.id}`)).status !== 'running',
       15_000,
     )
     assert.equal(
-      provider.seenUserTexts.slice(seenBefore).some((text) => text.includes('[#unknown-price]')),
+      provider.seenUserTexts.slice(seenBefore).some((item) => item.includes('[#unknown-price]')),
       false,
       '单价未知时仍向上游发了请求',
     )
@@ -2982,6 +2801,356 @@ desktop('[MODEL-35] 单价未知的模型发送时报错：错误行写明模型
       () => undefined,
     )
   }
+})
+
+// ---------- MODEL-38 / 39 / 40：格子手填与清空 ----------
+
+desktop('[MODEL-38/39] 每个数值格点击进入编辑：手填后标「自定义」并全局生效，Esc 放弃，提交空内容即清空', async (page) => {
+  await withOfficialModels(
+    [
+      { model: 'kimi-e2e-full', input: 9, output: 9, cacheWrite5m: 1, cacheRead: 0.5, maxOutputTokens: 131072, contextWindow: 1000000 },
+      {
+        model: 'kimi-e2e-prompt-tiers',
+        contextWindow: 2000000,
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 512000, rates: { input: 1, output: 2 } },
+          { kind: 'prompt', id: 'prompt:512000', from: 512000, to: 1000000, rates: { input: 2, output: 8 } },
+          { kind: 'prompt', id: 'prompt:1000000', from: 1000000, rates: { input: 4, output: 16 } },
+        ],
+      },
+    ],
+    async () => {
+      const { content } = await openPrices(page)
+      const row = await modelRow(content, 'kimi-e2e-full')
+      const input = priceCell(row, 'input')
+      assert.equal(await customMark(input).count(), 0, '没有手填的格子不应标「自定义」')
+
+      // Esc 放弃：值不变。
+      await input.click()
+      const editor = input.locator('input').first()
+      await editor.waitFor({ state: 'visible', timeout: 5_000 })
+      await editor.fill('7.5')
+      await editor.press('Escape')
+      await editor.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {})
+      assert.match(await input.innerText(), /\$9(?:\.0+)?(?![\d.])/, 'Esc 之后格子被改掉了')
+      assert.equal(await customMark(input).count(), 0, 'Esc 之后格子标了「自定义」')
+
+      // 手填：值后标「自定义」，写进手填值文件。
+      await editCell(input, '7.5')
+      assert.match(await input.innerText(), /\$7\.5(?![\d])/, `格子没有显示手填值：${await input.innerText()}`)
+      assert.equal(await customMark(input).count(), 1, '手填后没有标「自定义」')
+      assert.equal((await customFor('kimi-e2e-full'))?.input, 7.5, '手填值没有写进手填值文件')
+
+      // 分段价的每一档单价也能手填。
+      const tierCell = content.locator('td[data-price-cell="input"][data-price-tier="prompt:512000"]').first()
+      await tierCell.waitFor({ timeout: 10_000 })
+      await editCell(tierCell, '3.25')
+      assert.equal(await customMark(tierCell).count(), 1, '档位单价手填后没有标「自定义」')
+      assert.equal((await customFor('kimi-e2e-prompt-tiers'))?.tiers?.['prompt:512000']?.input, 3.25, '档位单价没有写进手填值文件')
+
+      // 全局生效：刷新页面后仍在。
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      const reopened = await openPrices(page)
+      const reopenedCell = priceCell(await modelRow(reopened.content, 'kimi-e2e-full'), 'input')
+      assert.match(await reopenedCell.innerText(), /\$7\.5(?![\d])/, '刷新页面后手填值丢了')
+      assert.equal(await customMark(reopenedCell).count(), 1, '刷新页面后「自定义」标记丢了')
+
+      // 提交空内容即清空这一格的手填值。
+      await editCell(reopenedCell, '')
+      assert.equal(await customMark(reopenedCell).count(), 0, '清空后仍标「自定义」')
+      assert.match(await reopenedCell.innerText(), /\$9(?:\.0+)?(?![\d.])/, '清空后没有回到官方值')
+      assert.equal((await customFor('kimi-e2e-full'))?.input, undefined, '清空后手填值文件里还在')
+      await closeSettings(page)
+    },
+  )
+})
+
+desktop('[MODEL-40] 厂商页顶部「清空手填值」：先弹确认，确认后这一页的手填内容全部清掉', async (page) => {
+  await withOfficialModels(
+    [{ model: 'kimi-e2e-full', input: 9, output: 9, maxOutputTokens: 131072, contextWindow: 1000000 }],
+    async (vendor) => {
+      await setCell('kimi-e2e-full', { field: 'input' }, 7.5)
+      await setCell('kimi-e2e-full', { field: 'maxOutputTokens' }, 20000)
+      const { content } = await openPrices(page)
+      const section = await showVendor(content, vendor)
+      const row = await modelRow(content, 'kimi-e2e-full')
+      assert.equal(await customMark(row).count(), 2, '两格手填没有都标「自定义」')
+
+      // 取消：什么都不清。
+      const clear = section.locator('[data-price-custom-clear]').first()
+      await clear.click()
+      const confirmDialog = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+      await confirmDialog.waitFor({ state: 'visible', timeout: 10_000 })
+      assert.match(await confirmDialog.innerText(), /手填/, `确认弹窗没有说明清掉的是什么：${await confirmDialog.innerText()}`)
+      await page.keyboard.press('Escape')
+      await confirmDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      assert.equal(await customMark(row).count(), 2, '取消后手填值被清掉了')
+
+      // 确认：这一页全部清掉。
+      await clear.click()
+      await page.locator('[role="dialog"]:not([aria-label="设置"])').last().locator('[data-price-custom-clear-confirm]').first().click()
+      await waitUntil('手填标记全部消失', async () => (await section.locator('span[data-price-custom="true"]').count()) === 0, 10_000)
+      assert.equal(await customFor('kimi-e2e-full'), undefined, '手填值文件里这一页的内容没有清掉')
+      assert.match(await priceCell(row, 'input').innerText(), /\$9(?:\.0+)?(?![\d.])/, '清空后没有回到官方值')
+      await closeSettings(page)
+    },
+  )
+})
+
+// ---------- MODEL-41：刷新预览里的冲突与选择 ----------
+
+desktop('[MODEL-41] 刷新预览：手填格远端值变了才列为冲突；保留手填 / 采用远端；没选完不能写入；预览过期要重新刷新', async (page) => {
+  const vendor = await fixtureVendor()
+  const models = [
+    ...vendor.models,
+    { model: 'kimi-e2e-full', input: 9, output: 9, maxOutputTokens: 131072, contextWindow: 1000000 },
+  ]
+  const changed = models.map((item) => (item.model === 'kimi-e2e-full' ? { ...item, input: 9.5 } : item))
+  const changedAgain = models.map((item) => (item.model === 'kimi-e2e-full' ? { ...item, input: 9.9 } : item))
+  const first = await previewWith(vendor.id, { models })
+  await applyPreview(vendor.id, first.previewId, [])
+  try {
+    await setCell('kimi-e2e-full', { field: 'input' }, 7.5)
+    await setCell('kimi-e2e-full', { field: 'output' }, 9)
+
+    // 远端 input 变了（9 → 9.5）：input 列为冲突；output 没变（9 → 9）且与手填值相等：不列。
+    await previewWith(vendor.id, { models: changed })
+    const { content } = await openPrices(page)
+    const section = await showVendor(content, vendor)
+    await section.getByRole('button', { name: /刷新/ }).first().click()
+    const preview = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+    await preview.waitFor({ state: 'visible', timeout: 10_000 })
+    const conflicts = preview.locator('[data-price-conflicts]').first()
+    await conflicts.waitFor({ state: 'visible', timeout: 10_000 })
+    const conflict = conflicts.locator('[data-price-conflict="kimi-e2e-full|input"]').first()
+    await conflict.waitFor({ timeout: 10_000 })
+    const conflictText = await conflict.innerText()
+    assert.match(conflictText, /7\.5/, `冲突没有展示手填值：${conflictText}`)
+    assert.match(conflictText, /9\.5/, `冲突没有展示远端值：${conflictText}`)
+    assert.match(conflictText, /官方/, `冲突没有写明远端来源：${conflictText}`)
+    assert.equal(await conflicts.locator('[data-price-conflict="kimi-e2e-full|output"]').count(), 0, '远端没变的格子被列成了冲突')
+    const apply = preview.locator('[data-price-apply]').first()
+    assert.equal(await apply.isDisabled(), true, '还有冲突没选定时「写入」应不可用')
+
+    // 保留手填：写入后手填值还在。
+    await conflict.locator('[data-price-choice="keep"]').first().click()
+    assert.equal(await apply.isDisabled(), false, '选完之后「写入」应可用')
+    await apply.click()
+    await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    assert.equal((await customFor('kimi-e2e-full'))?.input, 7.5, '保留手填后手填值丢了')
+    const row = await modelRow(content, 'kimi-e2e-full')
+    assert.match(await priceCell(row, 'input').innerText(), /\$7\.5(?![\d])/, '保留手填后格子没有显示手填值')
+    assert.equal(await customMark(priceCell(row, 'input')).count(), 1, '保留手填后格子没有标「自定义」')
+
+    // 采用远端：清掉这一格的手填值。
+    await previewWith(vendor.id, { models: changedAgain })
+    await section.getByRole('button', { name: /刷新/ }).first().click()
+    const second = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+    await second.waitFor({ state: 'visible', timeout: 10_000 })
+    const secondConflict = second.locator('[data-price-conflict="kimi-e2e-full|input"]').first()
+    await secondConflict.waitFor({ timeout: 10_000 })
+    await secondConflict.locator('[data-price-choice="remote"]').first().click()
+    await second.locator('[data-price-apply]').first().click()
+    await second.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    assert.equal((await customFor('kimi-e2e-full'))?.input, undefined, '采用远端后手填值没有清掉')
+    const afterRow = await modelRow(content, 'kimi-e2e-full')
+    assert.match(await priceCell(afterRow, 'input').innerText(), /\$9\.9(?![\d])/, '采用远端后格子没有显示远端值')
+    assert.equal(await customMark(priceCell(afterRow, 'input')).count(), 0, '采用远端后格子仍标「自定义」')
+
+    // 预览之后手填值被改过：旧预览作废，关掉预览并提示重新刷新。
+    await previewWith(vendor.id, { models: changedAgain })
+    await section.getByRole('button', { name: /刷新/ }).first().click()
+    const stale = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+    await stale.waitFor({ state: 'visible', timeout: 10_000 })
+    await setCell('kimi-e2e-full', { field: 'output' }, 8.5)
+    await stale.locator('[data-price-apply]').first().click()
+    await stale.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    await content.getByText(/预览已过期，请重新刷新/).first().waitFor({ state: 'visible', timeout: 10_000 })
+    await closeSettings(page)
+  } finally {
+    await restoreVendor(vendor).catch(() => undefined)
+  }
+})
+
+desktop('[MODEL-41] 手填默认档在刷新后不在官方档位里：列为冲突，保留则转为新增档位', async (page) => {
+  const vendor = await fixtureVendor()
+  const official = [
+    ...vendor.models,
+    { model: 'kimi-e2e-effort-official', input: 1, output: 2, maxOutputTokens: 64000, contextWindow: 200000 },
+  ]
+  const before = {
+    models: official,
+    efforts: effortItems([['kimi-e2e-effort-official', 'anthropic', 'output_config.effort']]),
+    effortsText: 'kimi-e2e-effort-official: output_config.effort levels: low, high, max; default: max',
+  }
+  const after = {
+    models: official,
+    efforts: effortItems([['kimi-e2e-effort-official', 'anthropic', 'output_config.effort']]),
+    effortsText: 'kimi-e2e-effort-official: output_config.effort levels: high, max; default: max',
+  }
+  const first = await previewWith(vendor.id, before)
+  await applyPreview(vendor.id, first.previewId, [])
+  try {
+    await setCell('kimi-e2e-effort-official', { effort: 'anthropic', defaultEffort: true }, 'low')
+    await previewWith(vendor.id, after)
+    const { content } = await openPrices(page)
+    const section = await showVendor(content, vendor)
+    await section.getByRole('button', { name: /刷新/ }).first().click()
+    const preview = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+    await preview.waitFor({ state: 'visible', timeout: 10_000 })
+    const conflict = preview.locator('[data-price-conflict="kimi-e2e-effort-official|effort:anthropic"]').first()
+    await conflict.waitFor({ timeout: 10_000 })
+    const text = await conflict.innerText()
+    assert.match(text, /low/, `默认档冲突没有展示手填默认档：${text}`)
+    assert.match(text, /max/, `默认档冲突没有展示远端默认档：${text}`)
+    assert.match(text, /转为新增档位/, `保留旁没有写明转为新增档位：${text}`)
+    await conflict.locator('[data-price-choice="keep"]').first().click()
+    await preview.locator('[data-price-apply]').first().click()
+    await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    const custom = (await customFor('kimi-e2e-effort-official'))?.efforts?.anthropic
+    assert.equal(custom?.defaultEffort, 'low', '保留后手填默认档丢了')
+    assert.deepEqual(custom?.addedLevels, ['low'], '保留后没有把它转成新增档位')
+    await closeSettings(page)
+  } finally {
+    await restoreVendor(vendor).catch(() => undefined)
+  }
+})
+
+// ---------- MODEL-44 / 45：分段价的多行展示 ----------
+
+desktop('[MODEL-44/45] 有分段价的型号占多行：提示长度档标区间，时间档标高峰 / 低谷并悬停显示时段', async (page) => {
+  await withOfficialModels(
+    [
+      {
+        model: 'kimi-e2e-prompt-tiers',
+        contextWindow: 2000000,
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 512000, rates: { input: 1, output: 2 } },
+          { kind: 'prompt', id: 'prompt:512000', from: 512000, to: 1000000, rates: { input: 2, output: 8 } },
+          { kind: 'prompt', id: 'prompt:1000000', from: 1000000, rates: { input: 4, output: 16 } },
+        ],
+      },
+      {
+        model: 'kimi-e2e-prompt-tiers-noctx',
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 256000, rates: { input: 1, output: 2 } },
+          { kind: 'prompt', id: 'prompt:256000', from: 256000, rates: { input: 2, output: 8 } },
+        ],
+      },
+      {
+        model: 'kimi-e2e-time-tiers',
+        contextWindow: 1000000,
+        tiers: [
+          {
+            kind: 'time',
+            id: 'time:peak',
+            label: '高峰',
+            timezone: 'UTC',
+            windows: [
+              { start: '01:00', end: '04:00' },
+              { start: '06:00', end: '10:00' },
+            ],
+            weekdays: [1, 2, 3, 4, 5],
+            rates: { input: 2, output: 8 },
+          },
+          { kind: 'time', id: 'time:offpeak', label: '低谷', timezone: 'UTC', otherwise: true, rates: { input: 1, output: 2 } },
+        ],
+      },
+    ],
+    async (vendor) => {
+      // 接口里每一档都收进来了。
+      const table = await priceApi('')
+      const stored = table.vendors.find((item) => item.id === vendor.id)?.models ?? []
+      const prompt = stored.find((item) => item.model === 'kimi-e2e-prompt-tiers')
+      assert.deepEqual(prompt?.tiers?.map((tier) => tier.id), ['prompt:0', 'prompt:512000', 'prompt:1000000'], '提示长度档没有按档收录')
+      const timed = stored.find((item) => item.model === 'kimi-e2e-time-tiers')
+      assert.deepEqual(timed?.tiers?.map((tier) => tier.id), ['time:peak', 'time:offpeak'], '时间档没有按档收录')
+
+      const { content } = await openPrices(page)
+      const rows = await modelRows(content, 'kimi-e2e-prompt-tiers')
+      assert.equal(await rows.count(), 3, `有分段价的型号应占三行：${await rows.allInnerTexts()}`)
+      const labels = await rows.locator('[data-price-tier-label]').allInnerTexts()
+      assert.match(labels[0], /\[\s*0\s*~\s*512\s*k\s*\]/i, `第一档区间不对：${labels[0]}`)
+      assert.match(labels[1], /\[\s*512\s*k\s*~\s*1\s*M\s*\]/i, `第二档区间不对：${labels[1]}`)
+      assert.match(labels[2], /\[\s*1\s*M\s*~\s*2\s*M\s*\]/i, `最后一档的上限不是该模型的上下文长度：${labels[2]}`)
+      // 每一档有自己的单价格。
+      assert.match(
+        await content.locator('td[data-price-cell="input"][data-price-tier="prompt:512000"]').first().innerText(),
+        /\$2(?:\.0+)?(?![\d.])/,
+        '第二档的输入单价不对',
+      )
+      // 模型名、最大输出、上下文长度跨行：只在第一行出现一次。
+      assert.equal(await rows.locator('td[data-price-cell="contextWindow"]').count(), 1, '上下文长度没有跨行')
+
+      // 没有上下文长度的型号：最后一档的上限写 -。
+      const noctx = await modelRows(content, 'kimi-e2e-prompt-tiers-noctx')
+      const noctxLabels = await noctx.locator('[data-price-tier-label]').allInnerTexts()
+      assert.match(noctxLabels[0], /\[\s*0\s*~\s*256\s*k\s*\]/i, `第一档区间不对：${noctxLabels[0]}`)
+      assert.match(noctxLabels[1], /\[\s*256\s*k\s*~\s*-\s*\]/i, `没有上下文长度时最后一档上限不是 -：${noctxLabels[1]}`)
+
+      // 时间档：标「高峰」「低谷」，悬停显示时区、星期与时间窗。
+      const peak = content.locator('tr[data-price-tier-row="time:peak"]').first()
+      const offpeak = content.locator('tr[data-price-tier-row="time:offpeak"]').first()
+      await peak.waitFor({ timeout: 10_000 })
+      assert.match(await peak.locator('[data-price-tier-label]').first().innerText(), /高峰/, '高峰档没有标「高峰」')
+      assert.match(await offpeak.locator('[data-price-tier-label]').first().innerText(), /低谷/, '低谷档没有标「低谷」')
+      const peakHint = await hintText(page, peak.locator('[data-price-tier-label]').first())
+      assert.match(peakHint, /UTC/, `高峰档提示没有时区：${peakHint}`)
+      assert.match(peakHint, /01:00/, `高峰档提示没有时间窗：${peakHint}`)
+      assert.match(peakHint, /10:00/, `高峰档提示没有时间窗：${peakHint}`)
+      assert.match(peakHint, /法定节假日产品无法判断，按工作日计/, `高峰档提示没有写明法定节假日：${peakHint}`)
+      const offpeakHint = await hintText(page, offpeak.locator('[data-price-tier-label]').first())
+      assert.match(offpeakHint, /其余时间/, `低谷档提示没有写明其余时间：${offpeakHint}`)
+      await closeSettings(page)
+    },
+  )
+})
+
+// ---------- MODEL-42：分组只留倍率 ----------
+
+desktop('[MODEL-42] 分组只保存倍率：编辑界面没有自定义单价与每个模型的输出上限、上下文长度，旧数据里的这些字段直接丢弃', async (page) => {
+  const profiles = (await api(wsBase, token, '/api/workstation/profiles')).profiles
+  for (const [profileId, groupId] of [
+    ['p-groups', 'g-groups-b'],
+    ['p-limit', 'g-limit-a'],
+  ]) {
+    const group = profiles.find((item) => item.id === profileId)?.groups?.find((item) => item.id === groupId)
+    assert.ok(group, `夹具里没有 ${profileId}/${groupId}`)
+    assert.equal(group.price, undefined, `${groupId} 仍带旧数据的自定义单价`)
+    assert.equal(group.modelCapabilities, undefined, `${groupId} 仍带旧数据的模型能力覆盖`)
+  }
+
+  const dialog = await openSettings(page, '账号与模型', 'desktop')
+  const accountRow = dialog.locator('button[aria-expanded]').filter({ hasText: '分组编辑账号' }).first()
+  await accountRow.waitFor({ timeout: 10_000 })
+  if ((await accountRow.getAttribute('aria-expanded')) !== 'true') await accountRow.click()
+  const card = dialog.locator('[data-group-card="g-groups-b"]')
+  await card.waitFor({ timeout: 10_000 })
+  await card.getByRole('button', { name: '编辑分组 渠道乙', exact: true }).click()
+  const editor = dialog.locator('[data-group-editor]').first()
+  await editor.waitFor({ state: 'visible', timeout: 5_000 })
+  assert.equal(await editor.getByText('自定义单价').count(), 0, '分组编辑里仍有「自定义单价」')
+  assert.equal(
+    await editor.locator('input[aria-label$=" 的输出上限"], input[aria-label$=" 的上下文长度"]').count(),
+    0,
+    '分组编辑里仍有每个模型的输出上限或上下文长度输入',
+  )
+  assert.doesNotMatch(await editor.innerText(), /只用 200K/, '分组编辑的新会话默认仍写「只用 200K」')
+
+  // 保存后写出去的分组同样不带这些字段。
+  const requestPromise = page.waitForRequest(
+    (req) => req.method() === 'PUT' && req.url().includes('/api/workstation/profiles/p-groups'),
+    { timeout: 10_000 },
+  )
+  await editor.getByRole('button', { name: /^保存/ }).first().click()
+  const request = await requestPromise
+  const sent = JSON.parse(request.postData() ?? '{}')
+  const sentGroup = (sent.groups ?? []).find((item) => item.id === 'g-groups-b')
+  assert.ok(sentGroup, '保存请求里没有这个分组')
+  assert.equal(sentGroup.price, undefined, '保存请求里带了自定义单价')
+  assert.equal(sentGroup.modelCapabilities, undefined, '保存请求里带了模型能力覆盖')
+  await editor.waitFor({ state: 'hidden', timeout: 5_000 })
+  await closeSettings(page)
 })
 
 }
