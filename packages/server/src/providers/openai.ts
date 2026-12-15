@@ -153,13 +153,13 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
   // 这次要发的档位（MODEL-31/46）：预设或官方模型表给出档位时由 effortToSend 决定
   // （会话选的 → 手填默认档 → 不发）；都没有档位时，上游声明的列表里有会话选的档位才按协议原名发。
   const options = effortsFor(req.model, 'openai');
-  const send =
+  const effortSend =
     options.levels.length > 0
       ? effortToSend(req.model, 'openai', req.effort)
       : req.effort && req.upstreamEfforts?.includes(req.effort)
         ? { level: req.effort }
         : undefined;
-  if (send && send.level !== 'off') body.reasoning_effort = send.level;
+  if (effortSend && effortSend.level !== 'off') body.reasoning_effort = effortSend.level;
   if (req.tools.length > 0) {
     body.tools = req.tools.map((tool) => ({
       type: 'function',

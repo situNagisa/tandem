@@ -64,7 +64,7 @@ before(() => {
               },
             }),
             entry('preset-over-official', {
-              efforts: { anthropic: { levels: ['low', 'high'], defaultEffort: 'xhigh' } },
+              efforts: { anthropic: { levels: ['low', 'xhigh'], defaultEffort: 'xhigh' } },
             }),
             entry('custom-values'),
             entry('official-values', { contextWindow: 400_000, maxOutputTokens: 64_000 }),

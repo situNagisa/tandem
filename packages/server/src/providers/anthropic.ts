@@ -83,13 +83,13 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
   // 这次要发的档位与形状（MODEL-31/46）：预设或官方模型表给出档位时由 effortToSend 决定
   // （会话选的 → 手填默认档 → 不发）；都没有档位时，上游声明的列表里有会话选的档位才按协议原名发。
   const options = effortsFor(req.model, 'anthropic');
-  const send =
+  const effortSend =
     options.levels.length > 0
       ? effortToSend(req.model, 'anthropic', req.effort)
       : req.effort && req.upstreamEfforts?.includes(req.effort)
         ? { level: req.effort }
         : undefined;
-  const level = send?.level;
+  const level = effortSend?.level;
   // 输出上限与思考档位无关（MODEL-20）：直接用模型能力解析出的单次输出上限。
   const requestedMaxTokens = req.maxOutputTokens;
   const maxTokens = requestedMaxTokens;
@@ -109,15 +109,15 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
   };
   if (tools.length > 0) body.tools = tools;
   // 发在哪个字段由形状决定，不看型号名。
-  if (send && send.shape === 'anthropic-budget') {
+  if (effortSend && effortSend.shape === 'anthropic-budget') {
     // 预算形状要求 budget_tokens < max_tokens（Anthropic 最小 1024）：超了就夹到上限-1；新增档位没有预算时用 1024。
     if (level !== 'off') {
       body.thinking = {
         type: 'enabled',
-        budget_tokens: Math.max(1024, Math.min(send.budget ?? 1024, maxTokens - 1)),
+        budget_tokens: Math.max(1024, Math.min(effortSend.budget ?? 1024, maxTokens - 1)),
       };
     }
-  } else if (send && send.shape === 'anthropic-adaptive') {
+  } else if (effortSend && effortSend.shape === 'anthropic-adaptive') {
     if (level === 'off') {
       // 默认就开 adaptive 的型号，不传 thinking 并不等于关；显式 disabled 才是真的关。
       body.thinking = { type: 'disabled' };
@@ -126,7 +126,7 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
       body.thinking = { type: 'adaptive', display: 'summarized' };
       body.output_config = { effort: level };
     }
-  } else if (send && level !== 'off') {
+  } else if (effortSend && level !== 'off') {
     // 无形状（官方模型表或上游声明）：档位按原名发在 output_config.effort，不发 thinking（MODEL-28）。
     body.output_config = { effort: level };
   }
