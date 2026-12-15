@@ -13,6 +13,7 @@ import { Spinner } from '../ui/Spinner'
 import { SettingRow } from '../ui/SettingRow'
 import { EmptyState } from '../ui/EmptyState'
 import type {
+  ModelEffortLevel,
   PermissionMode,
   ReasoningEffort,
   Schedule,
@@ -62,7 +63,7 @@ interface Draft {
   profileId: string
   groupId: string
   model: string
-  effort: ReasoningEffort
+  effort: ModelEffortLevel
   permissionMode: PermissionMode
   prompt: string
   enabled: boolean

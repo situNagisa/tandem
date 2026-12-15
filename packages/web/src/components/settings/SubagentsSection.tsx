@@ -6,6 +6,7 @@ import { EmptyState } from '../ui/EmptyState'
 import type {
   DelegationStrategy,
   HostSettings,
+  ModelEffortLevel,
   PermissionMode,
   Profile,
   ReasoningEffort,
@@ -50,7 +51,7 @@ interface Draft {
   profileId: string
   groupId: string
   model: string
-  effort: '' | ReasoningEffort
+  effort: '' | ModelEffortLevel
   permissionMode: '' | PermissionMode
   delegation: '' | DelegationStrategy
   allowedTools: string[]
