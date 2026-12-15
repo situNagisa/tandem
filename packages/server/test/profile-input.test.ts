@@ -44,5 +44,5 @@ test('分组入参不带单价与模型能力覆盖（MODEL-42）', () => {
   const group = input.groups?.[0] as Record<string, unknown> | undefined;
   assert.equal('price' in (group ?? {}), false);
   assert.equal('modelCapabilities' in (group ?? {}), false);
-  assert.equal('modelCapabilities' in (input as Record<string, unknown>), false);
+  assert.equal('modelCapabilities' in (input as unknown as Record<string, unknown>), false);
 });

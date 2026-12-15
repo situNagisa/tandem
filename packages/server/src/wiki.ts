@@ -19,7 +19,7 @@ import path from 'node:path';
 import type {
   Message,
   PromptTemplateKey,
-  ReasoningEffort,
+  ModelEffortLevel,
   Schedule,
   WikiEstimate,
   WikiEstimateInput,
@@ -101,7 +101,7 @@ interface ActiveJob {
   job: WikiJob;
   abort: AbortController;
   sessionId?: string;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
 }
 
 function safePageId(id: string): boolean {
@@ -752,7 +752,7 @@ export class WikiManager {
       stored: StoredMeta | undefined;
       head?: string;
       maxCostUsd?: number;
-      effort?: ReasoningEffort;
+      effort?: ModelEffortLevel;
     },
   ): Promise<void> {
     const { job } = active;

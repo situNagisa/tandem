@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import type { ProfileInput, ServerWsMessage } from '@tandem/protocol';
+import type { ProfileInput, ServerMsg } from '@tandem/protocol';
 import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
 import { runTurn } from '../src/agent/loop.js';
 import { Host as HostClass } from '../src/host.js';
@@ -75,7 +75,7 @@ function writeTable(home: string): void {
 test('上游纠正输出上限：只提示去价格页手填，不落盘、不广播 profiles_changed', async () => {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-profile-event-'));
   writeTable(home);
-  const events: ServerWsMessage[] = [];
+  const events: ServerMsg[] = [];
   try {
     await withUpstream(
       (_body, attemptN) =>
@@ -94,7 +94,7 @@ test('上游纠正输出上限：只提示去价格页手填，不落盘、不�
       async (baseUrl) => {
         const host = new HostClass(undefined, home, { remote: true });
         try {
-          host.hub.broadcastAll = (message: ServerWsMessage) => {
+          host.hub.broadcastAll = (message: ServerMsg) => {
             events.push(message);
           };
           const profile = host.profiles.create({
@@ -153,8 +153,8 @@ test('账号创建、保存、删除成功后广播 profiles_changed', async () 
   try {
     const host = new HostClass(undefined, home, { remote: true });
     const app = await createApp(host);
-    const events: ServerWsMessage[] = [];
-    host.hub.broadcastAll = (message: ServerWsMessage) => {
+    const events: ServerMsg[] = [];
+    host.hub.broadcastAll = (message: ServerMsg) => {
       events.push(message);
     };
     const auth = { authorization: `Bearer ${host.config.token}` };

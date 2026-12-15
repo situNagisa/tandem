@@ -267,7 +267,7 @@ test('[MODEL-25] 模型的上下文长度变了：会话摘要里的分母跟着
       headers: authorise(env),
       payload: { model: MODEL, cell: { field: 'contextWindow' }, value: 500_000 },
     });
-    assert.equal(written.status, 200, `手填上下文长度失败：${written.body}`);
+    assert.equal(written.statusCode, 200, `手填上下文长度失败：${written.body}`);
 
     const second = await getJson(env, '/api/sessions');
     const after = (second.body as Array<{ id: string; updatedAt: number; context?: { contextWindow: number } }>).find(
