@@ -1427,11 +1427,15 @@ test('[MODEL-46] 预设增删改查：新增由服务端生成 id，校验失败
     assert.equal(withId.status, 200, JSON.stringify(withId.json));
     assert.notEqual(withId.json.preset.id, 'chosen-by-client', '预设 id 不应由请求指定');
 
+    // 只填名字：档位先为空，之后在模型的下拉里用「新增档位」补。
+    const nameOnly = await env.createPreset({ name: '只有名字', shape: 'openai', levels: [] });
+    assert.equal(nameOnly.status, 200, JSON.stringify(nameOnly.json));
+    assert.deepEqual(nameOnly.json.preset.levels, [], '只填名字新增的预设应不带档位');
+
     // 校验失败 400。
     const invalid: Array<[string, Record<string, unknown>]> = [
       ['名字为空', { name: '   ', shape: 'openai', levels: ['low'] }],
       ['名字超过 40 字', { name: '长'.repeat(41), shape: 'openai', levels: ['low'] }],
-      ['档位为空', { name: 'x', shape: 'openai', levels: [] }],
       ['档位重复', { name: 'x', shape: 'openai', levels: ['low', 'low'] }],
       ['档位名不合规则', { name: 'x', shape: 'openai', levels: ['Low'] }],
       ['显示名的键不在档位里', { name: 'x', shape: 'openai', levels: ['low'], labels: { high: '高' } }],

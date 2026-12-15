@@ -46,7 +46,6 @@ import type {
   DevicePeerToken,
   DevicePeerTokenIssued,
   DoctorReport,
-  EffortProtocol,
   EvalCase,
   EvalRun,
   EvalRunSummary,
@@ -163,13 +162,6 @@ import type {
 } from '@tandem/protocol'
 import type { HostConfig } from './types'
 import { requestBase } from './hostUrl'
-
-/** 改 / 删思考档位预设后受影响的模型：preset-removed = 预设被删、引用没了；default-removed = 手填默认档已不在档位列表里。 */
-export interface EffortPresetAffected {
-  model: string;
-  protocol: EffortProtocol;
-  reason: 'preset-removed' | 'default-removed';
-}
 
 export class ApiError extends Error {
   status: number
@@ -838,18 +830,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
-  updateEffortPreset: (h: HostConfig, id: string, patch: Partial<ModelEffortPresetInput>) =>
-    request<{ preset: ModelEffortPreset; affected: EffortPresetAffected[] }>(
-      h,
-      `/api/effort-presets/${encodeURIComponent(id)}`,
-      { method: 'PUT', body: JSON.stringify(patch) },
-    ),
-  deleteEffortPreset: (h: HostConfig, id: string) =>
-    request<{ presets: ModelEffortPreset[]; affected: EffortPresetAffected[] }>(
-      h,
-      `/api/effort-presets/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-    ),
 
   memory: (h: HostConfig, scope: MemoryScope, project?: string) =>
     request<MemoryFile>(h, `/api/memory${qs({ scope, project })}`),

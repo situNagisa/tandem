@@ -4,6 +4,7 @@ import type {
   EffortProtocol,
   ModelEffortLevel,
   ModelEffortPreset,
+  ModelEffortShape,
   ModelPriceCellInput,
   ModelPriceCustomEntry,
   ModelPriceEntry,
@@ -25,7 +26,7 @@ const NEW_LEVEL_TIP = '新增的档位名要能被上游模型识别，否则发
 
 /**
  * 一种协议（或合并的两种协议）的思考档位（MODEL-30/46）：一个下拉。
- * 上面是档位单选（再点一次已选项即取消），最后一项新增档位；横线下面是预设，悬停预设可预览它的档位。
+ * 上面是档位单选（再点一次已选项即取消）；横线下面是预设（悬停可预览它的档位）与新增档位。
  */
 function EffortLine({
   model,
@@ -41,7 +42,7 @@ function EffortLine({
   protocols: EffortProtocol[]
   presets: ModelEffortPreset[]
   onSave: (inputs: ModelPriceCellInput[]) => void
-  onNewPreset: () => void
+  onNewPreset: (shape: ModelEffortShape) => void
 }) {
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState(false)
@@ -86,6 +87,9 @@ function EffortLine({
   const presetOptions = presets.filter(
     (preset) => merged || effortShapeProtocol(preset.shape) === protocols[0],
   )
+  // 新增预设的请求形状：沿用这一格当前的预设；没有预设时按协议定。
+  const newPresetShape: ModelEffortShape =
+    view.preset?.shape ?? (merged || protocols[0] === 'anthropic' ? 'anthropic-budget' : 'openai')
   return (
     <div className="min-w-[200px]">
       {adding ? (
@@ -117,13 +121,10 @@ function EffortLine({
                 open && 'border-border-strong',
               )}
             >
-              <span className={cn('min-w-0 truncate', view.manualDefault === undefined && 'text-muted')}>
+              <span className={cn('min-w-0 flex-1 truncate', view.manualDefault === undefined && 'text-muted')}>
                 {shown ?? '—'}
               </span>
-              {view.preset ? (
-                <span className="min-w-0 truncate text-muted">· {view.preset.name}</span>
-              ) : null}
-              <ChevronDown size={12} aria-hidden className="ml-auto shrink-0 text-muted" />
+              <ChevronDown size={12} aria-hidden className="shrink-0 text-muted" />
             </button>
           )}
         >
@@ -154,18 +155,16 @@ function EffortLine({
               </Menu.RadioItem>
             ))}
           </Menu.RadioGroup>
-          <Menu.Item icon={<Plus />} hint={NEW_LEVEL_TIP} onSelect={() => setAdding(true)}>
-            <span data-effort-add>新增思考档位</span>
-          </Menu.Item>
           <Menu.Separator />
           <Menu.Sub>
-            <Menu.SubTrigger trailing={view.preset?.name}>选择预设</Menu.SubTrigger>
+            <Menu.SubTrigger>选择预设</Menu.SubTrigger>
             <Menu.SubContent aria-label={`${model} 的思考档位预设${by}`}>
               <Menu.Item onSelect={() => choosePreset(null)}>不使用预设</Menu.Item>
               {presetOptions.map((preset) => (
                 <Menu.Sub key={preset.id}>
                   <Menu.SubTrigger
                     selected={view.preset?.id === preset.id}
+                    chevronOnHover
                     trailing={merged ? EFFORT_SHAPE_LABEL[preset.shape] : undefined}
                     onClick={() => {
                       choosePreset(preset.id)
@@ -175,18 +174,23 @@ function EffortLine({
                     <span data-effort-preset={preset.id}>{preset.name}</span>
                   </Menu.SubTrigger>
                   <Menu.SubContent aria-label={`预设 ${preset.name} 的档位`}>
-                    {preset.levels.map((level) => (
-                      <Menu.Label key={level}>{level}</Menu.Label>
-                    ))}
+                    {preset.levels.length > 0 ? (
+                      preset.levels.map((level) => <Menu.Label key={level}>{level}</Menu.Label>)
+                    ) : (
+                      <Menu.Label>还没有档位</Menu.Label>
+                    )}
                   </Menu.SubContent>
                 </Menu.Sub>
               ))}
               <Menu.Separator />
-              <Menu.Item icon={<Plus />} onSelect={onNewPreset}>
+              <Menu.Item icon={<Plus />} onSelect={() => onNewPreset(newPresetShape)}>
                 新增预设
               </Menu.Item>
             </Menu.SubContent>
           </Menu.Sub>
+          <Menu.Item icon={<Plus />} hint={NEW_LEVEL_TIP} onSelect={() => setAdding(true)}>
+            <span data-effort-add>新增档位</span>
+          </Menu.Item>
         </Menu>
       )}
     </div>
@@ -212,7 +216,7 @@ export function EffortCells({
   presets: ModelEffortPreset[]
   rowSpan: number
   onSave: (inputs: ModelPriceCellInput[]) => void
-  onNewPreset: () => void
+  onNewPreset: (shape: ModelEffortShape) => void
 }) {
   const anthropic = effortViewFor(entry, custom, presets, 'anthropic')
   const openai = effortViewFor(entry, custom, presets, 'openai')

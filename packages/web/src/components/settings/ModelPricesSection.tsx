@@ -3,6 +3,7 @@ import { RefreshCw, TriangleAlert } from 'lucide-react'
 import type {
   EffortProtocol,
   LitellmVendorView,
+  ModelEffortShape,
   ModelEffortSpec,
   ModelPriceCellInput,
   ModelPriceChange,
@@ -16,7 +17,7 @@ import type {
   UnitPrice,
 } from '@tandem/protocol'
 import { cn } from '../../lib/cn'
-import { api, ApiError, type EffortPresetAffected } from '../../lib/api'
+import { api, ApiError } from '../../lib/api'
 import { formatIsoDate } from '../../lib/format'
 import {
   customEntryFor,
@@ -39,7 +40,7 @@ import { Modal } from '../ui/Modal'
 import { SettingNote, SettingRow } from '../ui/SettingRow'
 import { Spinner } from '../ui/Spinner'
 import { EffortCells } from './EffortCells'
-import { EffortPresetManager } from './EffortPresetManager'
+import { NewPresetDialog } from './NewPresetDialog'
 import { conflictKey, PriceConflicts, type ConflictChoice } from './PriceConflicts'
 import { LitellmMark, money, PriceCell, rateCellClass, tokenText, VALUE_FIELD_LABEL } from './PriceCell'
 import { inputCls } from './profiles/shared'
@@ -197,16 +198,6 @@ function previewRows(change: ModelPriceChange): PreviewRow[] {
   return rows
 }
 
-/** 受影响提示的合并：同一模型同一协议只留最新的一条。 */
-function mergeAffected(
-  current: EffortPresetAffected[],
-  incoming: EffortPresetAffected[],
-): EffortPresetAffected[] {
-  const byKey = new Map(current.map((item) => [`${item.model}:${item.protocol}`, item]))
-  for (const item of incoming) byKey.set(`${item.model}:${item.protocol}`, item)
-  return [...byKey.values()]
-}
-
 /**
  * 设置 →「模型价格」：顶部厂商标签切换，选中厂商以表格列出单价（输入/输出/缓存写/缓存读、
  * 每档单价）、最大输出、上下文长度与思考档位（默认档下拉、新增档位、预设）；每个格子的值按
@@ -234,15 +225,8 @@ export function ModelPricesSection() {
   const [litellm, setLitellm] = useState<LitellmVendorView | null>(null)
   const [litellmFailed, setLitellmFailed] = useState(false)
   const [litellmReload, setLitellmReload] = useState(0)
-  /** 改 / 删预设后受影响的模型，列在页面顶部。 */
-  const [affected, setAffected] = useState<EffortPresetAffected[]>([])
-  const [presetsOpen, setPresetsOpen] = useState(false)
-  /** 每次从档位下拉里点「新增预设」加一：预设管理器收到后直接进入新增表单。 */
-  const [newPresetRequest, setNewPresetRequest] = useState(0)
-  const openNewPreset = () => {
-    setPresetsOpen(true)
-    setNewPresetRequest((prev) => prev + 1)
-  }
+  /** 正在新增预设时它的请求形状；null 表示没有打开新增预设的弹窗。 */
+  const [newPresetShape, setNewPresetShape] = useState<ModelEffortShape | null>(null)
   const [clearOpen, setClearOpen] = useState(false)
   const [clearing, setClearing] = useState(false)
   /** 刷新预览里每处冲突的选择，键是 conflictKey。 */
@@ -413,16 +397,6 @@ export function ModelPricesSection() {
       return
     }
     if (custom) applyCustom(custom)
-    // 这些格子被重新设置后，受影响提示里对应的项不再有效。
-    setAffected((prev) =>
-      prev.filter(
-        (item) =>
-          !inputs.some(
-            (input) =>
-              input.model === item.model && 'effort' in input.cell && input.cell.effort === item.protocol,
-          ),
-      ),
-    )
   }
 
   const applyPreview = async () => {
@@ -531,56 +505,7 @@ export function ModelPricesSection() {
           每个格子的值按顺序取这一页手填的值、这张官方价格表、LiteLLM；点击格子可以手填，删掉内容即清空。调价不改已记账的花费。
         </p>
         {table?.file ? <SettingNote>数据文件：{table.file}</SettingNote> : null}
-        <div className="mt-1.5">
-          <Button size="sm" variant="ghost" data-effort-presets-manage onClick={() => setPresetsOpen(true)}>
-            管理预设
-          </Button>
-        </div>
       </Card>
-
-      {affected.length > 0 ? (
-        <Card className="px-3 py-2.5" data-price-affected>
-          <div className="flex items-start gap-2">
-            <TriangleAlert size={13} className="mt-1 shrink-0 text-warning" />
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] leading-5 text-text-soft">这些模型的思考档位受预设改动影响：</p>
-              <ul className="mt-1 space-y-0.5">
-                {affected.map((item) => {
-                  const owner = vendors.find((candidate) =>
-                    candidate.models.some((entry) => entry.model === item.model),
-                  )
-                  const reason = item.reason === 'preset-removed' ? '预设已删除' : '默认档已不在档位列表里'
-                  return (
-                    <li
-                      key={`${item.model}:${item.protocol}`}
-                      className="flex flex-wrap items-baseline gap-x-2 text-[12px] leading-5"
-                    >
-                      {owner ? (
-                        <button
-                          data-raw-button
-                          type="button"
-                          onClick={() => setActiveVendorId(owner.id)}
-                          className="min-w-0 truncate font-mono text-text underline decoration-border underline-offset-2 outline-none hover:text-text-soft focus-visible:outline-2 focus-visible:outline-[var(--t-focus-ring)]"
-                        >
-                          {item.model}
-                        </button>
-                      ) : (
-                        <span className="min-w-0 truncate font-mono text-text">{item.model}</span>
-                      )}
-                      <span className="text-muted">
-                        {owner?.label ?? '不在官方模型表里'} · {EFFORT_PROTOCOL_LABEL[item.protocol]} · {reason}
-                      </span>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-            <Button size="inline" variant="ghost" onClick={() => setAffected([])}>
-              关闭
-            </Button>
-          </div>
-        </Card>
-      ) : null}
 
       {vendors.length > 1 ? (
         <div className="-mx-0.5 overflow-x-auto px-0.5 pb-0.5" data-price-vendor-tabs>
@@ -800,7 +725,7 @@ export function ModelPricesSection() {
                                 presets={table.presets}
                                 rowSpan={rows.length}
                                 onSave={(inputs) => void saveCells(inputs)}
-                                onNewPreset={openNewPreset}
+                                onNewPreset={(shape) => setNewPresetShape(shape)}
                               />
                               <PriceCell
                                 model={entry.model}
@@ -882,14 +807,15 @@ export function ModelPricesSection() {
       </Modal>
 
       {host ? (
-        <EffortPresetManager
-          open={presetsOpen}
-          newRequest={newPresetRequest}
+        <NewPresetDialog
+          open={newPresetShape !== null}
           host={host}
-          presets={table?.presets ?? []}
-          onClose={() => setPresetsOpen(false)}
-          onPresets={(presets) => setTable((prev) => (prev ? { ...prev, presets } : prev))}
-          onAffected={(incoming) => setAffected((prev) => mergeAffected(prev, incoming))}
+          shape={newPresetShape ?? 'anthropic-budget'}
+          onClose={() => setNewPresetShape(null)}
+          onCreated={(preset) => {
+            setTable((prev) => (prev ? { ...prev, presets: [...prev.presets, preset] } : prev))
+            toast('已新增预设')
+          }}
         />
       ) : null}
 

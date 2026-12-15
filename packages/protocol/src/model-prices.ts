@@ -147,7 +147,7 @@ export interface ModelEffortPreset {
   id: string;          // 稳定的 id；用户新增的由服务端生成
   name: string;        // 去空白后非空、不超过 40 字
   shape: ModelEffortShape;
-  levels: ModelEffortLevel[];                            // 档位列表：非空、不重复，每项符合档位名规则
+  levels: ModelEffortLevel[];                            // 档位列表：不重复，每项符合档位名规则；新增的预设可以先不带档位
   labels: Partial<Record<ModelEffortLevel, string>>;     // 各档显示名：键必须在 levels 里，值非空、不超过 40 字
   budgets?: Partial<Record<ModelEffortLevel, number>>;   // 每档的 token 预算（正整数）：只给 anthropic-budget 形状，off 没有预算
 }

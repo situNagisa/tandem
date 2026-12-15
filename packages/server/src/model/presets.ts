@@ -89,7 +89,7 @@ export function validatePreset(preset: ModelEffortPreset): void {
   if (textLength(name) > MAX_TEXT) throw new Error(`预设名称不能超过 ${MAX_TEXT} 个字`);
   if (!SHAPES.includes(preset.shape)) throw new Error(`预设形状需要是 ${SHAPES.join(' / ')} 之一`);
   const levels = preset.levels;
-  if (!Array.isArray(levels) || !levels.length) throw new Error('预设至少要有一个档位');
+  if (!Array.isArray(levels)) throw new Error('预设的档位需要是列表');
   for (const level of levels) {
     if (!isEffortLevelName(level)) throw new Error(EFFORT_LEVEL_NAME_MESSAGE);
   }

@@ -472,10 +472,12 @@ export interface MenuSubTriggerProps {
   selected?: boolean
   /** 点击选中这一项（回车经菜单的键盘处理转成点击）；子菜单照常在悬停时展开。 */
   onClick?: ReactMouseEventHandler<HTMLDivElement>
+  /** 右箭头默认隐藏，悬停（或子菜单已展开）时才显示。 */
+  chevronOnHover?: boolean
 }
 
 const MenuSubTrigger = forwardRef<HTMLDivElement, MenuSubTriggerProps>(function MenuSubTrigger(
-  { children, icon, hint, disabled, className, trailing, selected, onClick },
+  { children, icon, hint, disabled, className, trailing, selected, onClick, chevronOnHover },
   ref,
 ) {
   return (
@@ -488,7 +490,14 @@ const MenuSubTrigger = forwardRef<HTMLDivElement, MenuSubTriggerProps>(function 
       <RowContent icon={icon} trailing={trailing} selected={selected} labelTitle={hint ? undefined : autoLabelTitle(children)}>
         {children}
       </RowContent>
-      <ChevronRight size={13} className="ml-1 shrink-0 text-muted" />
+      <ChevronRight
+        size={13}
+        className={cn(
+          'ml-1 shrink-0 text-muted',
+          chevronOnHover &&
+            'opacity-0 group-hover/row:opacity-100 group-data-[state=open]/row:opacity-100',
+        )}
+      />
       {hint ? <Tip label={hint} /> : null}
     </RDropdown.SubTrigger>
   )
