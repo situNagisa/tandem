@@ -1,9 +1,8 @@
 import {
   useEffect,
-  useLayoutEffect,
-  useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type SyntheticEvent,
 } from 'react'
 import { ChevronDown } from 'lucide-react'
@@ -41,9 +40,8 @@ interface PresetItem {
   defaultLevel?: ModelEffortLevel
 }
 
-type ContextTarget =
-  | { kind: 'preset'; id: string; readOnly: boolean }
-  | { kind: 'level'; presetId: string; level: string; readOnly: boolean }
+/** 右键后显示「重命名」「删除」的那一行。 */
+type Acting = { kind: 'preset'; id: string } | { kind: 'level'; presetId: string; level: string }
 
 type Renaming = { kind: 'preset'; id: string } | { kind: 'level'; presetId: string; level: string }
 
@@ -57,68 +55,45 @@ interface Confirm {
 const stop = (event: SyntheticEvent) => event.stopPropagation()
 
 /**
- * 右键菜单（重命名 / 删除）：直接放在所属菜单里面、跟着指针位置放，不另开一个弹出菜单
- * ——两个弹出菜单叠在一起会互相抢焦点与滚动，位置也会漂。
+ * 右键后的那一行：名字留在原地，右边是「重命名」「删除」两个按钮，不另开浮层遮挡其它行。
+ * 不可改的行（「官方」、auto）按钮是灰的，悬停说明为什么不能点。
  */
-function ContextPanel({
-  target,
-  x,
-  y,
+function ActionRow({
+  name,
+  readOnly,
+  reason,
   onRename,
   onDelete,
-  onClose,
 }: {
-  target: ContextTarget
-  x: number
-  y: number
+  name: string
+  readOnly: boolean
+  reason: string
   onRename: () => void
   onDelete: () => void
-  onClose: () => void
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const el = ref.current
-    const parent = el?.offsetParent
-    if (!el || !(parent instanceof HTMLElement)) return
-    const rect = parent.getBoundingClientRect()
-    // 贴着指针放，放不下就往里收，保证整个小菜单都在所属菜单的框里。
-    const left = Math.max(0, Math.min(x - rect.left, parent.clientWidth - el.offsetWidth))
-    const top = Math.max(0, Math.min(y - rect.top, parent.clientHeight - el.offsetHeight))
-    el.style.left = `${left}px`
-    el.style.top = `${top}px`
-  }, [x, y])
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && ref.current?.contains(event.target)) return
-      onClose()
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [onClose])
-  const reason =
-    target.kind === 'preset'
-      ? '「官方」预设不能改'
-      : target.level === AUTO_EFFORT
-        ? 'auto 档位不能改'
-        : '「官方」的档位不能改'
+  const buttons = (
+    <>
+      <Button size="inline" variant="ghost" disabled={readOnly} onClick={onRename}>
+        重命名
+      </Button>
+      <Button size="inline" variant="danger-ghost" disabled={readOnly} onClick={onDelete}>
+        删除
+      </Button>
+    </>
+  )
   return (
     <div
-      ref={ref}
-      role="group"
-      aria-label="编辑"
-      data-effort-context={target.kind}
-      className="popover-panel absolute left-0 top-0 z-10 flex w-max min-w-[92px] flex-col p-1"
-      onMouseDown={(event) => event.preventDefault()}
+      data-effort-actions
+      className="flex h-[26px] w-full min-w-0 items-center gap-1 pl-1.5 pr-0.5 text-left text-[13px] leading-[1.45] text-text-soft"
       onContextMenu={(event) => event.preventDefault()}
-      onKeyDown={stop}
-      onPointerLeave={onClose}
     >
-      <MenuItem disabled={target.readOnly} disabledReason={reason} onSelect={onRename}>
-        重命名
-      </MenuItem>
-      <MenuItem disabled={target.readOnly} disabledReason={reason} danger onSelect={onDelete}>
-        删除
-      </MenuItem>
+      <span className="min-w-0 flex-auto truncate">{name}</span>
+      <span
+        className={cn('inline-flex shrink-0 items-center gap-0.5', readOnly && 'cursor-not-allowed')}
+        {...(readOnly ? { 'data-tip': reason } : {})}
+      >
+        {buttons}
+      </span>
     </div>
   )
 }
@@ -151,9 +126,29 @@ function EffortLine({
   const [open, setOpen] = useState(false)
   const [adding, setAdding] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<Renaming | null>(null)
-  const [context, setContext] = useState<(ContextTarget & { x: number; y: number }) | null>(null)
+  const [acting, setActing] = useState<Acting | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const by = `（${EFFORT_PROTOCOL_LABEL[protocol]}）`
+  const editing = renaming !== null || adding !== null
+  // 菜单里正在行内输入（重命名 / 新增档位）时，Esc 只取消输入，不收起菜单。
+  const onEscape = (event: KeyboardEvent) => {
+    if (editing) event.preventDefault()
+  }
+  // 行内输入期间菜单不抢焦点：指针离开菜单项或菜单、悬停到别的项时，菜单默认会把焦点拉走，输入框一出现就被失焦提交。
+  const calm = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (editing) event.preventDefault()
+  }
+
+  // 右键后的那一行：点到别处就恢复成普通行。
+  useEffect(() => {
+    if (!acting) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-effort-actions]')) return
+      setActing(null)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [acting])
 
   const items: PresetItem[] = [
     ...(view.presetId === OFFICIAL_PRESET_ID
@@ -247,14 +242,14 @@ function EffortLine({
     void setLevels(presetId, [...preset.levels, name])
   }
 
-  const openContext = (event: ReactMouseEvent<HTMLDivElement>, target: ContextTarget) => {
+  const openActions = (event: ReactMouseEvent<HTMLDivElement>, target: Acting) => {
     event.preventDefault()
     event.stopPropagation()
-    setContext({ ...target, x: event.clientX, y: event.clientY })
+    setActing(target)
   }
 
-  const askDelete = (target: ContextTarget) => {
-    setContext(null)
+  const askDelete = (target: Acting) => {
+    setActing(null)
     setOpen(false)
     if (target.kind === 'preset') {
       const preset = presetOf(target.id)
@@ -281,73 +276,98 @@ function EffortLine({
     })
   }
 
-  const levelList = (item: PresetItem) => (
-    <Menu.SubContent aria-label={`预设 ${item.name} 的档位`}>
-      <Menu.Item
-        keepOpen
-        onSelect={() => undefined}
-        onContextMenu={(event) =>
-          openContext(event, { kind: 'level', presetId: item.id, level: AUTO_EFFORT, readOnly: true })
-        }
+  const levelList = (item: PresetItem) => {
+    const actingLevel = (level: string) =>
+      acting?.kind === 'level' && acting.presetId === item.id && acting.level === level
+        ? (onRename: () => void, onDelete: () => void) => (
+            <ActionRow
+              name={level}
+              readOnly={level === AUTO_EFFORT || item.readOnly}
+              reason={level === AUTO_EFFORT ? 'auto 档位不能改' : '「官方」的档位不能改'}
+              onRename={onRename}
+              onDelete={onDelete}
+            />
+          )
+        : null
+    return (
+      <Menu.SubContent
+        aria-label={`预设 ${item.name} 的档位`}
+        className="w-[184px]"
+        onEscapeKeyDown={onEscape}
+        onPointerLeave={calm}
       >
-        {AUTO_EFFORT}
-      </Menu.Item>
-      {item.levels.map((level) =>
-        renaming?.kind === 'level' && renaming.presetId === item.id && renaming.level === level ? (
-          <div key={level} className="px-1.5 py-0.5" onKeyDown={stop} onPointerDown={stop} onClick={stop}>
+        {actingLevel(AUTO_EFFORT)?.(
+          () => undefined,
+          () => undefined,
+        ) ?? (
+          <Menu.Item
+            keepOpen
+            onSelect={() => undefined}
+            onPointerLeave={calm}
+            onPointerMove={calm}
+            onContextMenu={(event) => openActions(event, { kind: 'level', presetId: item.id, level: AUTO_EFFORT })}
+          >
+            {AUTO_EFFORT}
+          </Menu.Item>
+        )}
+        {item.levels.map((level) => {
+          if (renaming?.kind === 'level' && renaming.presetId === item.id && renaming.level === level) {
+            return (
+              <div key={level} className="flex h-[26px] w-full min-w-0 items-center px-1.5" onKeyDown={stop} onPointerDown={stop} onClick={stop}>
+                <InlineEdit
+                  value={level}
+                  ariaLabel={`重命名档位 ${level}`}
+                  className="h-6! w-full min-w-0 px-1 text-[13px]"
+                  onCommit={(raw) => renameLevel(item.id, level, raw)}
+                  onCancel={() => setRenaming(null)}
+                />
+              </div>
+            )
+          }
+          const actions = actingLevel(level)?.(
+            () => {
+              setActing(null)
+              setRenaming({ kind: 'level', presetId: item.id, level })
+            },
+            () => askDelete({ kind: 'level', presetId: item.id, level }),
+          )
+          if (actions) return <div key={level}>{actions}</div>
+          return (
+            <Menu.Item
+              key={level}
+              keepOpen
+              onSelect={() => undefined}
+              onPointerLeave={calm}
+              onPointerMove={calm}
+              trailing={level === item.defaultLevel ? '默认' : undefined}
+              onContextMenu={(event) => openActions(event, { kind: 'level', presetId: item.id, level })}
+            >
+              {level}
+            </Menu.Item>
+          )
+        })}
+        {item.readOnly ? null : adding === item.id ? (
+          <div className="flex h-[26px] w-full min-w-0 items-center px-1.5" onKeyDown={stop} onPointerDown={stop} onClick={stop}>
             <InlineEdit
-              value={level}
-              ariaLabel={`重命名档位 ${level}`}
-              className="h-6 w-full px-1 text-[13px]"
-              onCommit={(raw) => renameLevel(item.id, level, raw)}
-              onCancel={() => setRenaming(null)}
+              value=""
+              placeholder="档位名"
+              ariaLabel={`为预设 ${item.name} 新增档位`}
+              className="h-6! w-full min-w-0 px-1 text-[13px]"
+              onCommit={(raw) => addLevel(item.id, raw)}
+              onCancel={() => setAdding(null)}
             />
           </div>
         ) : (
-          <Menu.Item
-            key={level}
-            keepOpen
-            onSelect={() => undefined}
-            trailing={level === item.defaultLevel ? '默认' : undefined}
-            onContextMenu={(event) =>
-              openContext(event, { kind: 'level', presetId: item.id, level, readOnly: item.readOnly })
-            }
-          >
-            {level}
-          </Menu.Item>
-        ),
-      )}
-      {item.readOnly ? null : adding === item.id ? (
-        <div className="px-1.5 py-0.5" onKeyDown={stop} onPointerDown={stop} onClick={stop}>
-          <InlineEdit
-            value=""
-            placeholder="档位名"
-            ariaLabel={`为预设 ${item.name} 新增档位`}
-            className="h-6 w-full px-1 text-[13px]"
-            onCommit={(raw) => addLevel(item.id, raw)}
-            onCancel={() => setAdding(null)}
-          />
-        </div>
-      ) : (
-        <>
-          <Menu.Separator />
-          <Menu.Item keepOpen onSelect={() => setAdding(item.id)}>
-            <span data-effort-add>新增档位</span>
-          </Menu.Item>
-        </>
-      )}
-      {context?.kind === 'level' && context.presetId === item.id ? (
-        <ContextPanel
-          target={context}
-          x={context.x}
-          y={context.y}
-          onRename={() => setRenaming({ kind: 'level', presetId: item.id, level: context.level })}
-          onDelete={() => askDelete(context)}
-          onClose={() => setContext(null)}
-        />
-      ) : null}
-    </Menu.SubContent>
-  )
+          <>
+            <Menu.Separator />
+            <Menu.Item keepOpen onSelect={() => setAdding(item.id)} onPointerLeave={calm} onPointerMove={calm}>
+              <span data-effort-add>新增档位</span>
+            </Menu.Item>
+          </>
+        )}
+      </Menu.SubContent>
+    )
+  }
 
   return (
     <div className="min-w-0">
@@ -356,13 +376,15 @@ function EffortLine({
         onOpenChange={(next) => {
           setOpen(next)
           if (!next) {
-            setContext(null)
+            setActing(null)
             setAdding(null)
           }
         }}
         aria-label={`${model} 的思考档位预设${by}`}
         align="start"
-        className="w-max min-w-[180px]"
+        className="w-[224px]"
+        onEscapeKeyDown={onEscape}
+        onPointerLeave={calm}
         trigger={({ open: isOpen }) => (
           <button
             data-effort-select
@@ -384,52 +406,55 @@ function EffortLine({
           </button>
         )}
       >
-        {items.map((item) =>
-          renaming?.kind === 'preset' && renaming.id === item.id ? (
-            <div key={item.id} className="px-1.5 py-0.5" onKeyDown={stop} onPointerDown={stop} onClick={stop}>
-              <InlineEdit
-                value={item.name}
-                ariaLabel={`重命名预设 ${item.name}`}
-                className="h-6 w-full px-1 text-[13px]"
-                onCommit={(raw) => renamePreset(item.id, raw)}
-                onCancel={() => setRenaming(null)}
+        {items.map((item) => {
+          if (renaming?.kind === 'preset' && renaming.id === item.id) {
+            return (
+              <div key={item.id} className="flex h-[26px] w-full min-w-0 items-center px-1.5" onKeyDown={stop} onPointerDown={stop} onClick={stop}>
+                <InlineEdit
+                  value={item.name}
+                  ariaLabel={`重命名预设 ${item.name}`}
+                  className="h-6! w-full min-w-0 px-1 text-[13px]"
+                  onCommit={(raw) => renamePreset(item.id, raw)}
+                  onCancel={() => setRenaming(null)}
+                />
+              </div>
+            )
+          }
+          if (acting?.kind === 'preset' && acting.id === item.id) {
+            return (
+              <ActionRow
+                key={item.id}
+                name={item.name}
+                readOnly={item.readOnly}
+                reason="「官方」预设不能改"
+                onRename={() => {
+                  setActing(null)
+                  setRenaming({ kind: 'preset', id: item.id })
+                }}
+                onDelete={() => askDelete({ kind: 'preset', id: item.id })}
               />
-            </div>
-          ) : (
-            <Menu.Sub
-              key={item.id}
-              onOpenChange={(next) => {
-                if (!next) setContext((prev) => (prev?.kind === 'level' ? null : prev))
-              }}
-            >
+            )
+          }
+          return (
+            <Menu.Sub key={item.id}>
               <Menu.SubTrigger
                 selected={view.presetId === item.id}
                 chevronOnHover
                 onClick={() => choose(item)}
-                onContextMenu={(event) =>
-                  openContext(event, { kind: 'preset', id: item.id, readOnly: item.readOnly })
-                }
+                onContextMenu={(event) => openActions(event, { kind: 'preset', id: item.id })}
+                onPointerLeave={calm}
+                onPointerMove={calm}
               >
                 <span data-effort-preset={item.id}>{item.name}</span>
               </Menu.SubTrigger>
               {levelList(item)}
             </Menu.Sub>
-          ),
-        )}
+          )
+        })}
         <Menu.Separator />
-        <Menu.Item keepOpen onSelect={() => void createPreset()}>
+        <Menu.Item keepOpen onSelect={() => void createPreset()} onPointerLeave={calm} onPointerMove={calm}>
           <span data-effort-preset-add>新增预设</span>
         </Menu.Item>
-        {context?.kind === 'preset' ? (
-          <ContextPanel
-            target={context}
-            x={context.x}
-            y={context.y}
-            onRename={() => setRenaming({ kind: 'preset', id: context.id })}
-            onDelete={() => askDelete(context)}
-            onClose={() => setContext(null)}
-          />
-        ) : null}
       </Menu>
 
       <Modal

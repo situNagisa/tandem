@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type MouseEventHandler as ReactMouseEventHandler,
+  type PointerEventHandler as ReactPointerEventHandler,
   type ReactElement,
   type ReactNode,
 } from 'react'
@@ -124,6 +125,10 @@ export interface MenuProps {
   /** 列表区的额外样式（如高度上限）。 */
   bodyClassName?: string
   modal?: boolean
+  /** 按 Esc 时先问这里；preventDefault 后菜单保持打开（菜单里行内输入时 Esc 只取消输入）。 */
+  onEscapeKeyDown?: (event: KeyboardEvent) => void
+  /** 指针离开菜单时先问这里；preventDefault 后菜单不把焦点拉回自己（菜单里行内输入时用）。 */
+  onPointerLeave?: ReactPointerEventHandler<HTMLDivElement>
   'aria-label'?: string
 }
 
@@ -175,6 +180,8 @@ function MenuRoot({
   footer,
   bodyClassName,
   modal = true,
+  onEscapeKeyDown,
+  onPointerLeave,
   'aria-label': ariaLabel,
 }: MenuProps) {
   const [internalOpen, setInternalOpen] = useState(false)
@@ -211,6 +218,7 @@ function MenuRoot({
               : 'min(420px, var(--radix-dropdown-menu-content-available-height, 420px))',
           }}
           onKeyDown={handleMenuKeys}
+          onPointerLeave={onPointerLeave}
           // 反馈模式下点反馈编辑器/徽标属于“反馈 UI”，不能被当作外部点击把菜单关掉。
           onPointerDownOutside={(e) => {
             if (useFeedbackStore.getState().active) e.preventDefault()
@@ -222,6 +230,7 @@ function MenuRoot({
             if (useFeedbackStore.getState().active) e.preventDefault()
           }}
           onEscapeKeyDown={(e) => {
+            onEscapeKeyDown?.(e)
             if (useFeedbackStore.getState().active) e.preventDefault()
           }}
           className={cn(PANEL_OUTER, className)}
@@ -264,6 +273,10 @@ export interface MenuItemProps {
   title?: string
   /** 右键在这一项上打开菜单。 */
   onContextMenu?: ReactMouseEventHandler<HTMLDivElement>
+  /** 指针离开这一项时先问这里；preventDefault 后菜单不把焦点拉回自己（行内输入时用）。 */
+  onPointerLeave?: ReactPointerEventHandler<HTMLDivElement>
+  /** 指针在这一项上移动时先问这里；preventDefault 后这一项不接焦点（行内输入时用）。 */
+  onPointerMove?: ReactPointerEventHandler<HTMLDivElement>
 }
 
 const RadixMenuItem = forwardRef<HTMLDivElement, MenuItemProps>(function RadixMenuItem(
@@ -282,6 +295,8 @@ const RadixMenuItem = forwardRef<HTMLDivElement, MenuItemProps>(function RadixMe
     className,
     title,
     onContextMenu,
+    onPointerLeave,
+    onPointerMove,
   },
   ref,
 ) {
@@ -293,6 +308,8 @@ const RadixMenuItem = forwardRef<HTMLDivElement, MenuItemProps>(function RadixMe
       textValue={textValue}
       title={title}
       onContextMenu={onContextMenu}
+      onPointerLeave={onPointerLeave}
+      onPointerMove={onPointerMove}
       data-selected={selected || undefined}
       onSelect={(event) => {
         if (keepOpen) event.preventDefault()
@@ -478,12 +495,29 @@ export interface MenuSubTriggerProps {
   onClick?: ReactMouseEventHandler<HTMLDivElement>
   /** 右键在这一项上打开菜单。 */
   onContextMenu?: ReactMouseEventHandler<HTMLDivElement>
+  /** 同 Menu.Item 的 onPointerLeave。 */
+  onPointerLeave?: ReactPointerEventHandler<HTMLDivElement>
+  /** 同 Menu.Item 的 onPointerMove（preventDefault 后不展开子菜单）。 */
+  onPointerMove?: ReactPointerEventHandler<HTMLDivElement>
   /** 右箭头默认隐藏，悬停（或子菜单已展开）时才显示。 */
   chevronOnHover?: boolean
 }
 
 const MenuSubTrigger = forwardRef<HTMLDivElement, MenuSubTriggerProps>(function MenuSubTrigger(
-  { children, icon, hint, disabled, className, trailing, selected, onClick, onContextMenu, chevronOnHover },
+  {
+    children,
+    icon,
+    hint,
+    disabled,
+    className,
+    trailing,
+    selected,
+    onClick,
+    onContextMenu,
+    onPointerLeave,
+    onPointerMove,
+    chevronOnHover,
+  },
   ref,
 ) {
   return (
@@ -492,6 +526,8 @@ const MenuSubTrigger = forwardRef<HTMLDivElement, MenuSubTriggerProps>(function 
       disabled={disabled}
       onClick={onClick}
       onContextMenu={onContextMenu}
+      onPointerLeave={onPointerLeave}
+      onPointerMove={onPointerMove}
       data-selected={selected || undefined}
       className={cn(ROW_BASE, ROW_STATE, 'data-[state=open]:bg-[var(--t-bg-hover)]', className)}
     >
@@ -528,10 +564,20 @@ function MenuSubRoot({ children, open, onOpenChange }: MenuSubRootProps) {
 export interface MenuSubContentProps {
   children: ReactNode
   className?: string
+  /** 同 Menu 的 onEscapeKeyDown。 */
+  onEscapeKeyDown?: (event: KeyboardEvent) => void
+  /** 同 Menu 的 onPointerLeave。 */
+  onPointerLeave?: ReactPointerEventHandler<HTMLDivElement>
   'aria-label'?: string
 }
 
-function MenuSubContent({ children, className, 'aria-label': ariaLabel }: MenuSubContentProps) {
+function MenuSubContent({
+  children,
+  className,
+  onEscapeKeyDown,
+  onPointerLeave,
+  'aria-label': ariaLabel,
+}: MenuSubContentProps) {
   return (
     <RDropdown.Portal>
       <RDropdown.SubContent
@@ -542,6 +588,8 @@ function MenuSubContent({ children, className, 'aria-label': ariaLabel }: MenuSu
         collisionPadding={8}
         avoidCollisions
         onKeyDown={handleMenuKeys}
+        onEscapeKeyDown={onEscapeKeyDown}
+        onPointerLeave={onPointerLeave}
         className={cn(SUB_PANEL_OUTER, className)}
       >
         <div className={SUB_PANEL_INNER}>{children}</div>

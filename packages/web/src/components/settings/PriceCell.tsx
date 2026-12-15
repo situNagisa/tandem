@@ -155,7 +155,7 @@ export function PriceCell({
           onCommit={commit}
           onCancel={() => setEditing(false)}
           ariaLabel={`${model} 的${label}`}
-          className="absolute right-2 top-1/2 z-10 h-6 w-20 -translate-y-1/2 px-1 text-right font-mono text-[12.5px]"
+          className="absolute left-0 right-0 top-1.5 h-6! px-2 text-right font-mono text-[12.5px]"
         />
       ) : null}
     </td>
