@@ -113,14 +113,14 @@
           "pattern": "contextWindow\\s*=\\s*\\d[\\d_]*"
         }
       ],
-      "note": "上下文长度按分组设置、官方模型表、LiteLLM 的顺序取（MODEL-23/34），解析入口只有 packages/server/src/model/；占用、压缩、路由、交接与显示都调用它（MODEL-25）。",
+      "note": "上下文长度按手填、官方模型表、LiteLLM 的顺序取（MODEL-23/34/38），解析入口只有 packages/server/src/model/；占用、压缩、路由、交接与显示都调用它（MODEL-25）。",
       "enforced": true
     },
     {
       "id": "model-efforts",
-      "name": "思考强度档位（按模型 id 的档位、厂商叫法与请求映射）",
+      "name": "思考强度档位（预设、官方模型表与上游声明的档位与请求形状）",
       "home": [
-        "packages/server/src/providers/capabilities.ts"
+        "packages/server/src/model/"
       ],
       "features": [
         {
@@ -135,16 +135,16 @@
       "exceptions": [
         {
           "path": "packages/web/src/lib/effort.ts",
-          "what": "模型菜单的离线兜底：能力接口未返回或失败时先给一组通用档位",
-          "reason": "服务端 GET /api/models/capabilities 是正常路径；请求尚未返回时若不给档位，模型菜单会短暂没有思考强度选项。这里只保留最小兜底（通用三档、Anthropic 全档、demo 仅「关」），档位全集另用于排序与校验；真实档位、厂商叫法与上下文窗口一律以服务端 ModelInfo 为准。"
+          "what": "七个官方档位名字的排序表与显示名",
+          "reason": "档位全集以服务端 ModelInfo.efforts 为准（MODEL-27）；这里只给官方名字排序、取显示名，不产生任何档位。"
         }
       ],
-      "note": "思考档位按 分组覆盖 > 官方模型表 > 上游声明 > 内置表 的顺序取（MODEL-27）；官方模型表的档位入口是 packages/server/src/model/ 的 officialEffortsFor，能力下发与两种协议的发送都调用它；前端 effort.ts 只保留已登记的离线兜底例外。",
+      "note": "思考档位按 预设与新增档位 > 官方模型表 > 上游声明 的顺序取（MODEL-27/30/32/46），入口是 packages/server/src/model/ 的 effortsFor；发给上游的字段按选中预设的请求形状（MODEL-28/31/47）。",
       "enforced": false
     },
     {
       "id": "context-length",
-      "name": "上下文长度（分组设置、官方模型表与 LiteLLM 三个来源）",
+      "name": "上下文长度（手填、官方模型表与 LiteLLM 三个来源）",
       "home": [
         "packages/server/src/model/"
       ],
@@ -162,7 +162,7 @@
           "pattern": "CONTEXT_(?:WINDOW|LENGTH)S"
         }
       ],
-      "note": "上下文长度按分组设置、官方模型表、LiteLLM 的顺序取（MODEL-23/34），解析入口只有 packages/server/src/model/ 的 contextWindowFor；会话选只用 200K 的换算也在那里（MODEL-26）。",
+      "note": "上下文长度按手填、官方模型表、LiteLLM 的顺序取（MODEL-23/34/38），解析入口只有 packages/server/src/model/ 的 contextWindowFor；会话选 200K 的换算也在那里（MODEL-26）。",
       "enforced": true
     },
     {
@@ -183,7 +183,7 @@
     },
     {
       "id": "model-prices",
-      "name": "单价（分组自定义、官方模型表与 LiteLLM）",
+      "name": "单价（手填、官方模型表与 LiteLLM）",
       "home": [
         "packages/server/src/model/"
       ],
@@ -197,16 +197,20 @@
           "pattern": "model-prices\\.json"
         },
         {
+          "what": "读写手填值文件 model-prices-custom.json",
+          "pattern": "['\"]model-prices-custom\\.json['\"]"
+        },
+        {
           "what": "读写 LiteLLM 副本文件 model-prices-litellm.json",
           "pattern": "model-prices-litellm\\.json"
         }
       ],
-      "note": "单价按分组自定义、官方模型表、LiteLLM 的顺序取，解析入口是 packages/server/src/model/ 的 priceFor（按字段合并）；官方模型表是内置快照 + 工作站数据目录的 model-prices.json，LiteLLM 副本是 model-prices-litellm.json（没有时用内置快照）；设置页按厂商配置解析规则并刷新。",
+      "note": "单价按手填、官方模型表、LiteLLM 的顺序取（MODEL-1/34/38），解析入口是 packages/server/src/model/ 的 priceFor；官方模型表是内置快照 + 工作站数据目录的 model-prices.json，手填值是 model-prices-custom.json，LiteLLM 副本是 model-prices-litellm.json（没有时用内置快照）；设置页按厂商配置解析规则并刷新。",
       "enforced": false
     },
     {
       "id": "output-limit",
-      "name": "单次输出上限（分组设置、官方模型表、LiteLLM 与全局默认值）",
+      "name": "单次输出上限（手填、官方模型表与 LiteLLM）",
       "home": [
         "packages/server/src/model/"
       ],
@@ -224,7 +228,7 @@
           "pattern": "officialMaxOutputTokens\\s*\\(|maxOutputTokensFor\\s*\\("
         }
       ],
-      "note": "输出上限按分组设置、官方模型表、LiteLLM、全局默认值（两处都没有公布最大输出时）的顺序取，解析入口只有 packages/server/src/model/ 的 outputLimitFor；显示与发送都调用它（MODEL-17/19）。",
+      "note": "输出上限按手填、官方模型表、LiteLLM 的顺序取，三处都没有时不能发送（MODEL-17/19/38），解析入口只有 packages/server/src/model/ 的 outputLimitFor；显示与发送都调用它。",
       "enforced": true
     },
     {

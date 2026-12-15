@@ -723,13 +723,6 @@ const DECISIONS = [
     files: [F.serverConfig],
     need: [/looksMaskedKey/, /input\.apiKey && !looksMaskedKey\(input\.apiKey\)/],
   },
-  {
-    id: 'model-capabilities',
-    source: '反馈7#05',
-    decision: '思考强度档位由模型能力决定，不支持则隐藏',
-    files: [F.capabilities],
-    need: [/reasoning_effort|reasoningEffort/, /minimal/, /budget_tokens|budgetTokens/],
-  },
   // 原生控件 / 滚动条 / 字号
   {
     id: 'native-controls',
