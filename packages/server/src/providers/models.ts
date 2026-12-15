@@ -2,19 +2,15 @@
 import type {
   ListModelsInput,
   ModelCapabilities,
+  ModelEffortLevel,
   ModelInfo,
   ProviderKind,
-  ReasoningEffort,
 } from '@tandem/protocol';
 import { inferProtocolBaseUrl, joinEndpoint, providerDefaultBaseUrl } from '../config.js';
 import type { StoredProfile } from '../types.js';
 import { errorMessage, isAbortError, truncateEnd } from '../util/text.js';
 import { tandemGatewayBase } from './openai.js';
-import {
-  applyModelCapabilities,
-  defaultEffortsForKind,
-  providerEffortsFor,
-} from './capabilities.js';
+import { applyModelCapabilities } from './capabilities.js';
 
 const TIMEOUT_MS = 15_000;
 /** Gemini 原生模型列表端点（OpenAI 兼容端点失败时的兜底）。 */
@@ -79,44 +75,31 @@ function dedupe(models: ModelInfo[]): ModelInfo[] {
   return out;
 }
 
-const EFFORT_ORDER: ReasoningEffort[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-
-function normalizeEfforts(value: unknown): ReasoningEffort[] | undefined {
+/** 上游声明的档位列表：按声明的顺序原样保留，不按已知的档位名筛。 */
+function declaredLevels(value: unknown): ModelEffortLevel[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const picked = EFFORT_ORDER.filter((effort) => value.includes(effort));
-  return picked.length ? picked : [];
+  return [...new Set(value.filter((level): level is string => typeof level === 'string' && level !== ''))];
 }
 
-/** provider 模型条目里的能力字段；不同服务商字段名不一致，做兼容读取。 */
-function providerCapabilities(
-  item: any,
-  kind: ProviderKind,
-): ModelCapabilities | undefined {
+/**
+ * 上游模型条目里声明的思考能力（MODEL-32）；不同服务商字段名不一致，做兼容读取。
+ * 只认两类：明确的档位列表（efforts / reasoning_efforts、capabilities.effort.levels）与明确的
+ * 「不支持」（supported === false）；只声明「支持」而不给档位列表的不补任何档位。
+ */
+function providerCapabilities(item: any): ModelCapabilities | undefined {
   const caps: ModelCapabilities = {};
 
   const thinking = item?.capabilities?.thinking ?? item?.capabilities?.extended_thinking;
-  if (thinking && typeof thinking.supported === 'boolean') {
-    caps.efforts = thinking.supported ? defaultEffortsForKind(kind) : [];
-  }
+  if (thinking && thinking.supported === false) caps.efforts = [];
+
   const effortCaps = item?.capabilities?.effort;
   if (effortCaps && typeof effortCaps === 'object') {
     if (effortCaps.supported === false) caps.efforts = [];
-    else if (typeof effortCaps.supported === 'boolean' || Array.isArray(effortCaps.levels)) {
-      const levels = normalizeEfforts(effortCaps.levels);
-      caps.efforts =
-        levels && levels.length
-          ? EFFORT_ORDER.filter((effort) => effort === 'off' || levels.includes(effort))
-          : defaultEffortsForKind(kind);
-    }
+    else if (Array.isArray(effortCaps.levels)) caps.efforts = declaredLevels(effortCaps.levels);
   }
 
-  const declared = normalizeEfforts(item?.efforts ?? item?.reasoning_efforts);
+  const declared = declaredLevels(item?.efforts ?? item?.reasoning_efforts);
   if (declared !== undefined) caps.efforts = declared;
-
-  const params: unknown = item?.supported_parameters;
-  if (Array.isArray(params) && params.some((p) => p === 'reasoning_effort' || p === 'reasoning')) {
-    caps.efforts = providerEffortsFor(kind);
-  }
 
   return caps.efforts !== undefined ? caps : undefined;
 }
@@ -158,7 +141,7 @@ async function listAnthropic(baseUrl: string, apiKey: string, signal: AbortSigna
       if (typeof item?.id !== 'string' || !item.id) continue;
       const info: ModelInfo = { id: item.id };
       if (typeof item.display_name === 'string' && item.display_name) info.displayName = item.display_name;
-      const caps = providerCapabilities(item, 'anthropic');
+      const caps = providerCapabilities(item);
       if (caps) Object.assign(info, caps);
       models.push(info);
     }
@@ -191,7 +174,7 @@ async function listOpenAICompatible(
     const id = rawId.replace(/^models\//, '').trim();
     if (!id || isNonChatModel(id)) continue;
     const info: ModelInfo = { id };
-    const caps = providerCapabilities(item, 'openai-compatible');
+    const caps = providerCapabilities(item);
     if (caps) Object.assign(info, caps);
     models.push(info);
   }
@@ -232,7 +215,7 @@ async function listGeminiNative(apiKey: string, signal: AbortSignal): Promise<Mo
     if (Array.isArray(methods) && !methods.includes('generateContent')) continue;
     const info: ModelInfo = { id };
     if (typeof item.displayName === 'string' && item.displayName) info.displayName = item.displayName;
-    const caps = providerCapabilities(item, 'gemini');
+    const caps = providerCapabilities(item);
     if (caps) Object.assign(info, caps);
     models.push(info);
   }
@@ -276,12 +259,7 @@ export async function listModels(
   const capabilityKind = profile?.kind ?? kind;
   const decorate = (models: ModelInfo[]) =>
     models.map((model) =>
-      applyModelCapabilities(
-        model,
-        capabilityKind,
-        profile?.modelCapabilities,
-        providerCapabilities(model, capabilityKind),
-      ),
+      applyModelCapabilities(model, capabilityKind, providerCapabilities(model)),
     );
   try {
     if (kind === 'tandem-gateway') {

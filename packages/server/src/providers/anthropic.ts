@@ -8,26 +8,14 @@ import { postWithBodyFallbacks, summarizeUpstreamRejection } from '../upstream/r
 import { applyAnthropicUsage } from '../upstream/usage.js';
 import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
-import { ANTHROPIC_THINKING_BUDGETS, adaptiveCanDisable, builtinCapabilities, claudeThinkingMode, overrideFor } from './capabilities.js';
 import { correctionMaxTokens } from './output-limit.js';
-import { officialEffortsFor } from '../model/index.js';
+import { effortToSend, effortsFor } from '../model/index.js';
 import type { StreamRequest, StreamResult } from './types.js';
 
 /** 连通性测试请求的 max_tokens（固定 1，不查模型的上限）。 */
 const PING_MAX_TOKENS = 1;
 
 type AnyBlock = Record<string, any>;
-
-/** 能力表（账号覆盖 > 内置）明确支持该档位时才启用 thinking；未知能力的模型保守关闭。 */
-function supportsThinking(model: string, profile: StreamRequest['profile'], effort: StreamRequest['effort']): boolean {
-  if (!effort || effort === 'off') return false;
-  const efforts =
-    overrideFor(profile.modelCapabilities, model)?.efforts ??
-    builtinCapabilities(profile.kind, model).efforts;
-  return !!efforts && efforts.includes(effort);
-}
-
-const THINKING_BUDGETS = ANTHROPIC_THINKING_BUDGETS;
 
 /** 内部 Message -> Anthropic messages；合并连续同角色，保证 user/assistant 交替。 */
 export function toAnthropicMessages(messages: Message[]): AnyBlock[] {
@@ -92,21 +80,19 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
     ...(index === req.tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
   }));
 
-  // 官方模型表收录了这个模型的 anthropic 档位：选中哪一档就按原名发在 output_config.effort，
-  // 不发 thinking（含「关」）；不在档位里什么都不发（MODEL-31）。没有官方档位时走能力表。
-  // 分组里为这个模型设置了档位时以它为准（MODEL-27）；没有设置才看官方模型表。
-  const hasOverride = overrideFor(req.profile.modelCapabilities, req.model)?.efforts !== undefined;
-  const officialEfforts = hasOverride ? undefined : officialEffortsFor(req.model, 'anthropic');
-  const thinking = !officialEfforts && supportsThinking(req.model, req.profile, req.effort);
-  const adaptive = thinking && claudeThinkingMode(req.model) === 'adaptive';
+  // 这次要发的档位与形状（MODEL-31/46）：预设或官方模型表给出档位时由 effortToSend 决定
+  // （会话选的 → 手填默认档 → 不发）；都没有档位时，上游声明的列表里有会话选的档位才按协议原名发。
+  const options = effortsFor(req.model, 'anthropic');
+  const send =
+    options.levels.length > 0
+      ? effortToSend(req.model, 'anthropic', req.effort)
+      : req.effort && req.upstreamEfforts?.includes(req.effort)
+        ? { level: req.effort }
+        : undefined;
+  const level = send?.level;
   // 输出上限与思考档位无关（MODEL-20）：直接用模型能力解析出的单次输出上限。
   const requestedMaxTokens = req.maxOutputTokens;
   const maxTokens = requestedMaxTokens;
-  // 手动 budget 型号要求 budget_tokens < max_tokens（Anthropic 最小 1024）：超了就夹到上限-1。
-  const budget =
-    thinking && !adaptive
-      ? Math.max(1024, Math.min(THINKING_BUDGETS[req.effort!] ?? 1024, maxTokens - 1))
-      : undefined;
   const body: AnyBlock = {
     // 发给上游的是映射表里的上游 id；能力判断仍用模型名（MODEL-12/13）。
     model: upstreamModelFor(req.profile, req.model),
@@ -122,23 +108,27 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
     stream: true,
   };
   if (tools.length > 0) body.tools = tools;
-  if (officialEfforts) {
-    if (req.effort && officialEfforts.levels.includes(req.effort)) {
-      body.output_config = { effort: req.effort };
+  // 发在哪个字段由形状决定，不看型号名。
+  if (send && send.shape === 'anthropic-budget') {
+    // 预算形状要求 budget_tokens < max_tokens（Anthropic 最小 1024）：超了就夹到上限-1；新增档位没有预算时用 1024。
+    if (level !== 'off') {
+      body.thinking = {
+        type: 'enabled',
+        budget_tokens: Math.max(1024, Math.min(send.budget ?? 1024, maxTokens - 1)),
+      };
     }
-  } else if (adaptive) {
-    // adaptive 型号默认 display=omitted（思考文本为空），显式 summarized 才能在 UI 看到思考过程。
-    body.thinking = { type: 'adaptive', display: 'summarized' };
-    body.output_config = { effort: req.effort };
-  } else if (budget) {
-    body.thinking = { type: 'enabled', budget_tokens: budget };
-  } else if (
-    req.effort === 'off' &&
-    claudeThinkingMode(req.model) === 'adaptive' &&
-    adaptiveCanDisable(req.model)
-  ) {
-    // 默认就开 adaptive 的型号，不传 thinking 并不等于关；显式 disabled 才是真的关。
-    body.thinking = { type: 'disabled' };
+  } else if (send && send.shape === 'anthropic-adaptive') {
+    if (level === 'off') {
+      // 默认就开 adaptive 的型号，不传 thinking 并不等于关；显式 disabled 才是真的关。
+      body.thinking = { type: 'disabled' };
+    } else {
+      // adaptive 型号默认 display=omitted（思考文本为空），显式 summarized 才能在 UI 看到思考过程。
+      body.thinking = { type: 'adaptive', display: 'summarized' };
+      body.output_config = { effort: level };
+    }
+  } else if (send && level !== 'off') {
+    // 无形状（官方模型表或上游声明）：档位按原名发在 output_config.effort，不发 thinking（MODEL-28）。
+    body.output_config = { effort: level };
   }
 
   const idle = createIdleTimeout(req.signal, req.idleTimeoutSec);
@@ -175,7 +165,7 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
           drop: (body) => ({
             ...body,
             thinking: { type: 'adaptive', display: 'summarized' },
-            output_config: { effort: req.effort },
+            output_config: { effort: level },
           }),
         },
         // 少数模型/代理不支持 thinking：去掉后重试一次。
@@ -197,13 +187,13 @@ export async function streamAnthropic(req: StreamRequest): Promise<StreamResult>
         {
           applies: (res, body) => {
             if (res.status !== 400 || typeof body.max_tokens !== 'number') return false;
-            const allowed = correctionMaxTokens(res.text);
+            const allowed = correctionMaxTokens(res.text)?.maxTokens;
             return allowed !== undefined && allowed < body.max_tokens;
           },
           drop: (body, rejected) => {
             const next: AnyBlock = {
               ...body,
-              max_tokens: correctionMaxTokens(rejected.text)!,
+              max_tokens: correctionMaxTokens(rejected.text)!.maxTokens,
             };
             // 手动思考型号要求 budget_tokens < max_tokens：纠正到更小的上限后按同一套规则重夹，
             // 否则会二次 400（budget 夹到 上限-1，且不小于 1024）。

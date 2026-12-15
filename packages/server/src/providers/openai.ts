@@ -10,8 +10,9 @@ import { createIdleTimeout, idleTimeoutError } from './idle-timeout.js';
 import { parseRateLimitHeaders, retryAfterMs } from './rate-limit.js';
 import type { StreamRequest, StreamResult } from './types.js';
 
-import { openaiReasoningEffort, reasoningReplayFor } from './capabilities.js';
+import { reasoningReplayFor } from './capabilities.js';
 import { correctionMaxTokens } from './output-limit.js';
+import { effortToSend, effortsFor } from '../model/index.js';
 
 /** 连通性测试请求的输出上限（固定小请求，不查模型的上限）。 */
 const PING_MAX_TOKENS = 1;
@@ -149,13 +150,16 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
       ? 'max_completion_tokens'
       : 'max_tokens';
   body[limitField] = maxTokens;
-  const reasoningEffort = openaiReasoningEffort(
-    req.profile.kind,
-    req.model,
-    req.effort,
-    req.profile.modelCapabilities,
-  );
-  if (reasoningEffort) body.reasoning_effort = reasoningEffort;
+  // 这次要发的档位（MODEL-31/46）：预设或官方模型表给出档位时由 effortToSend 决定
+  // （会话选的 → 手填默认档 → 不发）；都没有档位时，上游声明的列表里有会话选的档位才按协议原名发。
+  const options = effortsFor(req.model, 'openai');
+  const send =
+    options.levels.length > 0
+      ? effortToSend(req.model, 'openai', req.effort)
+      : req.effort && req.upstreamEfforts?.includes(req.effort)
+        ? { level: req.effort }
+        : undefined;
+  if (send && send.level !== 'off') body.reasoning_effort = send.level;
   if (req.tools.length > 0) {
     body.tools = req.tools.map((tool) => ({
       type: 'function',
@@ -208,13 +212,13 @@ export async function streamOpenAI(req: StreamRequest): Promise<StreamResult> {
         {
           applies: (res, body) => {
             if (res.status !== 400) return false;
-            const allowed = correctionMaxTokens(res.text);
+            const allowed = correctionMaxTokens(res.text)?.maxTokens;
             const current = typeof body.max_tokens === 'number' ? body.max_tokens : body.max_completion_tokens;
             return allowed !== undefined && typeof current === 'number' && allowed < current;
           },
           drop: (body, rejected) => {
             const next = { ...body };
-            const allowed = correctionMaxTokens(rejected.text)!;
+            const allowed = correctionMaxTokens(rejected.text)!.maxTokens;
             if (typeof next.max_tokens === 'number') next.max_tokens = allowed;
             else next.max_completion_tokens = allowed;
             return next;

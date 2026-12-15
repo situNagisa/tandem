@@ -1,5 +1,5 @@
 // 各 provider 共用的流式接口：统一产出协议 ContentBlock / BlockDelta。
-import type { ContentBlock, Message, ReasoningEffort, Usage, WorkspaceModelProxyEvent } from '@tandem/protocol';
+import type { ContentBlock, Message, ModelEffortLevel, Usage, WorkspaceModelProxyEvent } from '@tandem/protocol';
 import type { StoredProfile, ToolDefinition } from '../types.js';
 
 /** 工作站账号级模型账号：把一次请求交给工作站代理执行（Key 留在工作站）。 */
@@ -15,7 +15,7 @@ export interface ProxyRunner {
       /** 本次请求的单次输出上限（主机按模型能力解析后下发）；代理协议里同时写进 maxTokens。 */
       maxTokens: number;
       maxOutputTokens?: number;
-      effort?: ReasoningEffort;
+      effort?: ModelEffortLevel;
       idleTimeoutSec: number;
       /** 冷却中的 Key 也直接试一次（用户选择继续使用当前分组 / 关闭交接）。 */
       includeCoolingKeys?: boolean;
@@ -41,8 +41,10 @@ export interface StreamRequest {
   idleTimeoutSec: number;
   /** 本次请求的单次输出上限（MODEL-17/19）；所有思考档位使用同一个值（MODEL-20）。 */
   maxOutputTokens: number;
-  /** 思考强度；缺省或 off 时不向 provider 发送思考参数。 */
-  effort?: ReasoningEffort;
+  /** 会话选的思考档位；缺省时按价格页手填的默认档发送，没有手填默认档就不发思考参数（MODEL-31）。 */
+  effort?: ModelEffortLevel;
+  /** 上游模型列表接口声明的档位列表；预设与官方模型表都没有档位时，会话选的档位在它里面才按协议原名发送。 */
+  upstreamEfforts?: ModelEffortLevel[];
   /** 账号级镜像：冷却中的 Key 也直接试一次（用户选择继续使用当前分组 / 关闭交接）。 */
   includeCoolingKeys?: boolean;
   /** provider 因上游拒绝思考参数而去掉参数并重试成功时调用（每轮只记一次），detail 为脱敏后的上游错误摘要。 */
