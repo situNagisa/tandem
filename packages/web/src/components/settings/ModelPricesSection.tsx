@@ -41,7 +41,7 @@ import { Spinner } from '../ui/Spinner'
 import { EffortCells } from './EffortCells'
 import { EffortPresetManager } from './EffortPresetManager'
 import { conflictKey, PriceConflicts, type ConflictChoice } from './PriceConflicts'
-import { LitellmTag, money, PriceCell, rateCellClass, tokenText, VALUE_FIELD_LABEL } from './PriceCell'
+import { LitellmMark, money, PriceCell, rateCellClass, tokenText, VALUE_FIELD_LABEL } from './PriceCell'
 import { inputCls } from './profiles/shared'
 
 /** 预览里只列真正取不出数的行；型号页缺某个标签只是这个字段没有，不列。 */
@@ -298,6 +298,16 @@ export function ModelPricesSection() {
     () => rateColumns(withTierRates((preview?.changes ?? []).flatMap((change) => [change.before, change.after]))),
     [preview],
   )
+  /** 这一页有没有分档的型号：没有就不画「档位」这一列。 */
+  const showTierColumn = useMemo(
+    () =>
+      (vendor?.models ?? []).some(
+        (entry) => priceTiersFor(entry, litellm?.matches[entry.model]).tiers.length > 0,
+      ),
+    [vendor, litellm],
+  )
+  /** 模型名列的宽度：列多的一页（表格放不下更宽的名字）按 136px 截断，列少的页放宽到 200px。 */
+  const modelNameMax = 5 + (showTierColumn ? 1 : 0) + modelColumns.length >= 10 ? 'max-w-[136px]' : 'max-w-[200px]'
   /** 这一页有没有手填内容（决定「清空手填值」是否可用）。 */
   const vendorHasCustom = useMemo(() => {
     if (!table || !vendor) return false
@@ -586,17 +596,17 @@ export function ModelPricesSection() {
 
       {vendor && table ? (
         <Card className="px-3 py-2.5" data-price-vendor={vendor.id} aria-label={vendor.label}>
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <div className="flex items-center gap-x-2 gap-y-1">
             <a
               href={vendor.source}
               target="_blank"
               rel="noreferrer"
-              className="min-w-0 truncate text-[12px] text-text-tertiary underline decoration-border underline-offset-2 hover:text-text"
+              data-tip={vendor.source}
+              className="min-w-0 flex-1 truncate text-[12px] text-text-tertiary underline decoration-border underline-offset-2 hover:text-text"
             >
               {vendor.source}
             </a>
-            <span className="text-[12px] text-muted">更新于 {vendor.updatedAt ?? '—'}</span>
-            <span className="flex-1" />
+            <span className="shrink-0 text-[12px] text-muted">更新于 {vendor.updatedAt ?? '—'}</span>
             <Button
               size="sm"
               variant="danger-ghost"
@@ -621,16 +631,14 @@ export function ModelPricesSection() {
           </div>
 
           {litellm ? (
-            <div
-              className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] text-muted"
-              data-litellm-source
-            >
-              <span>LiteLLM 数据：更新于 {formatIsoDate(litellm.fetchedAt)}</span>
+            <div className="mt-1 flex items-center gap-x-2 text-[12px] text-muted" data-litellm-source>
+              <span className="shrink-0">LiteLLM 数据：更新于 {formatIsoDate(litellm.fetchedAt)}</span>
               <a
                 href={litellm.url}
                 target="_blank"
                 rel="noreferrer"
-                className="min-w-0 truncate text-text-tertiary underline decoration-border underline-offset-2 hover:text-text"
+                data-tip={litellm.url}
+                className="min-w-0 flex-1 truncate text-text-tertiary underline decoration-border underline-offset-2 hover:text-text"
               >
                 {litellm.url}
               </a>
@@ -694,19 +702,64 @@ export function ModelPricesSection() {
           </div>
 
           <div className="mt-1 overflow-x-auto" data-price-models>
-            <table className="w-full min-w-[860px] border-collapse text-[12.5px]">
+            <table className="w-full min-w-[720px] border-collapse text-[12.5px]">
               <thead>
-                <tr className="border-b border-border text-[12px] text-muted">
-                  <th className="px-2 py-1.5 text-left font-medium">模型</th>
-                  <th className="px-2 py-1.5 text-left font-medium">思考档位</th>
-                  <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
-                  <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
-                  <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">档位</th>
-                  {modelColumns.map((column) => (
-                    <th key={column.key} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
-                      {column.label}
+                <tr className="border-b border-border/60 text-[12px] text-muted">
+                  <th rowSpan={2} className="px-1 py-1.5 text-left font-medium">
+                    模型
+                  </th>
+                  <th colSpan={2} className="px-1 pt-1.5 pb-0.5 text-left font-medium">
+                    思考档位
+                  </th>
+                  <th rowSpan={2} className="whitespace-nowrap px-1 py-1.5 text-right font-medium">
+                    最大输出
+                  </th>
+                  <th rowSpan={2} className="whitespace-nowrap px-1 py-1.5 text-right font-medium">
+                    上下文长度
+                  </th>
+                  {showTierColumn ? (
+                    <th rowSpan={2} className="whitespace-nowrap px-1 py-1.5 text-left font-medium">
+                      档位
                     </th>
-                  ))}
+                  ) : null}
+                  {modelColumns.map((column) => {
+                    // 缓存写两列共用一个组表头，列宽按 5m / 1h 的数值收窄。
+                    if (column.key === 'cacheWrite1h') return null
+                    if (column.key === 'cacheWrite5m') {
+                      return (
+                        <th
+                          key={column.key}
+                          colSpan={modelColumns.some((item) => item.key === 'cacheWrite1h') ? 2 : 1}
+                          className="whitespace-nowrap px-1 pt-1.5 pb-0.5 text-right font-medium"
+                        >
+                          缓存写
+                        </th>
+                      )
+                    }
+                    return (
+                      <th
+                        key={column.key}
+                        rowSpan={2}
+                        className="whitespace-nowrap px-1 py-1.5 text-right font-medium"
+                      >
+                        {column.label}
+                      </th>
+                    )
+                  })}
+                </tr>
+                <tr className="border-b border-border text-[12px] text-muted">
+                  <th className="px-1 pt-0 pb-1.5 text-left font-normal">Anthropic</th>
+                  <th className="px-1 pt-0 pb-1.5 text-left font-normal">OpenAI</th>
+                  {modelColumns
+                    .filter((column) => column.key === 'cacheWrite5m' || column.key === 'cacheWrite1h')
+                    .map((column) => (
+                      <th
+                        key={column.key}
+                        className="whitespace-nowrap px-1 pt-0 pb-1.5 text-right font-normal"
+                      >
+                        {column.key === 'cacheWrite5m' ? '5m' : '1h'}
+                      </th>
+                    ))}
                 </tr>
               </thead>
               <tbody>
@@ -724,13 +777,13 @@ export function ModelPricesSection() {
                         <tr
                           key={tier?.id ?? 'flat'}
                           data-price-tier-row={tier?.id}
-                          className="border-b border-border/60 last:border-0"
+                          className="group/row border-b border-border/60 last:border-0 hover:bg-[var(--t-bg-hover)]/50"
                         >
                           {index === 0 ? (
                             <>
-                              <td rowSpan={rows.length} className="px-2 py-1.5 align-top">
+                              <td rowSpan={rows.length} className="px-1 py-1.5 align-middle">
                                 <span
-                                  className="block max-w-[280px] truncate font-mono text-[12.5px] text-text"
+                                  className={cn('block truncate font-mono text-[12.5px] text-text', modelNameMax)}
                                   data-tip={entry.model}
                                 >
                                   {entry.model}
@@ -762,17 +815,19 @@ export function ModelPricesSection() {
                               />
                             </>
                           ) : null}
-                          <td className="whitespace-nowrap px-2 py-1.5 text-[12px] text-muted">
-                            {tier ? (
-                              <span
-                                data-price-tier-label
-                                data-tip={tier.kind === 'time' ? tierTip(tier) : undefined}
-                              >
-                                {tierLabel(tier, context.value)}
-                              </span>
-                            ) : null}
-                            {tier && fromLitellm && match ? <LitellmTag entry={match} /> : null}
-                          </td>
+                          {showTierColumn ? (
+                            <td className="whitespace-nowrap px-1 py-1.5 text-[12px] text-muted">
+                              {tier ? (
+                                <span
+                                  data-price-tier-label
+                                  data-tip={tier.kind === 'time' ? tierTip(tier) : undefined}
+                                >
+                                  {tierLabel(tier, context.value)}
+                                </span>
+                              ) : null}
+                              {tier && fromLitellm && match ? <LitellmMark entry={match} /> : null}
+                            </td>
+                          ) : null}
                           {modelColumns.map((column) => (
                             <PriceCell
                               key={column.key}

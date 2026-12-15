@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, X } from 'lucide-react'
+import { ChevronDown, Plus, X } from 'lucide-react'
 import type {
   EffortProtocol,
   ModelEffortPreset,
@@ -16,10 +16,9 @@ import {
   sameEffortView,
   type EffortView,
 } from '../../lib/modelPrices'
-import { Button, IconButton } from '../ui/Button'
+import { IconButton } from '../ui/Button'
 import { InlineEdit } from '../ui/InlineEdit'
 import { Menu } from '../ui/Menu'
-import { CustomTag } from './PriceCell'
 
 interface Option {
   value: string
@@ -34,14 +33,21 @@ function CellSelect({
   options,
   onChange,
   attr,
+  muted = false,
+  emptyLabel,
 }: {
   ariaLabel: string
   value: string
   options: Option[]
   onChange: (value: string) => void
   attr: Record<string, true>
+  /** 次要的一行（预设）：文字用弱一档的颜色。 */
+  muted?: boolean
+  /** 没有选中项时触发器上显示的文字（选项里仍用「不使用预设」）。 */
+  emptyLabel?: string
 }) {
   const currentLabel = options.find((option) => option.value === value)?.label ?? value
+  const shown = value === '' && emptyLabel ? emptyLabel : currentLabel
   return (
     <Menu
       aria-label={ariaLabel}
@@ -50,16 +56,19 @@ function CellSelect({
       trigger={({ open }) => (
         <button
           {...attr}
+          data-raw-button
           type="button"
           role="combobox"
           aria-expanded={open}
           aria-label={`${ariaLabel}：${currentLabel}`}
+          data-tip={shown}
           className={cn(
-            'flex h-6 w-full min-w-0 items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-left text-[12px] text-text outline-none transition-[border-color] duration-[120ms] hover:border-border-strong focus-visible:border-border-strong',
-            open && 'border-border-strong',
+            'flex h-6 w-auto max-w-full min-w-0 items-center gap-1 rounded-md px-1 text-left text-[12px] outline-none transition-colors duration-[120ms] hover:bg-[var(--t-bg-hover)] focus-visible:bg-[var(--t-bg-hover)]',
+            muted ? 'text-muted hover:text-text-soft' : 'text-text',
+            open && 'bg-[var(--t-bg-hover)]',
           )}
         >
-          <span className="min-w-0 flex-1 truncate">{currentLabel}</span>
+          <span className="min-w-0 flex-1 truncate">{shown}</span>
           <ChevronDown size={12} aria-hidden className="shrink-0 text-muted" />
         </button>
       )}
@@ -75,7 +84,20 @@ function CellSelect({
   )
 }
 
-/** 一种协议（或合并的两种协议）的思考档位：默认档下拉、新增档位、选择预设。 */
+/** 手填标记：这一格有手填内容（手动选的默认档、选的预设或新增的档位）。 */
+function CustomMark() {
+  return (
+    <span
+      data-price-custom="true"
+      data-tip="自定义：手动选的默认档、选的预设或新增的档位"
+      role="img"
+      aria-label="自定义"
+      className="size-1.5 shrink-0 rounded-full bg-text-tertiary"
+    />
+  )
+}
+
+/** 一种协议（或合并的两种协议）的思考档位：第一行默认档，第二行预设；新增档位在行尾悬停出现。 */
 function EffortLine({
   model,
   view,
@@ -137,12 +159,10 @@ function EffortLine({
     onSave(protocols.map((effort) => ({ model, cell: { effort, level }, value: null })))
   }
   return (
-    <div className="space-y-1">
-      {merged ? null : (
-        <span className="text-[11.5px] leading-4 text-muted">{EFFORT_PROTOCOL_LABEL[protocols[0]]}</span>
-      )}
-      <div className="flex flex-wrap items-center gap-1">
-        <div className="w-28">
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-w-0 items-center gap-1">
+        {view.custom ? <CustomMark /> : null}
+        <div className="min-w-0 flex-1">
           <CellSelect
             attr={{ 'data-effort-select': true }}
             ariaLabel={`${model} 的默认思考档位${by}`}
@@ -151,9 +171,6 @@ function EffortLine({
             onChange={chooseDefault}
           />
         </div>
-        {view.custom ? <CustomTag /> : null}
-      </div>
-      <div className="flex flex-wrap items-center gap-1">
         {adding ? (
           <InlineEdit
             value=""
@@ -161,29 +178,38 @@ function EffortLine({
             onCancel={() => setAdding(false)}
             ariaLabel={`为 ${model} 新增档位${by}`}
             placeholder="档位名"
-            className="h-6 w-24 px-1 font-mono text-[12px]"
+            className="h-6 w-20 px-1 font-mono text-[12px]"
           />
         ) : (
-          <Button size="inline" variant="ghost" data-effort-add onClick={() => setAdding(true)}>
-            新增档位
-          </Button>
+          <IconButton
+            size="inline"
+            variant="ghost"
+            data-effort-add
+            label={`为 ${model} 新增档位${by}`}
+            className="size-5 text-muted opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [&_svg]:size-3"
+            onClick={() => setAdding(true)}
+          >
+            <Plus />
+          </IconButton>
         )}
-        <div className="w-28">
-          <CellSelect
-            attr={{ 'data-effort-preset': true }}
-            ariaLabel={`${model} 的思考档位预设${by}`}
-            value={view.preset?.id ?? ''}
-            options={presetOptions}
-            onChange={choosePreset}
-          />
-        </div>
+      </div>
+      <div className="flex min-w-0 items-center">
+        <CellSelect
+          attr={{ 'data-effort-preset': true }}
+          ariaLabel={`${model} 的思考档位预设${by}`}
+          value={view.preset?.id ?? ''}
+          options={presetOptions}
+          onChange={choosePreset}
+          muted
+          emptyLabel="选择预设"
+        />
       </div>
       {view.addedLevels.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1">
           {view.addedLevels.map((level) => (
             <span
               key={level}
-              className="inline-flex items-center gap-0.5 rounded border border-border px-1 font-mono text-[11.5px] text-text-soft"
+              className="inline-flex items-center gap-0.5 rounded border border-border px-1 font-mono text-[12px] text-text-soft"
             >
               {level}
               <IconButton
@@ -204,8 +230,8 @@ function EffortLine({
 }
 
 /**
- * 表格里的思考档位格（MODEL-30/46）：两种协议当前的档位与默认档相同时只画一个下拉（data-effort-protocol="both"），
- * 不同时按协议各一个。
+ * 表格里的思考档位格（MODEL-30/46）：两种协议当前的档位与默认档相同时只画一个下拉（data-effort-protocol="both"，跨两列），
+ * 不同时按协议各一个。表头第二行标出两列各是哪一种协议。
  */
 export function EffortCells({
   model,
@@ -239,15 +265,18 @@ export function EffortCells({
           data-effort-cell
           data-effort-protocol={group.key}
           rowSpan={rowSpan}
-          className="px-2 py-1.5 align-top"
+          colSpan={group.key === 'both' ? 2 : undefined}
+          className="px-1 py-1 align-middle"
         >
-          <EffortLine
-            model={model}
-            view={group.view}
-            protocols={group.protocols}
-            presets={presets}
-            onSave={onSave}
-          />
+          <div className="min-w-0 max-w-[96px]">
+            <EffortLine
+              model={model}
+              view={group.view}
+              protocols={group.protocols}
+              presets={presets}
+              onSave={onSave}
+            />
+          </div>
         </td>
       ))}
     </>
