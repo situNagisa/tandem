@@ -323,19 +323,27 @@ async function relogin(base, stale) {
   return accessToken
 }
 
-export async function api(base, token, pathname, init = {}) {
+/** 用当前令牌发请求；令牌过期（401）时换新令牌后重试一次（请求已因未授权失败，没有副作用）。返回响应本身。 */
+export async function fetchWithToken(base, token, pathname, init = {}) {
   const send = (bearer) =>
     fetch(`${base}${pathname}`, {
       ...init,
       headers: {
         authorization: `Bearer ${bearer}`,
-        'content-type': 'application/json',
         ...(init.headers ?? {}),
       },
     })
   let res = await send(currentToken(token))
-  // 令牌过期：换新令牌后重试一次（请求已因未授权失败，没有副作用）。
   if (res.status === 401) res = await send(await relogin(base, currentToken(token)))
+  return res
+}
+
+export async function api(base, token, pathname, init = {}) {
+  const res = await fetchWithToken(base, token, pathname, {
+    ...init,
+    // 没有请求体时不带 content-type：Fastify 收到「content-type: application/json + 空 body」会按 400 拒绝。
+    headers: { ...(init.body === undefined ? {} : { 'content-type': 'application/json' }), ...(init.headers ?? {}) },
+  })
   if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${pathname} -> ${res.status}: ${await res.text()}`)
   const text = await res.text()
   return text ? JSON.parse(text) : undefined
@@ -2604,6 +2612,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
     ),
   )
   // 反馈1724#04/#05：公式渲染（行内/块级/代码里不渲染）与用户消息单个换行。
+  // 型号不带单价：反馈1724#06 的用量卡要一个哪里都查不到单价的型号（mock-1 在 LiteLLM 夹具里有价）。
   sessions.push(
     mk('mdmath', '公式与换行渲染', [
       message(
@@ -2634,7 +2643,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
           '```',
         ].join('\n'),
         {
-          model: 'mock-1',
+          model: 'mock-1-unpriced',
           createdAt: createdAt + 2_000,
           usage: { inputTokens: 1200, outputTokens: 300, costUsd: 0.004 },
         },
@@ -2646,7 +2655,7 @@ export function seedData({ configDir, repo, hostId, mockPort, previewCwd, today,
         { createdAt: createdAt + 3_000 },
       ),
       message('mm4', 'assistant', '收到。', {
-        model: 'mock-1',
+        model: 'mock-1-unpriced',
         createdAt: createdAt + 4_000,
         usage: { inputTokens: 900, outputTokens: 20, costUsd: 0.003 },
       }),

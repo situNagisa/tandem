@@ -568,19 +568,28 @@ async function main() {
     if (CHANGED && !selected.length) throw new Error('--changed 没有匹配任何用例')
 
     // 官方模型表是同一 Host 上的共享数据，刷新会改写它。官方表只能由刷新写入（MODEL-6），
-    // 所以改写它的用例都在自己的 finally 里恢复；这里只核对，漂移时写明是哪个厂商，方便定位漏恢复的用例。
+    // 所以改写它的用例都在自己的 finally 里恢复值；刷新删不掉型号，用例加进去的型号会留下，
+    // 这里只核对内置型号没被改写，漂移时写明是哪个厂商的哪些型号，方便定位漏恢复的用例。
     let priceSnapshot = null
     const readPriceTable = () => api(base, token, '/api/model-prices')
     const capturePriceTable = async () => {
       priceSnapshot = await readPriceTable()
     }
-    const restorePriceTable = async () => {
+    const verifyPriceTable = async () => {
       if (!priceSnapshot) return
       const now = await readPriceTable()
       for (const vendor of now.vendors) {
         const before = priceSnapshot.vendors.find((item) => item.id === vendor.id)
-        if (before && JSON.stringify(before.models) === JSON.stringify(vendor.models)) continue
-        console.warn(`regression: 厂商「${vendor.label}」的官方模型表在用例结束后没有恢复`)
+        if (!before) continue
+        const rewritten = before.models.filter((entry) => {
+          const current = vendor.models.find((item) => item.model === entry.model)
+          return !current || JSON.stringify(current) !== JSON.stringify(entry)
+        })
+        if (rewritten.length) {
+          console.warn(
+            `regression: 厂商「${vendor.label}」的内置型号在用例结束后被改写：${rewritten.map((entry) => entry.model).join('、')}`,
+          )
+        }
       }
     }
     await capturePriceTable().catch((error) => {
@@ -665,8 +674,8 @@ async function main() {
       } finally {
         await page.close().catch(() => {})
         if (ownContext) await context.close().catch(() => {})
-        await restorePriceTable().catch((error) => {
-          console.warn(`regression: 恢复价格表失败：${error.message}`)
+        await verifyPriceTable().catch((error) => {
+          console.warn(`regression: 核对价格表失败：${error.message}`)
         })
       }
     }

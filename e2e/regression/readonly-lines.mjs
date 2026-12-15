@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { api } from './lib/seeds.mjs'
+import { api, fetchWithToken } from './lib/seeds.mjs'
 import { checkSettle, checkTailButtonHidden, installSettleProbe, readTailButton, resetSettle, tailButtonFrames, waitQuiet } from './lib/settle.mjs'
 
 export const feature = 'readonly-lines'
@@ -1002,9 +1002,7 @@ export function register(checks, ctx) {
     if (gone.lineNodes > 0 || gone.lineId) problems.push('撤销后会话图上仍有这条原线段的节点')
     if (gone.lineView) problems.push('撤销后仍停在原线的只读视图')
     if (gone.actions > 0) problems.push('撤销后界面仍提供「查看原线」')
-    const res = await fetch(`${base}/api/sessions/line-tree-undo/lines/lu-line-1`, {
-      headers: { authorization: `Bearer ${token}` },
-    })
+    const res = await fetchWithToken(base, token, '/api/sessions/line-tree-undo/lines/lu-line-1')
     if (res.status !== 404) problems.push(`撤销后原线接口返回 ${res.status}，期望 404`)
     assert.equal(problems.length, 0, `撤销压缩后的原线不满足 TREE-31：\n- ${problems.join('\n- ')}`)
   })

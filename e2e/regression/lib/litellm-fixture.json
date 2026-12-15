@@ -379,13 +379,19 @@
       "max_input_tokens": 200000,
       "max_output_tokens": 64000
     },
+    "openai/e2e-price-unknown-send": {
+      "mode": "chat",
+      "litellm_provider": "openai",
+      "max_input_tokens": 128000,
+      "max_output_tokens": 8192
+    },
     "moonshot/kimi-e2e-litellm-partial": {
       "mode": "chat",
       "litellm_provider": "moonshot",
       "input_cost_per_token": 0.000007,
       "output_cost_per_token": 0.000014,
       "max_input_tokens": 333000,
-      "max_output_tokens": 55555,
+      "max_output_tokens": 56000,
       "source": "https://example.test/litellm/partial"
     }
   }

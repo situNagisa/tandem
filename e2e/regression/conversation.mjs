@@ -183,17 +183,6 @@ async function rowOffset(page, id) {
   }, id)
 }
 
-/** 用例期间在「模型价格」页给模型手填输出上限（手填优先），结束后清空这一格。 */
-async function withCustomLimit(model, value, fn) {
-  const body = (v) => JSON.stringify({ model, cell: { field: 'maxOutputTokens' }, value: v })
-  await api(base, token, '/api/model-prices/custom/cell', { method: 'PUT', body: body(value) })
-  try {
-    return await fn()
-  } finally {
-    await api(base, token, '/api/model-prices/custom/cell', { method: 'PUT', body: body(null) }).catch(() => undefined)
-  }
-}
-
 export function register(checks, ctx) {
   const {
     desktop,
@@ -243,6 +232,17 @@ export function register(checks, ctx) {
     seeded,
     host,
   } = ctx
+
+  /** 用例期间在「模型价格」页给模型手填输出上限（手填优先），结束后清空这一格。 */
+  const withCustomLimit = async (model, value, fn) => {
+    const body = (v) => JSON.stringify({ model, cell: { field: 'maxOutputTokens' }, value: v })
+    await api(base, token, '/api/model-prices/custom/cell', { method: 'PUT', body: body(value) })
+    try {
+      return await fn()
+    } finally {
+      await api(base, token, '/api/model-prices/custom/cell', { method: 'PUT', body: body(null) }).catch(() => undefined)
+    }
+  }
 
   // ------------------------------------------------------------------
   // 运行中发送（product/features/send-while-running.md CONV-8…19）
@@ -3696,7 +3696,11 @@ desktop('[MODEL-20] 上游按最大值拒绝时自动按 64000 重试一次，�
 
       // 会话提示：写明这次请求用的值与上游给出的值，去「模型价格」页调整。
       const session = await api(base, token, `/api/sessions/${created.id}`)
-      const notices = session.messages.filter((message) => message.notice).map((message) => JSON.stringify(message.content)).join('\n')
+      const notices = session.messages
+        .filter((message) => message.notice)
+        .flatMap((message) => message.content)
+        .map((block) => block.text ?? '')
+        .join('\n')
       assert.match(
         notices,
         /当前请求最大输出为：128000，上游最大输出值为：64000，请到.模型价格.页调整该值/,

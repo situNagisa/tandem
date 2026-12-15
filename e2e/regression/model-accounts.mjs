@@ -154,18 +154,27 @@ export function register(checks, ctx) {
 
   /** 回环定价页：/pricing 是 JSON 规则读的 models，/efforts 是思考档位规则读的正文。 */
   const serveFixturePages = async ({ models, effortsText }) => {
+    let payload = { models, effortsText }
     const server = http.createServer((req, res) => {
       if (req.url.startsWith('/efforts')) {
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
-        res.end(effortsText ?? '')
+        res.end(payload.effortsText ?? '')
         return
       }
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ models }))
+      res.end(JSON.stringify({ models: payload.models }))
     })
     const port = await listen(server)
     const origin = `http://127.0.0.1:${port}`
-    return { url: `${origin}/pricing`, effortsUrl: `${origin}/efforts`, close: () => server.close() }
+    return {
+      url: `${origin}/pricing`,
+      effortsUrl: `${origin}/efforts`,
+      /** 换掉页面上的内容：用例里分几步刷新时用。 */
+      set: (next) => {
+        payload = { ...payload, ...next }
+      },
+      close: () => server.close(),
+    }
   }
 
   const pointVendorAt = (id, url, rules) =>
@@ -177,15 +186,24 @@ export function register(checks, ctx) {
   const applyPreview = (id, previewId, choices = []) =>
     vendorApi(id, '/apply', { method: 'POST', body: JSON.stringify({ previewId, choices }) })
 
-  /** 把厂商的来源指向回环定价页并刷新，返回预览（不写入）。 */
-  const previewWith = async (vendorId, { models, efforts, effortsText }) => {
+  const restoreVendorConfig = (vendor) =>
+    vendorApi(vendor.id, '', {
+      method: 'PUT',
+      body: JSON.stringify({ source: vendor.source, rules: vendor.rules ?? [] }),
+    })
+
+  /**
+   * 把厂商的来源指向回环定价页并跑 fn：页面在 fn 期间一直提供（用例里可以再点刷新），跑完还原来源与规则。
+   */
+  const withVendorPointedAt = async (vendor, { models, efforts, effortsText }, fn) => {
     const pages = await serveFixturePages({ models, effortsText })
     try {
       const rules = [{ type: 'json', url: pages.url, path: 'models' }]
       if (efforts) rules.push({ type: 'efforts', url: pages.effortsUrl, items: efforts })
-      await pointVendorAt(vendorId, pages.url, rules)
-      return await refreshVendor(vendorId)
+      await pointVendorAt(vendor.id, pages.url, rules)
+      return await fn(pages)
     } finally {
+      await restoreVendorConfig(vendor).catch(() => undefined)
       pages.close()
     }
   }
@@ -197,26 +215,41 @@ export function register(checks, ctx) {
     return vendor
   }
 
-  /** 恢复厂商：先清掉这一页的手填内容（否则恢复写入时会被当成冲突），再按原型号写回，最后还原来源与规则。 */
+  /**
+   * 恢复厂商的值：先清掉这一页的手填内容（否则恢复写入时会被当成冲突），再按用例开始时的型号与数值写回。
+   * 刷新删不掉型号，用例加进去的型号会留在官方表里。
+   */
   const restoreVendor = async (vendor) => {
-    await priceApi(`/custom/vendors/${encodeURIComponent(vendor.id)}`, { method: 'DELETE' }).catch(() => undefined)
-    const preview = await previewWith(vendor.id, { models: vendor.models })
+    await priceApi(`/custom/vendors/${encodeURIComponent(vendor.id)}`, { method: 'DELETE' })
+    const preview = await withVendorPointedAt(vendor, { models: vendor.models }, () => refreshVendor(vendor.id))
     await applyPreview(vendor.id, preview.previewId, [])
-    await vendorApi(vendor.id, '', {
-      method: 'PUT',
-      body: JSON.stringify({ source: vendor.source, rules: vendor.rules ?? [] }),
-    }).catch(() => undefined)
   }
+  const restoreVendorAtEnd = (vendor) =>
+    restoreVendor(vendor).catch((error) => {
+      console.warn(`regression: 厂商「${vendor.label}」的值在用例结束后没有恢复：${error.message}`)
+    })
 
-  /** 把测试型号写进官方模型表（保留该厂商原有型号），跑完恢复。 */
+  /**
+   * 把测试型号写进官方模型表（保留该厂商原有型号），跑完恢复值。
+   * 写入后立刻还原来源与规则，用例里看到的是厂商的官方来源。型号删不掉，所以每条用例要用自己的型号名：
+   * 官方表里已有的同名型号，取值不同的字段不会被这次刷新改掉。
+   */
   const withOfficialModels = async (models, fn, options = {}) => {
     const vendor = await fixtureVendor()
-    const preview = await previewWith(vendor.id, { models: [...vendor.models, ...models], ...options })
+    for (const entry of models) {
+      const existing = vendor.models.find((item) => item.model === entry.model)
+      const changed =
+        existing && Object.keys(entry).some((key) => JSON.stringify(existing[key]) !== JSON.stringify(entry[key]))
+      assert.ok(!changed, `夹具型号 ${entry.model} 已在官方模型表里且取值不同：刷新改不掉它，请给这条用例换一个型号名`)
+    }
+    const preview = await withVendorPointedAt(vendor, { models: [...vendor.models, ...models], ...options }, () =>
+      refreshVendor(vendor.id),
+    )
     await applyPreview(vendor.id, preview.previewId, [])
     try {
       return await fn(vendor)
     } finally {
-      await restoreVendor(vendor).catch(() => undefined)
+      await restoreVendorAtEnd(vendor)
     }
   }
 
@@ -277,13 +310,32 @@ export function register(checks, ctx) {
     await input.press('Enter')
     await input.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {})
   }
-  const lastMenu = (page) => page.locator('[role="menu"]').last()
-  const menuOptionNames = (page) => lastMenu(page).locator('[role="menuitem"], [role="menuitemradio"]').allInnerTexts()
-  const menuOption = (page, name) =>
-    lastMenu(page)
-      .locator('[role="menuitem"], [role="menuitemradio"]')
-      .filter({ hasText: new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) })
-      .first()
+  const EFFORT_BY = { anthropic: '（Anthropic）', openai: '（OpenAI）' }
+  /**
+   * 思考档位格的菜单：页面级按 aria-label 定位（菜单打开时设置弹窗的其余部分被标成 aria-hidden；
+   * 预设二级菜单的读屏名取自「选择预设」，所以不用 role + 名称）。
+   */
+  const openEffortMenu = async (page, select, model, protocol) => {
+    await select.click()
+    const menu = page.locator(`[role="menu"][aria-label="${model} 的默认思考档位${EFFORT_BY[protocol] ?? ''}"]`)
+    await menu.waitFor({ state: 'visible', timeout: 5_000 })
+    return menu
+  }
+  /** 展开档位菜单里的「选择预设」。 */
+  const openPresetMenu = async (page, menu, model, protocol) => {
+    await menu.locator('[role="menuitem"][aria-haspopup="menu"]').filter({ hasText: /^选择预设/ }).hover()
+    const presets = page.locator(`[role="menu"][aria-label="${model} 的思考档位预设${EFFORT_BY[protocol] ?? ''}"]`)
+    await presets.waitFor({ state: 'visible', timeout: 5_000 })
+    return presets
+  }
+  /** 关掉打开的菜单（子菜单逐层关）。 */
+  const closeMenus = async (page) => {
+    for (let index = 0; index < 4 && (await page.locator('[role="menu"]:visible').count()) > 0; index += 1) {
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(150)
+    }
+    assert.equal(await page.locator('[role="menu"]:visible').count(), 0, '菜单没有关掉')
+  }
   /** 悬停提示的文字：标准 tooltip 或 title / data-tip / aria-label。 */
   const hintText = async (page, locator) => {
     await locator.hover()
@@ -1091,7 +1143,7 @@ desktop('[MODEL-6] 定价页地址与解析规则可编辑；刷新先预览差�
   } finally {
     good.close()
     bad.close()
-    await restoreVendor(vendor).catch(() => undefined)
+    await restoreVendorAtEnd(vendor)
   }
 })
 
@@ -1180,7 +1232,7 @@ desktop('[MODEL-6] HTML 表格定价页：按表格选择器与列映射解析�
     await closeSettings(page)
   } finally {
     server.close()
-    await restoreVendor(vendor).catch(() => undefined)
+    await restoreVendorAtEnd(vendor)
   }
 })
 
@@ -1953,27 +2005,41 @@ desktop('[MODEL-19] 模型菜单与会话信息显示当前模型的输出上限
         const row = await modelRow(content, 'claude-sonnet-5-5')
         const cell = priceCell(row, 'maxOutputTokens')
         await editCell(cell, '20000')
-        assert.equal(await customMark(cell).count(), 1, '手填后格子没有标「自定义」')
+        await waitUntil('手填后格子标「自定义」', async () => (await customMark(cell).count()) === 1, 10_000)
         await closeSettings(page)
 
+        // 模型菜单与会话信息在重新载入会话后按最新的手填值显示。
+        const reloadSession = async () => {
+          await page.reload({ waitUntil: 'domcontentloaded' })
+          await gotoSession(page, created.id)
+          await waitModelReady(page)
+        }
+        await reloadSession()
         await waitUntil('模型菜单显示 20K', async () => showsTokens(await readSelectedModelRow(page), 20_000), 20_000)
         const updatedMenu = await readSelectedModelRow(page)
         assert.ok(!showsTokens(updatedMenu, official), `手填后模型菜单仍显示官方值：${updatedMenu}`)
         assert.match(updatedMenu, /自定义/, `手填后模型菜单没有注明来源：${updatedMenu}`)
+        const customLine = (await readContextCard(page)).locator('[data-output-limit]').first()
+        await customLine.waitFor({ state: 'visible', timeout: 10_000 })
         await waitUntil(
           '会话信息显示 20K',
-          async () => showsTokens(await limitLine.innerText().catch(() => ''), 20_000),
+          async () => showsTokens(await customLine.innerText().catch(() => ''), 20_000),
           20_000,
         )
-        assert.match(await limitLine.innerText(), /自定义/, '手填后会话信息没有注明来源')
+        assert.match(await customLine.innerText(), /自定义/, '手填后会话信息没有注明来源')
 
         // 提交空内容即清空这一格的手填值，回到官方值。
         const reopened = await openPrices(page)
         const reopenedCell = priceCell(await modelRow(reopened.content, 'claude-sonnet-5-5'), 'maxOutputTokens')
         await editCell(reopenedCell, '')
-        assert.equal(await customMark(reopenedCell).count(), 0, '清空后格子仍标「自定义」')
-        assert.ok(showsTokens(await reopenedCell.innerText(), official), '清空后格子没有回到官方值')
+        await waitUntil(
+          '清空后格子回到官方值',
+          async () =>
+            (await customMark(reopenedCell).count()) === 0 && showsTokens(await reopenedCell.innerText(), official),
+          10_000,
+        )
         await closeSettings(page)
+        await reloadSession()
         await waitUntil('模型菜单回到官方值', async () => showsTokens(await readSelectedModelRow(page), official), 20_000)
       } finally {
         await setCell('claude-sonnet-5-5', { field: 'maxOutputTokens' }, null).catch(() => undefined)
@@ -2068,6 +2134,8 @@ desktop('[MODEL-17] 用上限未知的模型发消息 → 错误行写明模型�
             false,
             '上限未知时仍向上游发了请求',
           )
+          // 胶囊上只有第一句，补法在「详情」里。
+          await capsule.getByRole('button', { name: '详情' }).click()
           return (await capsule.innerText()).replace(/\s+/g, '')
         } finally {
           await api(wsBase, token, `/api/workstation/profiles/${profile.id}`, { method: 'DELETE' }).catch(
@@ -2077,11 +2145,11 @@ desktop('[MODEL-17] 用上限未知的模型发消息 → 错误行写明模型�
       }
 
       // 官方模型表里有这个型号（单价、上下文长度都有，只缺最大输出）。
-      await withOfficialModels([{ model: 'kimi-e2e-nomax', input: 8, output: 8, contextWindow: 200000 }], async () => {
-        const text = await send('kimi-e2e-nomax', '上限未知发送账号')
+      await withOfficialModels([{ model: 'kimi-e2e-send-nomax', input: 8, output: 8, contextWindow: 200000 }], async () => {
+        const text = await send('kimi-e2e-send-nomax', '上限未知发送账号')
         assert.match(
           text,
-          /单次输出上限未知，无法发送请求。请到.模型价格.页为这个模型手填.最大输出。/,
+          /单次输出上限未知，无法发送请求。请到.模型价格.页为这个模型手填.最大输出.。/,
           `官方模型表里的型号没有给「手填最大输出」的补法：${text}`,
         )
         assert.doesNotMatch(text, /它不在官方模型表里/, `两种文案互相引用了：${text}`)
@@ -2209,6 +2277,8 @@ desktop('[MODEL-23] 用上下文长度未知的模型发消息：错误行写明
       assert.match(menuText, /未知/, `上下文长度未知时模型菜单没有显示「未知」：${menuText}`)
       const card = await readContextCard(page)
       assert.match(await card.innerText(), /未知/, '上下文长度未知时会话信息没有显示「未知」')
+      // 胶囊上只有第一句，补法在「详情」里。
+      await capsule.getByRole('button', { name: '详情' }).click()
       return (await capsule.innerText()).replace(/\s+/g, '')
     } finally {
       await api(wsBase, token, `/api/workstation/profiles/${profile.id}`, { method: 'DELETE' }).catch(
@@ -2222,7 +2292,7 @@ desktop('[MODEL-23] 用上下文长度未知的模型发消息：错误行写明
     const text = await send('kimi-e2e-noctx', '上下文未知发送账号')
     assert.match(
       text,
-      /上下文长度未知，无法发送请求。请到.模型价格.页为这个模型手填.上下文长度。/,
+      /上下文长度未知，无法发送请求。请到.模型价格.页为这个模型手填.上下文长度.。/,
       `官方模型表里的型号没有给「手填上下文长度」的补法：${text}`,
     )
     assert.doesNotMatch(text, /它不在官方模型表里/, `两种文案互相引用了：${text}`)
@@ -2526,8 +2596,9 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
       await openai.waitFor({ timeout: 10_000 })
       const anthropicSelect = anthropic.locator('[data-effort-select]').first()
       const openaiSelect = openai.locator('[data-effort-select]').first()
-      assert.match(await anthropicSelect.innerText(), /中/, `Anthropic 格没有显示官方默认档 medium：${await anthropic.innerText()}`)
-      assert.match(await openaiSelect.innerText(), /高/, `OpenAI 格没有显示官方默认档 high：${await openai.innerText()}`)
+      // 没选预设时官方档位没有显示名，下拉里显示的是档位原名。
+      assert.match(await anthropicSelect.innerText(), /medium/, `Anthropic 格没有显示官方默认档 medium：${await anthropic.innerText()}`)
+      assert.match(await openaiSelect.innerText(), /high/, `OpenAI 格没有显示官方默认档 high：${await openai.innerText()}`)
       assert.equal(await customMark(anthropic).count(), 0, '没有手填时不应标「自定义」')
 
       // 两种协议都没有收录档位的型号：一个下拉，停在「—」。
@@ -2536,68 +2607,79 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
       assert.match(await none.locator('[data-effort-select]').first().innerText(), /—/, '没有收录档位的型号没有显示「—」')
 
       // 下拉：选项是官方收录的档位；选别的档位后这一格标「自定义」，会话没单独选时按它发送。
-      await anthropicSelect.click()
-      const menu = lastMenu(page)
-      await menu.waitFor({ state: 'visible', timeout: 5_000 })
+      const menu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
       assert.deepEqual(
-        (await menu.getByRole('menuitemradio').allInnerTexts()).map((text) => text.trim()),
-        ['低', '中', '高'],
+        (await menu.locator('[role="menuitemradio"]').allInnerTexts()).map((text) => text.trim()),
+        ['low', 'medium', 'high'],
         '下拉选项不是官方收录的三档',
       )
-      await menu.getByRole('menuitemradio', { name: '低', exact: true }).click()
-      await waitUntil('手填默认档写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.defaultEffort === 'low', 10_000)
+      await menu.locator('[role="menuitemradio"]').filter({ hasText: /^low$/ }).click()
+      await closeMenus(page)
+      await waitUntil(
+        '手填默认档写进手填值',
+        async () =>
+          (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.defaultEffort === 'low' &&
+          /low/.test(await anthropicSelect.innerText()),
+        10_000,
+      )
       assert.equal(await customMark(anthropic).count(), 1, '手动选了别的档位后没有标「自定义」')
-      assert.match(await anthropicSelect.innerText(), /低/, '下拉没有停在手动选的档位')
+      assert.match(await anthropicSelect.innerText(), /low/, '下拉没有停在手动选的档位')
 
       // 新增档位：名字手写（不限六个官方名字），下拉里出现；新增的可以删。
-      await anthropic.locator('[data-effort-add]').first().click()
+      const addMenu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
+      await addMenu.locator('[data-effort-add]').click()
       const nameInput = anthropic.locator('input').first()
       await nameInput.waitFor({ state: 'visible', timeout: 5_000 })
       await nameInput.fill('none')
       await nameInput.press('Enter')
       await waitUntil('新增档位写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.addedLevels?.includes('none') === true, 10_000)
-      await anthropicSelect.click()
-      const withAdded = lastMenu(page)
-      await withAdded.waitFor({ state: 'visible', timeout: 5_000 })
-      assert.equal(await withAdded.getByRole('menuitemradio', { name: 'none', exact: true }).count(), 1, '下拉里没有新增的档位')
-      await page.keyboard.press('Escape')
-      const remove = anthropic.getByRole('button', { name: /删除/ }).first()
+      const withAdded = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
+      const addedItem = withAdded.locator('[role="menuitemradio"]').filter({ hasText: /^none$/ })
+      await addedItem.waitFor({ state: 'visible', timeout: 5_000 })
+      await addedItem.hover()
+      const remove = addedItem.locator('button[aria-label="删除档位 none"]')
       assert.equal(await remove.count(), 1, '新增的档位没有删除按钮')
       await remove.click()
       await waitUntil('新增档位被删掉', async () => !(await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.addedLevels?.includes('none'), 10_000)
+      await closeMenus(page)
 
       // 选择预设：只列形状与当前协议相符的预设；选中后这一格标「自定义」并显示预设名，档位换成预设的档位。
-      await anthropic.locator('[data-effort-preset]').first().click()
-      const presets = lastMenu(page)
-      await presets.waitFor({ state: 'visible', timeout: 5_000 })
-      const presetNames = (await menuOptionNames(page)).map((text) => text.trim())
+      const presetMenu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
+      const presets = await openPresetMenu(page, presetMenu, 'kimi-e2e-efforts', 'anthropic')
+      const presetNames = (await presets.locator('[role="menuitem"]').allInnerTexts()).map((text) => text.trim())
       assert.ok(presetNames.includes('anthropic'), `Anthropic 格没有列出 anthropic 预设：${presetNames}`)
       assert.ok(presetNames.includes('anthropic-adaptive'), `Anthropic 格没有列出 anthropic-adaptive 预设：${presetNames}`)
       assert.ok(!presetNames.includes('openai-minimal'), `Anthropic 格列出了 OpenAI 形状的预设：${presetNames}`)
       assert.ok(presetNames.includes('不使用预设'), `没有「不使用预设」：${presetNames}`)
-      await menuOption(page, 'anthropic-adaptive').click()
-      await waitUntil('预设写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.presetId === 'anthropic-adaptive', 10_000)
-      assert.match(await anthropic.innerText(), /anthropic-adaptive/, '选中预设后这一格没有显示预设名')
+      await presets.locator('[data-effort-preset="anthropic-adaptive"]').click()
+      await closeMenus(page)
+      await waitUntil(
+        '预设写进手填值',
+        async () =>
+          (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.presetId === 'anthropic-adaptive' &&
+          /anthropic-adaptive/.test(await anthropicSelect.innerText()),
+        10_000,
+      )
+      assert.match(await anthropicSelect.innerText(), /anthropic-adaptive/, '选中预设后这一格没有显示预设名')
       assert.equal(await customMark(anthropic).count(), 1, '选中预设后没有标「自定义」')
-      await anthropicSelect.click()
-      const presetLevels = lastMenu(page)
-      await presetLevels.waitFor({ state: 'visible', timeout: 5_000 })
-      const levelNames = (await presetLevels.getByRole('menuitemradio').allInnerTexts()).map((text) => text.trim())
-      assert.deepEqual(levelNames, ['低 · low', '中 · medium', '高 · high', '超高 · xhigh', '最高 · max'], `档位没有换成预设的档位：${levelNames}`)
-      await page.keyboard.press('Escape')
+      const presetLevels = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
+      const levelNames = (await presetLevels.locator('[role="menuitemradio"]').allInnerTexts()).map((text) => text.trim())
+      assert.deepEqual(levelNames, ['low', 'medium', 'high', 'xhigh', 'max'], `档位没有换成预设的档位：${levelNames}`)
+      await closeMenus(page)
 
       // OpenAI 格列的是 OpenAI 形状的预设。
-      await openai.locator('[data-effort-preset]').first().click()
-      const openaiPresets = lastMenu(page)
-      await openaiPresets.waitFor({ state: 'visible', timeout: 5_000 })
-      const openaiNames = (await menuOptionNames(page)).map((text) => text.trim())
+      const openaiMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
+      const openaiPresets = await openPresetMenu(page, openaiMenu, 'kimi-e2e-efforts', 'openai')
+      const openaiNames = (await openaiPresets.locator('[role="menuitem"]').allInnerTexts()).map((text) => text.trim())
       assert.ok(openaiNames.includes('openai-minimal') && openaiNames.includes('openai-reasoning'), `OpenAI 格没有列出 OpenAI 形状的预设：${openaiNames}`)
       assert.ok(!openaiNames.includes('anthropic'), `OpenAI 格列出了 Anthropic 形状的预设：${openaiNames}`)
-      await page.keyboard.press('Escape')
+      await closeMenus(page)
 
       // 取消预设：回到官方档位。
-      await anthropic.locator('[data-effort-preset]').first().click()
-      await menuOption(page, '不使用预设').click()
+      const cancelMenu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
+      const cancelPresets = await openPresetMenu(page, cancelMenu, 'kimi-e2e-efforts', 'anthropic')
+      await cancelPresets.locator('[role="menuitem"]').filter({ hasText: /^不使用预设$/ }).click()
+      await closeMenus(page)
       await waitUntil('预设被取消', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.presetId === undefined, 10_000)
       await closeSettings(page)
     },
@@ -2605,26 +2687,40 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
   )
 })
 
-desktop('[MODEL-46] 管理预设：内置七份可查；新增的预设只出现在形状相符的协议下；改预设与删预设后顶部列出受影响的模型', async (page) => {
+
+desktop('[MODEL-46] 内置七份预设可查；新增的预设只出现在形状相符的协议下；改预设与删预设的接口列出受影响的模型', async (page) => {
   await withOfficialModels(
     EFFORT_MODELS,
     async () => {
-      const { dialog, content } = await openPrices(page)
-      const row = await modelRow(content, 'kimi-e2e-efforts')
-      const anthropic = row.locator('td[data-effort-cell][data-effort-protocol="anthropic"]').first()
-      const openai = row.locator('td[data-effort-cell][data-effort-protocol="openai"]').first()
+      let { content } = await openPrices(page)
+      const effortCells = async () => {
+        const row = await modelRow(content, 'kimi-e2e-efforts')
+        const anthropic = row.locator('td[data-effort-cell][data-effort-protocol="anthropic"]').first()
+        const openai = row.locator('td[data-effort-cell][data-effort-protocol="openai"]').first()
+        return {
+          anthropic,
+          anthropicSelect: anthropic.locator('[data-effort-select]').first(),
+          openaiSelect: openai.locator('[data-effort-select]').first(),
+        }
+      }
+      let { anthropic, anthropicSelect, openaiSelect } = await effortCells()
       await anthropic.waitFor({ timeout: 10_000 })
 
-      // 管理预设：列出随安装带来的七份。
-      await content.locator('[data-effort-presets-manage]').first().click()
-      const manage = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
-      await manage.waitFor({ state: 'visible', timeout: 10_000 })
-      const manageText = await manage.innerText()
-      for (const name of ['anthropic', 'anthropic-adaptive', 'openai-minimal', 'openai-reasoning', 'gemini', 'grok-mini', 'grok']) {
-        assert.ok(manageText.includes(name), `管理预设里没有 ${name}：${manageText}`)
-      }
-      await page.keyboard.press('Escape')
-      await manage.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      // 内置七份预设：两格的「选择预设」里合起来正好是随安装带来的七份。
+      const anthropicMenu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
+      const anthropicPresets = await openPresetMenu(page, anthropicMenu, 'kimi-e2e-efforts', 'anthropic')
+      const anthropicNames = (await anthropicPresets.locator('[data-effort-preset]').allInnerTexts()).map((text) => text.trim())
+      await closeMenus(page)
+      const openaiMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
+      const openaiPresets = await openPresetMenu(page, openaiMenu, 'kimi-e2e-efforts', 'openai')
+      const openaiNames = (await openaiPresets.locator('[data-effort-preset]').allInnerTexts()).map((text) => text.trim())
+      await closeMenus(page)
+      const builtIn = [...anthropicNames, ...openaiNames].sort()
+      assert.deepEqual(
+        builtIn,
+        ['anthropic', 'anthropic-adaptive', 'gemini', 'grok', 'grok-mini', 'openai-minimal', 'openai-reasoning'],
+        `两格里列出的内置预设不是随安装带来的七份：${builtIn}`,
+      )
 
       // 新增一份 OpenAI 形状的预设：只出现在 OpenAI 格里。
       const { preset } = await api(base, token, '/api/effort-presets', {
@@ -2636,24 +2732,30 @@ desktop('[MODEL-46] 管理预设：内置七份可查；新增的预设只出现
           labels: { low: '低 · low', ultra: '极高 · ultra' },
         }),
       })
+      const presetItem = `[data-effort-preset="${preset.id}"]`
       try {
-        await openai.locator('[data-effort-preset]').first().click()
-        const openaiPresets = lastMenu(page)
-        await openaiPresets.waitFor({ state: 'visible', timeout: 5_000 })
-        assert.equal(await menuOption(page, 'e2e 预设').count(), 1, '新增的预设没有出现在 OpenAI 格')
-        await page.keyboard.press('Escape')
-        await anthropic.locator('[data-effort-preset]').first().click()
-        const anthropicPresets = lastMenu(page)
-        await anthropicPresets.waitFor({ state: 'visible', timeout: 5_000 })
-        assert.equal(await menuOption(page, 'e2e 预设').count(), 0, 'OpenAI 形状的预设出现在了 Anthropic 格')
-        await page.keyboard.press('Escape')
+        // 页面上的预设列表是打开「模型价格」时取的：重新载入后再看新增的预设。
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        ;({ content } = await openPrices(page))
+        ;({ anthropic, anthropicSelect, openaiSelect } = await effortCells())
+        const addedOpenaiMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
+        const addedOpenaiPresets = await openPresetMenu(page, addedOpenaiMenu, 'kimi-e2e-efforts', 'openai')
+        assert.equal(await addedOpenaiPresets.locator(presetItem).count(), 1, '新增的预设没有出现在 OpenAI 格')
+        await closeMenus(page)
+        const addedAnthropicMenu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
+        const addedAnthropicPresets = await openPresetMenu(page, addedAnthropicMenu, 'kimi-e2e-efforts', 'anthropic')
+        assert.equal(await addedAnthropicPresets.locator(presetItem).count(), 0, 'OpenAI 形状的预设出现在了 Anthropic 格')
+        await closeMenus(page)
 
-        // 选它、手填默认档 ultra；改预设把 ultra 去掉 → 手填默认档不在档位列表里，顶部列出受影响的模型。
-        await openai.locator('[data-effort-preset]').first().click()
-        await menuOption(page, 'e2e 预设').click()
+        // 选它、手填默认档 ultra；改预设把 ultra 去掉 → 接口列出默认档失效的模型。
+        const chooseMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
+        const choosePresets = await openPresetMenu(page, chooseMenu, 'kimi-e2e-efforts', 'openai')
+        await choosePresets.locator(presetItem).click()
+        await closeMenus(page)
         await waitUntil('预设写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.openai?.presetId === preset.id, 10_000)
-        await openai.locator('[data-effort-select]').first().click()
-        await page.locator('[role="menu"]').last().getByRole('menuitemradio', { name: '极高 · ultra', exact: true }).click()
+        const levelMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
+        await levelMenu.locator('[role="menuitemradio"]').filter({ hasText: /^ultra$/ }).click()
+        await closeMenus(page)
         await waitUntil('手填默认档写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.openai?.defaultEffort === 'ultra', 10_000)
 
         const changed = await api(base, token, `/api/effort-presets/${encodeURIComponent(preset.id)}`, {
@@ -2664,22 +2766,12 @@ desktop('[MODEL-46] 管理预设：内置七份可查；新增的预设只出现
           changed.affected?.some((item) => item.model === 'kimi-e2e-efforts' && item.protocol === 'openai' && item.reason === 'default-removed'),
           `改预设后没有列出默认档失效的模型：${JSON.stringify(changed.affected)}`,
         )
-        const affected = content.locator('[data-price-affected]').first()
-        await affected.waitFor({ state: 'visible', timeout: 10_000 })
-        const affectedText = await affected.innerText()
-        assert.ok(affectedText.includes('kimi-e2e-efforts'), `顶部没有列出受影响的模型：${affectedText}`)
-        assert.match(affectedText, /默认档已不在档位列表里/, `顶部没有写明原因：${affectedText}`)
 
-        // 删预设：引用它的模型被列出来，预设引用一并清掉。
+        // 删预设：接口列出引用它的模型，预设引用一并清掉。
         const removed = await api(base, token, `/api/effort-presets/${encodeURIComponent(preset.id)}`, { method: 'DELETE' })
         assert.ok(
           removed.affected?.some((item) => item.model === 'kimi-e2e-efforts' && item.protocol === 'openai' && item.reason === 'preset-removed'),
           `删预设后没有列出引用它的模型：${JSON.stringify(removed.affected)}`,
-        )
-        await waitUntil(
-          '顶部列出预设被删的模型',
-          async () => /预设已删除/.test(await affected.innerText().catch(() => '')),
-          10_000,
         )
         assert.equal((await customFor('kimi-e2e-efforts'))?.efforts?.openai?.presetId, undefined, '删预设后引用没有清掉')
       } finally {
@@ -2705,10 +2797,12 @@ desktop('[MODEL-37] 模型价格页：官方缺的最大输出与上下文长度
     const { content } = await openPrices(page)
     const row = await modelRow(content, 'kimi-e2e-litellm-partial')
     for (const [field, value] of [
-      ['maxOutputTokens', 55555],
+      ['maxOutputTokens', 56000],
       ['contextWindow', 333000],
     ]) {
       const cell = priceCell(row, field)
+      // 页面先画官方表，LiteLLM 的视图随后才到：等这一格标上来源再读。
+      await cell.locator('[data-litellm]').first().waitFor({ state: 'attached', timeout: 10_000 })
       assert.equal(await cell.locator('[data-litellm]').count(), 1, `${field} 格子没有标「LiteLLM」`)
       assert.ok(showsTokens(await cell.innerText(), value), `${field} 没有显示 LiteLLM 的值`)
     }
@@ -2775,6 +2869,8 @@ desktop('[MODEL-35] 单价未知的模型发送时报错：错误行写明模型
     await box.press('Enter')
     const capsule = page.locator('[role="status"]').filter({ has: page.locator('[data-tip="回合出错"]') }).first()
     await capsule.waitFor({ state: 'visible', timeout: 30_000 })
+    // 胶囊上只有第一句，补法在「详情」里。
+    await capsule.getByRole('button', { name: '详情' }).click()
     await waitUntil(
       '错误行写明模型名与补法',
       async () => {
@@ -2837,15 +2933,18 @@ desktop('[MODEL-38/39] 每个数值格点击进入编辑：手填后标「自定
 
       // 手填：值后标「自定义」，写进手填值文件。
       await editCell(input, '7.5')
-      assert.match(await input.innerText(), /\$7\.5(?![\d])/, `格子没有显示手填值：${await input.innerText()}`)
-      assert.equal(await customMark(input).count(), 1, '手填后没有标「自定义」')
+      await waitUntil(
+        '格子显示手填值并标「自定义」',
+        async () => /\$7\.5(?![\d])/.test(await input.innerText()) && (await customMark(input).count()) === 1,
+        10_000,
+      )
       assert.equal((await customFor('kimi-e2e-full'))?.input, 7.5, '手填值没有写进手填值文件')
 
       // 分段价的每一档单价也能手填。
       const tierCell = content.locator('td[data-price-cell="input"][data-price-tier="prompt:512000"]').first()
       await tierCell.waitFor({ timeout: 10_000 })
       await editCell(tierCell, '3.25')
-      assert.equal(await customMark(tierCell).count(), 1, '档位单价手填后没有标「自定义」')
+      await waitUntil('档位单价手填后标「自定义」', async () => (await customMark(tierCell).count()) === 1, 10_000)
       assert.equal((await customFor('kimi-e2e-prompt-tiers'))?.tiers?.['prompt:512000']?.input, 3.25, '档位单价没有写进手填值文件')
 
       // 全局生效：刷新页面后仍在。
@@ -2857,8 +2956,12 @@ desktop('[MODEL-38/39] 每个数值格点击进入编辑：手填后标「自定
 
       // 提交空内容即清空这一格的手填值。
       await editCell(reopenedCell, '')
-      assert.equal(await customMark(reopenedCell).count(), 0, '清空后仍标「自定义」')
-      assert.match(await reopenedCell.innerText(), /\$9(?:\.0+)?(?![\d.])/, '清空后没有回到官方值')
+      await waitUntil(
+        '清空后格子回到官方值',
+        async () =>
+          (await customMark(reopenedCell).count()) === 0 && /\$9(?:\.0+)?(?![\d.])/.test(await reopenedCell.innerText()),
+        10_000,
+      )
       assert.equal((await customFor('kimi-e2e-full'))?.input, undefined, '清空后手填值文件里还在')
       await closeSettings(page)
     },
@@ -2907,70 +3010,76 @@ desktop('[MODEL-41] 刷新预览：手填格远端值变了才列为冲突；保
   ]
   const changed = models.map((item) => (item.model === 'kimi-e2e-full' ? { ...item, input: 9.5 } : item))
   const changedAgain = models.map((item) => (item.model === 'kimi-e2e-full' ? { ...item, input: 9.9 } : item))
-  const first = await previewWith(vendor.id, { models })
-  await applyPreview(vendor.id, first.previewId, [])
-  try {
-    await setCell('kimi-e2e-full', { field: 'input' }, 7.5)
-    await setCell('kimi-e2e-full', { field: 'output' }, 9)
+  const changedLimit = changedAgain.map((item) =>
+    item.model === 'kimi-e2e-full' ? { ...item, maxOutputTokens: 131073 } : item,
+  )
+  await withVendorPointedAt(vendor, { models }, async (pages) => {
+    const first = await refreshVendor(vendor.id)
+    await applyPreview(vendor.id, first.previewId, [])
+    try {
+      await setCell('kimi-e2e-full', { field: 'input' }, 7.5)
+      await setCell('kimi-e2e-full', { field: 'output' }, 9)
 
-    // 远端 input 变了（9 → 9.5）：input 列为冲突；output 没变（9 → 9）且与手填值相等：不列。
-    await previewWith(vendor.id, { models: changed })
-    const { content } = await openPrices(page)
-    const section = await showVendor(content, vendor)
-    await section.getByRole('button', { name: /刷新/ }).first().click()
-    const preview = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
-    await preview.waitFor({ state: 'visible', timeout: 10_000 })
-    const conflicts = preview.locator('[data-price-conflicts]').first()
-    await conflicts.waitFor({ state: 'visible', timeout: 10_000 })
-    const conflict = conflicts.locator('[data-price-conflict="kimi-e2e-full|input"]').first()
-    await conflict.waitFor({ timeout: 10_000 })
-    const conflictText = await conflict.innerText()
-    assert.match(conflictText, /7\.5/, `冲突没有展示手填值：${conflictText}`)
-    assert.match(conflictText, /9\.5/, `冲突没有展示远端值：${conflictText}`)
-    assert.match(conflictText, /官方/, `冲突没有写明远端来源：${conflictText}`)
-    assert.equal(await conflicts.locator('[data-price-conflict="kimi-e2e-full|output"]').count(), 0, '远端没变的格子被列成了冲突')
-    const apply = preview.locator('[data-price-apply]').first()
-    assert.equal(await apply.isDisabled(), true, '还有冲突没选定时「写入」应不可用')
+      // 远端 input 变了（9 → 9.5）：input 列为冲突；output 没变（9 → 9）且与手填值相等：不列。
+      pages.set({ models: changed })
+      const { content } = await openPrices(page)
+      const section = await showVendor(content, vendor)
+      await section.getByRole('button', { name: /刷新/ }).first().click()
+      const preview = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+      await preview.waitFor({ state: 'visible', timeout: 10_000 })
+      const conflicts = preview.locator('[data-price-conflicts]').first()
+      await conflicts.waitFor({ state: 'visible', timeout: 10_000 })
+      const conflict = conflicts.locator('[data-price-conflict="kimi-e2e-full|input"]').first()
+      await conflict.waitFor({ timeout: 10_000 })
+      const conflictText = await conflict.innerText()
+      assert.match(conflictText, /7\.5/, `冲突没有展示手填值：${conflictText}`)
+      assert.match(conflictText, /9\.5/, `冲突没有展示远端值：${conflictText}`)
+      assert.match(conflictText, /官方/, `冲突没有写明远端来源：${conflictText}`)
+      assert.equal(await conflicts.locator('[data-price-conflict="kimi-e2e-full|output"]').count(), 0, '远端没变的格子被列成了冲突')
+      const apply = preview.locator('[data-price-apply]').first()
+      assert.equal(await apply.isDisabled(), true, '还有冲突没选定时「写入」应不可用')
 
-    // 保留手填：写入后手填值还在。
-    await conflict.locator('[data-price-choice="keep"]').first().click()
-    assert.equal(await apply.isDisabled(), false, '选完之后「写入」应可用')
-    await apply.click()
-    await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
-    assert.equal((await customFor('kimi-e2e-full'))?.input, 7.5, '保留手填后手填值丢了')
-    const row = await modelRow(content, 'kimi-e2e-full')
-    assert.match(await priceCell(row, 'input').innerText(), /\$7\.5(?![\d])/, '保留手填后格子没有显示手填值')
-    assert.equal(await customMark(priceCell(row, 'input')).count(), 1, '保留手填后格子没有标「自定义」')
+      // 保留手填：写入后手填值还在。
+      await conflict.locator('[data-price-choice="keep"]').first().click()
+      assert.equal(await apply.isDisabled(), false, '选完之后「写入」应可用')
+      await apply.click()
+      await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+      assert.equal((await customFor('kimi-e2e-full'))?.input, 7.5, '保留手填后手填值丢了')
+      const row = await modelRow(content, 'kimi-e2e-full')
+      assert.match(await priceCell(row, 'input').innerText(), /\$7\.5(?![\d])/, '保留手填后格子没有显示手填值')
+      assert.equal(await customMark(priceCell(row, 'input')).count(), 1, '保留手填后格子没有标「自定义」')
 
-    // 采用远端：清掉这一格的手填值。
-    await previewWith(vendor.id, { models: changedAgain })
-    await section.getByRole('button', { name: /刷新/ }).first().click()
-    const second = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
-    await second.waitFor({ state: 'visible', timeout: 10_000 })
-    const secondConflict = second.locator('[data-price-conflict="kimi-e2e-full|input"]').first()
-    await secondConflict.waitFor({ timeout: 10_000 })
-    await secondConflict.locator('[data-price-choice="remote"]').first().click()
-    await second.locator('[data-price-apply]').first().click()
-    await second.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
-    assert.equal((await customFor('kimi-e2e-full'))?.input, undefined, '采用远端后手填值没有清掉')
-    const afterRow = await modelRow(content, 'kimi-e2e-full')
-    assert.match(await priceCell(afterRow, 'input').innerText(), /\$9\.9(?![\d])/, '采用远端后格子没有显示远端值')
-    assert.equal(await customMark(priceCell(afterRow, 'input')).count(), 0, '采用远端后格子仍标「自定义」')
+      // 采用远端：清掉这一格的手填值。
+      pages.set({ models: changedAgain })
+      await section.getByRole('button', { name: /刷新/ }).first().click()
+      const second = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+      await second.waitFor({ state: 'visible', timeout: 10_000 })
+      const secondConflict = second.locator('[data-price-conflict="kimi-e2e-full|input"]').first()
+      await secondConflict.waitFor({ timeout: 10_000 })
+      await secondConflict.locator('[data-price-choice="remote"]').first().click()
+      await second.locator('[data-price-apply]').first().click()
+      await second.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+      assert.equal((await customFor('kimi-e2e-full'))?.input, undefined, '采用远端后手填值没有清掉')
+      const afterRow = await modelRow(content, 'kimi-e2e-full')
+      assert.match(await priceCell(afterRow, 'input').innerText(), /\$9\.9(?![\d])/, '采用远端后格子没有显示远端值')
+      assert.equal(await customMark(priceCell(afterRow, 'input')).count(), 0, '采用远端后格子仍标「自定义」')
 
-    // 预览之后手填值被改过：旧预览作废，关掉预览并提示重新刷新。
-    await previewWith(vendor.id, { models: changedAgain })
-    await section.getByRole('button', { name: /刷新/ }).first().click()
-    const stale = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
-    await stale.waitFor({ state: 'visible', timeout: 10_000 })
-    await setCell('kimi-e2e-full', { field: 'output' }, 8.5)
-    await stale.locator('[data-price-apply]').first().click()
-    await stale.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
-    await content.getByText(/预览已过期，请重新刷新/).first().waitFor({ state: 'visible', timeout: 10_000 })
-    await closeSettings(page)
-  } finally {
-    await restoreVendor(vendor).catch(() => undefined)
-  }
+      // 预览之后手填值被改过：旧预览作废，关掉预览并提示重新刷新。
+      pages.set({ models: changedLimit })
+      await section.getByRole('button', { name: /刷新/ }).first().click()
+      const stale = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+      await stale.waitFor({ state: 'visible', timeout: 10_000 })
+      await setCell('kimi-e2e-full', { field: 'output' }, 8.5)
+      await stale.locator('[data-price-apply]').first().click()
+      await stale.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+      await page.getByText(/预览已过期，请重新刷新/).first().waitFor({ state: 'visible', timeout: 10_000 })
+      await closeSettings(page)
+    } finally {
+      await restoreVendorAtEnd(vendor)
+    }
+  })
 })
+
 
 desktop('[MODEL-41] 手填默认档在刷新后不在官方档位里：列为冲突，保留则转为新增档位', async (page) => {
   const vendor = await fixtureVendor()
@@ -2988,33 +3097,36 @@ desktop('[MODEL-41] 手填默认档在刷新后不在官方档位里：列为冲
     efforts: effortItems([['kimi-e2e-effort-official', 'anthropic', 'output_config.effort']]),
     effortsText: 'kimi-e2e-effort-official: output_config.effort levels: high, max; default: max',
   }
-  const first = await previewWith(vendor.id, before)
-  await applyPreview(vendor.id, first.previewId, [])
-  try {
-    await setCell('kimi-e2e-effort-official', { effort: 'anthropic', defaultEffort: true }, 'low')
-    await previewWith(vendor.id, after)
-    const { content } = await openPrices(page)
-    const section = await showVendor(content, vendor)
-    await section.getByRole('button', { name: /刷新/ }).first().click()
-    const preview = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
-    await preview.waitFor({ state: 'visible', timeout: 10_000 })
-    const conflict = preview.locator('[data-price-conflict="kimi-e2e-effort-official|effort:anthropic"]').first()
-    await conflict.waitFor({ timeout: 10_000 })
-    const text = await conflict.innerText()
-    assert.match(text, /low/, `默认档冲突没有展示手填默认档：${text}`)
-    assert.match(text, /max/, `默认档冲突没有展示远端默认档：${text}`)
-    assert.match(text, /转为新增档位/, `保留旁没有写明转为新增档位：${text}`)
-    await conflict.locator('[data-price-choice="keep"]').first().click()
-    await preview.locator('[data-price-apply]').first().click()
-    await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
-    const custom = (await customFor('kimi-e2e-effort-official'))?.efforts?.anthropic
-    assert.equal(custom?.defaultEffort, 'low', '保留后手填默认档丢了')
-    assert.deepEqual(custom?.addedLevels, ['low'], '保留后没有把它转成新增档位')
-    await closeSettings(page)
-  } finally {
-    await restoreVendor(vendor).catch(() => undefined)
-  }
+  await withVendorPointedAt(vendor, before, async (pages) => {
+    const first = await refreshVendor(vendor.id)
+    await applyPreview(vendor.id, first.previewId, [])
+    try {
+      await setCell('kimi-e2e-effort-official', { effort: 'anthropic', defaultEffort: true }, 'low')
+      pages.set(after)
+      const { content } = await openPrices(page)
+      const section = await showVendor(content, vendor)
+      await section.getByRole('button', { name: /刷新/ }).first().click()
+      const preview = page.locator('[role="dialog"]:not([aria-label="设置"])').last()
+      await preview.waitFor({ state: 'visible', timeout: 10_000 })
+      const conflict = preview.locator('[data-price-conflict="kimi-e2e-effort-official|effort:anthropic"]').first()
+      await conflict.waitFor({ timeout: 10_000 })
+      const text = await conflict.innerText()
+      assert.match(text, /low/, `默认档冲突没有展示手填默认档：${text}`)
+      assert.match(text, /max/, `默认档冲突没有展示远端默认档：${text}`)
+      assert.match(text, /转为新增档位/, `保留旁没有写明转为新增档位：${text}`)
+      await conflict.locator('[data-price-choice="keep"]').first().click()
+      await preview.locator('[data-price-apply]').first().click()
+      await preview.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+      const custom = (await customFor('kimi-e2e-effort-official'))?.efforts?.anthropic
+      assert.equal(custom?.defaultEffort, 'low', '保留后手填默认档丢了')
+      assert.deepEqual(custom?.addedLevels, ['low'], '保留后没有把它转成新增档位')
+      await closeSettings(page)
+    } finally {
+      await restoreVendorAtEnd(vendor)
+    }
+  })
 })
+
 
 // ---------- MODEL-44 / 45：分段价的多行展示 ----------
 
