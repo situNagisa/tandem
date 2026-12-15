@@ -1,6 +1,7 @@
 // 一次模型请求的发送：同组多 Key 轮换、网络重试、「上下文超长」压缩后重发，
 // 以及请求失败后的交接与收束。
 import { streamChat } from '../../providers/index.js';
+import { effortProtocolFor, effortsFor } from '../../model/index.js';
 import type { BlockDelta } from '@tandem/protocol';
 import type { TurnContext } from './context.js';
 import type { RequestTarget } from './route.js';
@@ -122,6 +123,12 @@ async function streamOnce(
   started: { value: boolean },
 ): Promise<StreamResult> {
   const { host, rec, redact } = ctx;
+  // 预设与官方模型表都没有档位时，会话选的档位要对照上游模型列表声明的档位才发（MODEL-27/32）。
+  const protocol = effortProtocolFor(candidate.profile.kind);
+  const upstreamEfforts =
+    rec.effort && protocol && effortsFor(target.model, protocol).levels.length === 0
+      ? (await host.modelCapabilities(target.profileId, target.groupId, target.model).catch(() => undefined))?.efforts
+      : undefined;
   return streamChat({
     profile: candidate.profile,
     ...(target.groupId ? { groupId: target.groupId } : {}),
@@ -137,6 +144,7 @@ async function streamOnce(
     idleTimeoutSec: host.config.idleTimeoutSec,
     maxOutputTokens: target.outputLimit.maxOutputTokens,
     effort: rec.effort,
+    ...(upstreamEfforts ? { upstreamEfforts } : {}),
     ...(target.retryCoolingKeys ? { includeCoolingKeys: true } : {}),
     onEffortDropped: (detail) => {
       ctx.effortDropped = detail !== '' ? detail : EFFORT_DROP_NO_DETAIL;

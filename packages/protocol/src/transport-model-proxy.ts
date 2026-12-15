@@ -17,6 +17,8 @@ export interface WorkspaceModelProxyInput {
   /** 主机按模型能力解析的单次输出上限；缺省回落到 maxTokens（MODEL-20）。 */
   maxOutputTokens?: number;
   effort?: ModelEffortLevel;
+  /** 上游模型列表接口声明的档位列表；预设与官方模型表都没有档位时，会话选的档位在它里面才发送。 */
+  upstreamEfforts?: ModelEffortLevel[];
   /** 会话选了 1M 上下文：provider 按型号能力决定是否加 beta 头（原生 1M 不需要）。 */
   longContext?: boolean;
   idleTimeoutSec?: number;

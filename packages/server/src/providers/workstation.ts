@@ -26,6 +26,7 @@ export async function streamViaWorkstation(req: StreamRequest): Promise<StreamRe
         maxTokens: req.maxOutputTokens,
         maxOutputTokens: req.maxOutputTokens,
         ...(req.effort ? { effort: req.effort } : {}),
+        ...(req.upstreamEfforts ? { upstreamEfforts: req.upstreamEfforts } : {}),
         ...(req.includeCoolingKeys ? { includeCoolingKeys: true } : {}),
         idleTimeoutSec: req.idleTimeoutSec,
       },
