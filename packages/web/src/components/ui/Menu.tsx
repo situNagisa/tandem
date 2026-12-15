@@ -129,6 +129,8 @@ export interface MenuProps {
   onEscapeKeyDown?: (event: KeyboardEvent) => void
   /** 指针离开菜单时先问这里；preventDefault 后菜单不把焦点拉回自己（菜单里行内输入时用）。 */
   onPointerLeave?: ReactPointerEventHandler<HTMLDivElement>
+  /** 焦点移到菜单外时是否关闭菜单；菜单叠在另一个（模态）菜单上、焦点会被拉回去时关掉。 */
+  dismissOnFocusOutside?: boolean
   'aria-label'?: string
 }
 
@@ -182,6 +184,7 @@ function MenuRoot({
   modal = true,
   onEscapeKeyDown,
   onPointerLeave,
+  dismissOnFocusOutside = true,
   'aria-label': ariaLabel,
 }: MenuProps) {
   const [internalOpen, setInternalOpen] = useState(false)
@@ -224,7 +227,7 @@ function MenuRoot({
             if (useFeedbackStore.getState().active) e.preventDefault()
           }}
           onFocusOutside={(e) => {
-            if (useFeedbackStore.getState().active) e.preventDefault()
+            if (!dismissOnFocusOutside || useFeedbackStore.getState().active) e.preventDefault()
           }}
           onInteractOutside={(e) => {
             if (useFeedbackStore.getState().active) e.preventDefault()
