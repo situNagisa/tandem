@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useMemo } from 'react'
 import { Clock, MoreHorizontal, Pin, PinOff } from 'lucide-react'
 import type { SessionSummary } from '@tandem/protocol'
 import type { AppState } from '../../store/appStore/types'
@@ -6,6 +6,7 @@ import { formatRelative } from '../../lib/format'
 import { cn } from '../../lib/cn'
 import { SessionStatusDot } from '../StatusDot'
 import { IconButton } from '../ui/Button'
+import { InlineEdit } from '../ui/InlineEdit'
 import { useAppStore } from '../../store/useAppStore'
 import { HoverCard } from '../ui/HoverCard'
 import { SessionTopology } from './SessionTopology'
@@ -27,7 +28,9 @@ interface SessionRowProps {
   treeIds?: string[]
   activeSessionId: string | null
   renaming: boolean
+  /** 重命名输入框的初值：调用方在进入重命名前写入。 */
   renameDraft: string
+  /** 草稿进入编辑后由 InlineEdit 自己维护，这个回调只为兼容调用方而保留。 */
   setRenameDraft: (value: string) => void
   setRenaming: (renaming: boolean) => void
   updateSession: UpdateSession
@@ -49,7 +52,6 @@ export function SessionRow({
   activeSessionId,
   renaming,
   renameDraft,
-  setRenameDraft,
   setRenaming,
   updateSession,
   openSession,
@@ -59,20 +61,8 @@ export function SessionRow({
 }: SessionRowProps) {
     const isActive = s.id === activeSessionId || !!branchTitle
     const renamingThis = renaming
-    const renameRef = useRef<HTMLInputElement>(null)
-    const renameDoneRef = useRef(false)
-    const renameCancelRef = useRef(false)
-    useEffect(() => {
-      if (!renaming) return
-      renameDoneRef.current = false
-      renameCancelRef.current = false
-      renameRef.current?.focus()
-      renameRef.current?.select()
-    }, [renaming])
-    const commitRename = async () => {
-      if (renameDoneRef.current) return
-      renameDoneRef.current = true
-      const title = renameDraft.trim()
+    const commitRename = async (draft: string) => {
+      const title = draft.trim()
       setRenaming(false)
       if (!title || title === s.title) return
       await updateSession(hostId, s.id, { title })
@@ -155,31 +145,12 @@ export function SessionRow({
                 <span className="size-1.5 rounded-full border border-current opacity-35" />
               )}
             </span>
-            <input
-              ref={renameRef}
+            <InlineEdit
               value={renameDraft}
-              onChange={(e) => setRenameDraft(e.target.value)}
-              onClick={(e) => e.stopPropagation()}
-              onBlur={() => {
-                if (renameCancelRef.current) {
-                  renameCancelRef.current = false
-                  return
-                }
-                void commitRename()
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation()
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  void commitRename()
-                } else if (e.key === 'Escape') {
-                  e.preventDefault()
-                  renameCancelRef.current = true
-                  setRenaming(false)
-                }
-              }}
-              className="mr-1 h-7 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-1.5 text-[13px] outline-none"
-              aria-label="重命名会话"
+              onCommit={(draft) => void commitRename(draft)}
+              onCancel={() => setRenaming(false)}
+              ariaLabel="重命名会话"
+              className="mr-1 flex-1"
             />
           </>
         ) : (

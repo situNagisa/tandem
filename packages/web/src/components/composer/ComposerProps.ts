@@ -1,8 +1,8 @@
 import type {
   ContentBlock,
   DelegationStrategy,
+  ModelEffortLevel,
   PermissionMode,
-  ReasoningEffort,
   RoutePreference,
 } from '@tandem/protocol'
 
@@ -26,12 +26,12 @@ export interface ComposerProps {
   onRouteNativeChange?: (native: boolean) => void
   onPermissionModeChange?: (mode: PermissionMode) => void
   /** 无会话模式的思考强度；缺省读上次使用值。 */
-  effort?: ReasoningEffort
-  onEffortChange?: (effort: ReasoningEffort, remember?: boolean) => void
-  /** 无会话模式的上下文窗口选择（false=只用 200K，true 或缺省按模型的上下文长度）。 */
+  effort?: ModelEffortLevel
+  onEffortChange?: (effort: ModelEffortLevel, remember?: boolean) => void
+  /** 无会话模式的上下文窗口选择（false=200K，true 或缺省按模型的上下文长度）。 */
   longContext?: boolean
   onLongContextChange?: (longContext: boolean) => void
-  /** 无会话模式：分组默认的上下文窗口（false=只用 200K）。 */
+  /** 无会话模式：分组默认的上下文窗口（false=200K）。 */
   longContextDefault?: boolean
   /** 文件补全与斜杠命令使用的 Host / 工作目录；缺省用当前会话。 */
   hostId?: string

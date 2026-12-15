@@ -2,20 +2,20 @@ import { useEffect, useMemo, useRef } from 'react'
 import type {
   DelegationStrategy,
   LongContextChoice,
+  ModelEffortLevel,
   ModelPriceInfo,
   Profile,
-  ReasoningEffort,
   RoutePreference,
 } from '@tandem/protocol'
 import { ChevronDown, Sparkles } from 'lucide-react'
 import { Spinner } from '../ui/Spinner'
 import { cn } from '../../lib/cn'
-import { EFFORT_LABEL } from '../../lib/effort'
-import { formatTokens, limitSourceLabel } from '../../lib/format'
+import { effortLabel } from '../../lib/effort'
+import { formatTokens } from '../../lib/format'
+import { valueSourceLabel, type ModelLimitView, type ModelValueSource } from '../../lib/modelPrices'
 import { prettyModel, shortModelName } from '../../lib/modelName'
 import { groupName, profileModelGroups } from '../../lib/profileModels'
 import { rankRecentModels } from '../../lib/recentModels'
-import type { ModelOutputLimit } from '../../lib/types'
 import {
   DELEGATION_META,
   DELEGATION_ORDER,
@@ -40,14 +40,18 @@ function priceText(price: ModelPriceInfo): string {
       ? ` · 缓存写 $${fmt(price.cacheWrite)}（5m）`
       : ''
   // 倍率只属于分组（MODEL-3）：只展示单价与分组倍率，不展示乘出来的单价。
-  const sourceLabel = price.source === 'litellm' ? 'LiteLLM' : '官方'
+  const sourceLabel = price.source === 'litellm' ? 'LiteLLM' : price.source === 'custom' ? '自定义' : '官方'
   const group = price.groupMultiplier ?? 1
   if (price.baseInput !== undefined && group !== 1) {
     return `${sourceLabel} $${fmt(price.baseInput)} · 输出 $${fmt(price.baseOutput ?? 0)} / 百万 tok × 分组 ${fmt(group)}`
   }
-  // 官方模型表标「参考价」，LiteLLM 标「LiteLLM 参考价」，分组自定义单价不加前缀。
+  // 官方模型表标「参考价」，LiteLLM 标「LiteLLM 参考价」，价格页手填标「自定义」。
   const prefix =
-    price.source === 'litellm' ? 'LiteLLM 参考价 · ' : price.source === 'builtin' ? '参考价 · ' : ''
+    price.source === 'litellm'
+      ? 'LiteLLM 参考价 · '
+      : price.source === 'custom'
+        ? '自定义 · '
+        : '参考价 · '
   return `${prefix}输入 $${fmt(price.input)} · 输出 $${fmt(price.output)} / 百万 tok${cache}${write}`
 }
 
@@ -60,23 +64,23 @@ interface ModelPanelProps {
   autoModel?: string
   prices?: Record<string, ModelPriceInfo>
   pricesLoading?: boolean
-  effort?: ReasoningEffort
-  efforts: ReasoningEffort[]
-  /** 各档位在该模型厂商的原始叫法（来自服务端能力表）。 */
-  effortLabels?: Partial<Record<ReasoningEffort, string>>
-  /** 未显式选择时模型的官方默认档位。 */
-  defaultEffort?: ReasoningEffort
+  effort?: ModelEffortLevel
+  efforts: ModelEffortLevel[]
+  /** 各档位的显示名（来自选中的预设或上游声明）。 */
+  effortLabels?: Partial<Record<ModelEffortLevel, string>>
+  /** 未显式选择时显示的默认档位。 */
+  defaultEffort?: ModelEffortLevel
   /** 该协议下思考强度是否真的生效的说明（如 OpenAI 兼容中转）。 */
   effortNote?: string
-  /** 会话选了只用 200K 时为 false；缺省或 true 按来源值（MODEL-26）。 */
+  /** 会话选了 200K 时为 false；缺省或 true 按来源值（MODEL-26）。 */
   longContext?: boolean
   /** 当前模型的上下文长度与来源（MODEL-23）；没有返回时显示「未知」。 */
   contextWindow?: number
-  contextWindowSource?: 'group' | 'official' | 'litellm'
-  /** 上下文长度超过 200K 时才有：可以选只用 200K（MODEL-26）。 */
+  contextWindowSource?: ModelValueSource
+  /** 上下文长度超过 200K 时才有：可以选 200K（MODEL-26）。 */
   longContextInfo?: LongContextChoice
   /** 当前模型的单次输出上限与来源（MODEL-19）；没有返回时显示「未知」。 */
-  outputLimit?: ModelOutputLimit
+  outputLimit?: ModelLimitView
   /** 分工与取向：与模型设置放在同一个菜单里，选择即写入当前会话。 */
   delegation: DelegationStrategy
   routeBias: RoutePreference | undefined
@@ -86,10 +90,10 @@ interface ModelPanelProps {
   onSelect: (profileId: string, groupId: string | undefined, model: string) => void
   onSelectAuto: () => void
   onLoadPrices?: (profileId: string, groupId: string | undefined) => void
-  onEffortChange: (effort: ReasoningEffort) => void
+  onEffortChange: (effort: ModelEffortLevel) => void
   onLongContextChange: (longContext: boolean) => void
   onManage: () => void
-  /** 未收录官方价：跳到该模型所在分组的自定义单价设置。 */
+  /** 单价未知：打开「模型价格」页手填。 */
   onSetupPrice: (model: string, groupId?: string) => void
 }
 
@@ -139,8 +143,8 @@ function useModelPanel({
     currentGroups[0]
   // 未选过或该型号不支持所存档位时，不假装选中某一档：显示模型官方默认。
   const selectedEffort = effort && efforts.includes(effort) ? effort : undefined
-  const defaultEffortLabel = defaultEffort ? EFFORT_LABEL[defaultEffort] : undefined
-  // 只有「按来源值」与「只用 200K」两种；没选过按来源值。
+  const defaultEffortLabel = defaultEffort ? effortLabel(defaultEffort) : undefined
+  // 只有「跟随模型」与「200K」两种；没选过按来源值。
   const effectiveLongContext = longContext !== false
 
   useEffect(() => {
@@ -221,12 +225,12 @@ function useModelPanel({
         const limitText =
           current
             ? outputLimit
-              ? `输出 ${formatTokens(outputLimit.maxOutputTokens)}（${limitSourceLabel(outputLimit.source)}）`
+              ? `输出 ${formatTokens(outputLimit.maxOutputTokens)}（${valueSourceLabel(outputLimit.source)}）`
               : '输出 未知'
             : undefined
         const contextText = current
           ? contextWindow !== undefined
-            ? `上下文 ${formatTokens(contextWindow)}（${limitSourceLabel(contextWindowSource ?? 'official')}）`
+            ? `上下文 ${formatTokens(contextWindow)}（${valueSourceLabel(contextWindowSource ?? 'official')}）`
             : '上下文 未知'
           : undefined
         const baseHint = price
@@ -234,7 +238,7 @@ function useModelPanel({
           : isCurrent(pick) && pricesLoading
             ? `${pick.model} · 单价读取中…`
             : isCurrent(pick)
-              ? `${pick.model} · 该型号尚未收录官方价，可在分组里设置单价`
+              ? `${pick.model} · 该型号尚未收录官方价，请到「模型价格」页手填单价`
               : `${pick.model} · ${profile?.name ?? ''}${groupLabel ? ` › ${groupLabel}` : ''}`
         const hint = [baseHint, limitText, contextText].filter(Boolean).join(' · ')
         return (
@@ -249,7 +253,7 @@ function useModelPanel({
                 <button data-raw-button
                   type="button"
                   tabIndex={-1}
-                  aria-label={`为 ${pick.model} 设置单价`}
+                  aria-label={`到「模型价格」页为 ${pick.model} 手填单价`}
                   onPointerDown={(e) => e.stopPropagation()}
                   onPointerUp={(e) => e.stopPropagation()}
                   onClick={(e) => {
@@ -323,7 +327,7 @@ function useModelPanel({
           <Menu.SubTrigger
             trailing={
               selectedEffort
-                ? (effortLabels?.[selectedEffort] ?? EFFORT_LABEL[selectedEffort])
+                ? (effortLabels?.[selectedEffort] ?? effortLabel(selectedEffort))
                 : defaultEffortLabel
                   ? `默认（${defaultEffortLabel}）`
                   : '未指定'
@@ -337,11 +341,11 @@ function useModelPanel({
             )}
             <Menu.RadioGroup
               value={selectedEffort ?? ''}
-              onValueChange={(next) => onEffortChange(next as ReasoningEffort)}
+              onValueChange={(next) => onEffortChange(next)}
             >
               {efforts.map((value) => (
                 <Menu.RadioItem key={value} value={value} hint="投入越高，回复越详尽，耗时与用量越多">
-                  {effortLabels?.[value] ?? EFFORT_LABEL[value]}
+                  {effortLabels?.[value] ?? effortLabel(value)}
                 </Menu.RadioItem>
               ))}
             </Menu.RadioGroup>
@@ -366,14 +370,15 @@ function useModelPanel({
                 跟随模型
               </Menu.RadioItem>
               <Menu.RadioItem value="200k" hint="压缩阈值与上下文卡按 200K 计算">
-                只用 200K
+                200K
               </Menu.RadioItem>
             </Menu.RadioGroup>
             {longContextInfo.threshold !== undefined && (
               <Menu.Label>
-                超过 {formatTokens(longContextInfo.threshold)} token 的提示按更高价格计费
+                超过 {formatTokens(longContextInfo.threshold)} token 的提示按更高的价格计费
               </Menu.Label>
             )}
+            {longContextInfo.timeTiers && <Menu.Label>高峰与低谷价格不同</Menu.Label>}
           </Menu.SubContent>
         </Menu.Sub>
       )}
@@ -472,7 +477,7 @@ export function ModelMenu({
     onOpenChange(next)
   }
   const showEffort = !autoRoute && !!effort && efforts.length > 0 && efforts.includes(effort)
-  const effortName = showEffort ? (effortLabels?.[effort] ?? EFFORT_LABEL[effort]) : undefined
+  const effortName = showEffort ? (effortLabels?.[effort] ?? effortLabel(effort)) : undefined
   // 模型芯片只显示模型名；思考强度用一个小点表示，具体档位在 tooltip 里（反馈8#11）。
   const label = autoRoute
     ? `自动${autoModel ? ` · ${shortModelName(autoModel)}` : ''}`

@@ -6,10 +6,10 @@ import { formatTokens } from '../../lib/format'
 import type {
   DelegationStrategy,
   LongContextChoice,
+  ModelEffortLevel,
   ModelPriceInfo,
   PermissionMode,
   Profile,
-  ReasoningEffort,
   RoutePreference,
 } from '@tandem/protocol'
 import { ContextMeter } from '../chat/ContextMeter'
@@ -17,7 +17,7 @@ import { VoiceButton, type VoiceButtonHandle } from '../voice/VoiceButton'
 import { ModelMenu } from './ModelMenu'
 import { MobileMoreMenu, PermissionModeMenu, ThinkingModeMenu } from './ComposerMenus'
 import { MAX_ATTACHMENTS } from './composerTypes'
-import type { ModelOutputLimit } from '../../lib/types'
+import type { ModelLimitView, ModelValueSource } from '../../lib/modelPrices'
 
 interface ComposerFooterProps {
   disabled: boolean
@@ -53,16 +53,16 @@ interface ComposerFooterProps {
   routedModel: string | undefined
   modelPrices: Record<string, ModelPriceInfo> | undefined
   pricesLoading: boolean
-  effort: ReasoningEffort | undefined
-  supportedEfforts: ReasoningEffort[]
-  effortLabels: Partial<Record<ReasoningEffort, string>> | undefined
-  defaultEffort: ReasoningEffort | undefined
+  effort: ModelEffortLevel | undefined
+  supportedEfforts: ModelEffortLevel[]
+  effortLabels: Partial<Record<ModelEffortLevel, string>> | undefined
+  defaultEffort: ModelEffortLevel | undefined
   effortNote: string | undefined
   longContext: boolean | undefined
   contextWindow: number | undefined
-  contextWindowSource: 'group' | 'official' | 'litellm' | undefined
+  contextWindowSource: ModelValueSource | undefined
   longContextInfo: LongContextChoice | undefined
-  outputLimit: ModelOutputLimit | undefined
+  outputLimit: ModelLimitView | undefined
   profilesLoading: boolean
   modelDisabled: boolean
   modelMenuOpen: boolean
@@ -70,7 +70,7 @@ interface ComposerFooterProps {
   onChangeModel: (profileId: string, groupId: string | undefined, model: string) => void
   onChangeAutoRoute: () => void
   onLoadPrices: (profileId: string, groupId: string | undefined) => void
-  onChangeEffort: (effort: ReasoningEffort) => void
+  onChangeEffort: (effort: ModelEffortLevel) => void
   onChangeLongContext: (longContext: boolean) => void
   onManageModels: () => void
   onSetupPrice: (model: string, groupId?: string) => void

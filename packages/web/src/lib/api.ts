@@ -46,6 +46,7 @@ import type {
   DevicePeerToken,
   DevicePeerTokenIssued,
   DoctorReport,
+  EffortProtocol,
   EvalCase,
   EvalRun,
   EvalRunSummary,
@@ -73,11 +74,15 @@ import type {
   McpServerConfig,
   McpServerStatus,
   ModelInfo,
-  ModelPriceEntry,
+  ModelEffortPreset,
+  ModelEffortPresetInput,
+  ModelPriceCellInput,
+  ModelPriceChoice,
+  ModelPriceCustomTable,
   ModelPriceInfo,
   ModelPricePreview,
   ModelPriceRule,
-  ModelPriceTable,
+  ModelPriceTableView,
   ModelPriceVendor,
   PermissionInsights,
   PermissionRule,
@@ -158,6 +163,13 @@ import type {
 } from '@tandem/protocol'
 import type { HostConfig } from './types'
 import { requestBase } from './hostUrl'
+
+/** 改 / 删思考档位预设后受影响的模型：preset-removed = 预设被删、引用没了；default-removed = 手填默认档已不在档位列表里。 */
+export interface EffortPresetAffected {
+  model: string;
+  protocol: EffortProtocol;
+  reason: 'preset-removed' | 'default-removed';
+}
 
 export class ApiError extends Error {
   status: number
@@ -787,7 +799,7 @@ export const api = {
   sessionUsage: (h: HostConfig, sessionId: string) =>
     request<SessionUsageBreakdown>(h, `/api/sessions/${sessionId}/usage`),
 
-  priceTable: (h: HostConfig) => request<ModelPriceTable>(h, '/api/model-prices'),
+  priceTable: (h: HostConfig) => request<ModelPriceTableView>(h, '/api/model-prices'),
   litellmPriceVendor: (h: HostConfig, vendorId: string) =>
     request<LitellmVendorView>(h, `/api/model-prices/litellm${qs({ vendorId })}`),
   savePriceVendor: (h: HostConfig, id: string, input: { source: string; rules: ModelPriceRule[] }) =>
@@ -800,11 +812,44 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
-  applyPriceVendor: (h: HostConfig, id: string, models: ModelPriceEntry[]) =>
-    request<{ vendor: ModelPriceVendor }>(h, `/api/model-prices/vendors/${encodeURIComponent(id)}/apply`, {
-      method: 'POST',
-      body: JSON.stringify({ models }),
+  applyPriceVendor: (h: HostConfig, id: string, input: { previewId: string; choices: ModelPriceChoice[] }) =>
+    request<{ vendor: ModelPriceVendor; custom: ModelPriceCustomTable }>(
+      h,
+      `/api/model-prices/vendors/${encodeURIComponent(id)}/apply`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  /** 手填 / 清空价格页上的一个格子。 */
+  setPriceCell: (h: HostConfig, input: ModelPriceCellInput) =>
+    request<{ custom: ModelPriceCustomTable }>(h, '/api/model-prices/custom/cell', {
+      method: 'PUT',
+      body: JSON.stringify(input),
     }),
+  /** 清空一个厂商当前所有型号的全部手填内容；cleared 是有手填值被清掉的模型名。 */
+  clearPriceVendorCustom: (h: HostConfig, id: string) =>
+    request<{ custom: ModelPriceCustomTable; cleared: string[] }>(
+      h,
+      `/api/model-prices/custom/vendors/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+
+  effortPresets: (h: HostConfig) => request<{ presets: ModelEffortPreset[] }>(h, '/api/effort-presets'),
+  createEffortPreset: (h: HostConfig, input: ModelEffortPresetInput) =>
+    request<{ preset: ModelEffortPreset }>(h, '/api/effort-presets', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateEffortPreset: (h: HostConfig, id: string, patch: Partial<ModelEffortPresetInput>) =>
+    request<{ preset: ModelEffortPreset; affected: EffortPresetAffected[] }>(
+      h,
+      `/api/effort-presets/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(patch) },
+    ),
+  deleteEffortPreset: (h: HostConfig, id: string) =>
+    request<{ presets: ModelEffortPreset[]; affected: EffortPresetAffected[] }>(
+      h,
+      `/api/effort-presets/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
 
   memory: (h: HostConfig, scope: MemoryScope, project?: string) =>
     request<MemoryFile>(h, `/api/memory${qs({ scope, project })}`),

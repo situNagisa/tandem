@@ -5,9 +5,9 @@ import type {
   ConversationQuote,
   DelegationStrategy,
   PendingSend,
+  ModelEffortLevel,
   PermissionMode,
   Profile,
-  ReasoningEffort,
   SlashCommand,
 } from '@tandem/protocol'
 import { useAppStore } from '../store/useAppStore'
@@ -110,7 +110,6 @@ export function Composer({
     composerResetNonce,
     toast,
     openSettings,
-    focusSetting,
     openScheduleComposer,
     openMemoryEditor,
     effectiveHostId,
@@ -130,7 +129,6 @@ export function Composer({
     contextWindow,
     localEffort,
     setLocalEffort,
-    currentKind,
     effort,
     longContext,
     draftKey,
@@ -271,7 +269,6 @@ export function Composer({
     currentProfileId,
     currentGroupId,
     currentModel,
-    currentKind,
     mode,
     contextUsed,
     autoRoute,
@@ -580,15 +577,9 @@ export function Composer({
           onChangeEffort={changeEffort}
           onChangeLongContext={changeLongContext}
           onManageModels={() => openSettings('profiles')}
-          onSetupPrice={(model, groupId) => {
+          onSetupPrice={() => {
             setModelMenuOpen(false)
-            const targetGroup = groupId ?? currentGroupId
-            if (currentProfileId) {
-              focusSetting(
-                'profiles',
-                `profiles.prices:${currentProfileId}${targetGroup ? `:${targetGroup}` : ''}`,
-              )
-            } else openSettings('profiles')
+            openSettings('prices')
           }}
           onOpenModelMenu={() => {
             if (effectiveHostId && uiProfiles.length === 0 && !profilesLoading) {

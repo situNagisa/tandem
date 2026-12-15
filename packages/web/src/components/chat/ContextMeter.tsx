@@ -1,5 +1,5 @@
 // 上下文环与 /context 面板：按请求实际发送的组成展示 token 占用。
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ContextBreakdown } from '@tandem/protocol'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
@@ -8,7 +8,7 @@ import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { formatTokens } from '../../lib/format'
 import { isDraftSession } from '../../lib/draftSession'
-import type { ModelOutputLimit } from '../../lib/types'
+import type { ModelValueSource } from '../../lib/modelPrices'
 import { Popover } from '../ui/Popover'
 import { Tip } from '../ui/Tooltip'
 
@@ -68,16 +68,11 @@ export function useContextBreakdown() {
   const usage = useSessionView((s) => s?.summary?.usage)
   const messages = useSessionView((s) => s?.messages)
   const turnMarks = useSessionView((s) => s?.turns)
-  // 分组/账号的能力覆盖：保存后重拉输出上限，会话信息立刻显示新值（MODEL-19）。
-  const profiles = useAppStore((s) => (hostId ? s.runtimes[hostId]?.profiles : undefined))
-  const overrideSignature = useMemo(() => {
-    const profile = profiles?.find((item) => item.id === profileId)
-    const group = profile?.groups?.find((item) => item.id === groupId)
-    return JSON.stringify([group?.modelCapabilities ?? profile?.modelCapabilities ?? null])
-  }, [profiles, profileId, groupId])
-  const [outputLimit, setOutputLimit] = useState<ModelOutputLimit | undefined>(undefined)
+  const [outputLimit, setOutputLimit] = useState<
+    { maxOutputTokens: number; source: ModelValueSource } | undefined
+  >(undefined)
   const [contextLimit, setContextLimit] = useState<
-    { contextWindow: number; source: 'group' | 'official' | 'litellm' } | undefined
+    { contextWindow: number; source: ModelValueSource } | undefined
   >(undefined)
   // 能力接口返回（成功或失败）之前不把「没有上下文长度」当成未知：右栏上下文卡据此决定是否显示。
   const [limitsSettled, setLimitsSettled] = useState(false)
@@ -121,7 +116,7 @@ export function useContextBreakdown() {
     return () => {
       cancelled = true
     }
-  }, [hostId, profileId, groupId, model, overrideSignature])
+  }, [hostId, profileId, groupId, model])
 
   useEffect(() => {
     if (!cacheKey || !sessionId || isDraftSession(sessionId)) {

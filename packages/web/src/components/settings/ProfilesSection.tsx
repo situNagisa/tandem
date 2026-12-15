@@ -104,7 +104,6 @@ export function ProfilesSection() {
   const runtimes = useAppStore((s) => s.runtimes)
   const refreshProfiles = useAppStore((s) => s.refreshProfiles)
   const toast = useUiStore((s) => s.toast)
-  const settingsFocus = useUiStore((s) => s.settingsFocus)
 
   const [hostId, setHostId] = useState<string | null>(activeHostId ?? hosts[0]?.id ?? null)
   const [editing, setEditing] = useState<'new' | string | null>(null)
@@ -226,36 +225,6 @@ export function ProfilesSection() {
           ],
     )
   }
-
-  // 模型菜单/用量卡的「单价未设置 · 去设置」：打开账号并展开该模型所在分组的自定义单价。
-  const priceFocus = useRef(0)
-  const priceFocusTimer = useRef(0)
-  useEffect(() => {
-    const id = settingsFocus?.id
-    if (!id?.startsWith('profiles.prices:')) return
-    if (priceFocus.current === settingsFocus!.nonce) return
-    const [profileId, groupId] = id.slice('profiles.prices:'.length).split(':')
-    const profile = profiles.find((p) => p.id === profileId)
-    if (!profile) return
-    priceFocus.current = settingsFocus!.nonce
-    startEdit(profile)
-    const index = groupId ? profile.groups?.findIndex((g) => g.id === groupId) : 0
-    setStep(2)
-    setGroupEditor({ index: typeof index === 'number' && index >= 0 ? index : 0 })
-    window.clearTimeout(priceFocusTimer.current)
-    priceFocusTimer.current = window.setTimeout(() => {
-      const node = document.querySelector<HTMLElement>('[data-setting-id="profiles.prices"]')
-      if (!node) return
-      node.scrollIntoView({ block: 'center', behavior: 'auto' })
-      node.classList.remove('setting-highlight')
-      void node.getBoundingClientRect()
-      node.classList.add('setting-highlight')
-      window.setTimeout(() => node.classList.remove('setting-highlight'), 1800)
-    }, 150)
-    // startEdit 是稳定逻辑，只随 profile 列表变化重试；nonce 保证同一次定位只执行一次。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settingsFocus, profiles])
-  useEffect(() => () => window.clearTimeout(priceFocusTimer.current), [])
 
   const choosePreset = (p: ProviderPreset | null) => {
     setPreset(p)
@@ -418,13 +387,11 @@ export function ProfilesSection() {
       models: g.models,
       defaultModel: g.defaultModel || g.models[0] || '',
       ...(g.multiplier !== undefined ? { multiplier: g.multiplier } : {}),
-      ...(g.price ? { price: g.price } : {}),
       ...(typeof g.longContext === 'boolean' ? { longContext: g.longContext } : {}),
       ...(g.fallbackGroupIds?.length
         ? { fallbackGroupIds: g.fallbackGroupIds.filter((id) => id !== g.id) }
         : {}),
       modelMap: g.modelMap ?? {},
-      ...(g.modelCapabilities ? { modelCapabilities: g.modelCapabilities } : {}),
     }))
     const input: ProfileInput = {
       name,
@@ -498,13 +465,11 @@ export function ProfilesSection() {
         models: draft.models,
         defaultModel: draft.defaultModel,
         ...(draft.multiplier !== undefined ? { multiplier: draft.multiplier } : {}),
-        ...(draft.price ? { price: draft.price } : {}),
         ...(typeof draft.longContext === 'boolean' ? { longContext: draft.longContext } : {}),
         ...(draft.fallbackGroupIds?.length
           ? { fallbackGroupIds: draft.fallbackGroupIds.filter((id) => id !== group.id) }
           : {}),
         modelMap: draft.modelMap ?? {},
-        ...(draft.modelCapabilities ? { modelCapabilities: draft.modelCapabilities } : {}),
         ...(apiKeys ? { apiKeys } : {}),
       }
     })

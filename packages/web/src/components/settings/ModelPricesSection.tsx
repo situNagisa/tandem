@@ -2,40 +2,46 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
 import type {
   EffortProtocol,
-  LitellmEntry,
   LitellmVendorView,
   ModelEffortSpec,
+  ModelPriceCellInput,
   ModelPriceChange,
+  ModelPriceChoice,
+  ModelPriceCustomTable,
   ModelPriceEntry,
   ModelPricePreview,
-  ModelPriceTable,
+  ModelPriceTableView,
   ModelPriceVendor,
   UnitPrice,
 } from '@tandem/protocol'
 import { cn } from '../../lib/cn'
-import { api } from '../../lib/api'
-import { formatIsoDate, formatTokens } from '../../lib/format'
+import { api, ApiError, type EffortPresetAffected } from '../../lib/api'
+import { formatIsoDate } from '../../lib/format'
 import {
+  customEntryFor,
+  EFFORT_PROTOCOL_LABEL,
   parseRulesText,
+  priceTiersFor,
   resolveContextWindow,
   resolveMaxOutput,
   resolveRate,
   rulesText,
+  tierLabel,
+  tierTip,
 } from '../../lib/modelPrices'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
-import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
 import { SegmentedControl } from '../ui/Controls'
 import { Modal } from '../ui/Modal'
 import { SettingNote, SettingRow } from '../ui/SettingRow'
 import { Spinner } from '../ui/Spinner'
+import { EffortCells } from './EffortCells'
+import { EffortPresetManager } from './EffortPresetManager'
+import { conflictKey, PriceConflicts, type ConflictChoice } from './PriceConflicts'
+import { LitellmTag, money, PriceCell, rateCellClass, tokenText, VALUE_FIELD_LABEL } from './PriceCell'
 import { inputCls } from './profiles/shared'
-
-/** 每百万 token 美元：去掉多余的 0，便于核对。 */
-const money = (value: number | undefined) =>
-  value === undefined ? '—' : `$${String(Number(value.toFixed(4)))}`
 
 /** 预览里只列真正取不出数的行；型号页缺某个标签只是这个字段没有，不列。 */
 const unresolvedRows = (preview: ModelPricePreview) =>
@@ -43,13 +49,14 @@ const unresolvedRows = (preview: ModelPricePreview) =>
 
 type RateKey = keyof UnitPrice
 
-const RATE_COLUMNS: Array<{ key: RateKey; label: string }> = [
-  { key: 'input', label: '输入' },
-  { key: 'output', label: '输出' },
-  { key: 'cacheWrite5m', label: '缓存写 5m' },
-  { key: 'cacheWrite1h', label: '缓存写 1h' },
-  { key: 'cacheRead', label: '缓存读' },
-]
+const RATE_KEYS: RateKey[] = ['input', 'output', 'cacheWrite5m', 'cacheWrite1h', 'cacheRead']
+
+const RATE_COLUMNS = RATE_KEYS.map((key) => ({ key, label: VALUE_FIELD_LABEL[key] }))
+
+/** 条目与各档单价：缓存列在整张表（官方或 LiteLLM）都没有收录时省掉。 */
+function withTierRates(entries: Array<ModelPriceEntry | undefined>): Array<Partial<UnitPrice> | undefined> {
+  return entries.flatMap((entry) => [entry, ...(entry?.tiers ?? []).map((tier) => tier.rates)])
+}
 
 /** 输入、输出必有；缓存列在整张表（官方或 LiteLLM）都没有收录时省掉。 */
 function rateColumns(entries: Array<Partial<UnitPrice> | undefined>) {
@@ -61,75 +68,8 @@ function rateColumns(entries: Array<Partial<UnitPrice> | undefined>) {
   )
 }
 
-/**
- * 来自 LiteLLM 的值的标记：悬停显示条目键，点击打开条目引用的来源链接（MODEL-37）。
- * 没有来源链接时只显示标记与条目键。
- */
-function LitellmTag({ entry }: { entry: LitellmEntry }) {
-  const tip = `LiteLLM 条目 ${entry.key}${entry.source ? '（点击打开来源）' : ''}`
-  const badge = (
-    <Badge className="ml-1 align-middle font-sans" data-litellm="true">
-      LiteLLM
-    </Badge>
-  )
-  if (!entry.source) {
-    return (
-      <span data-tip={tip} className="inline-flex align-middle">
-        {badge}
-      </span>
-    )
-  }
-  return (
-    <a
-      href={entry.source}
-      target="_blank"
-      rel="noreferrer"
-      data-tip={tip}
-      aria-label={`LiteLLM 条目 ${entry.key} 的来源`}
-      className="inline-flex align-middle"
-    >
-      {badge}
-    </a>
-  )
-}
-
-/** 只给读屏保留的列名，保证单价单元格在表格外被读出时也知道是哪一项。 */
-function RateValue({
-  label,
-  value,
-  muted,
-  entry,
-}: {
-  label: string
-  value?: number
-  muted?: boolean
-  entry?: LitellmEntry
-}) {
-  return (
-    <>
-      <span className="sr-only">{label} </span>
-      <span className={muted ? 'text-muted' : undefined}>{money(value)}</span>
-      {entry ? <LitellmTag entry={entry} /> : null}
-    </>
-  )
-}
-
-function rateCellClass(extra?: string) {
-  return cn('whitespace-nowrap px-2 py-1.5 text-right font-mono tabular-nums', extra)
-}
-
-/** 最大输出单元格：token 数按全站格式显示，没有值显示「—」。 */
-function tokenText(value: number | undefined): string {
-  return value === undefined ? '—' : formatTokens(value)
-}
-
 /** 思考档位的两种协议：按固定顺序列出，与官方模型表的收录一致（MODEL-28）。 */
 const EFFORT_PROTOCOLS: EffortProtocol[] = ['anthropic', 'openai']
-
-const EFFORT_PROTOCOL_LABEL: Record<EffortProtocol, string> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-}
 
 /** 只列收录了的协议；没有任何档位时为空数组。 */
 function effortSpecs(efforts: ModelPriceEntry['efforts']): Array<[EffortProtocol, ModelEffortSpec]> {
@@ -142,47 +82,6 @@ function effortSpecs(efforts: ModelPriceEntry['efforts']): Array<[EffortProtocol
 /** 两种协议的档位与默认档都相同时只画一行。 */
 function sameEfforts(a: ModelEffortSpec, b: ModelEffortSpec): boolean {
   return a.levels.join('/') === b.levels.join('/') && (a.defaultEffort ?? '') === (b.defaultEffort ?? '')
-}
-
-/** 一行档位：档位按顺序列出，默认档用底色标出；按协议分行时前面写协议名。 */
-function EffortSpecLine({ protocol, spec }: { protocol?: EffortProtocol; spec: ModelEffortSpec }) {
-  return (
-    <div className="flex items-center gap-2 text-[11.5px] leading-5">
-      {protocol ? <span className="w-16 shrink-0 text-muted">{EFFORT_PROTOCOL_LABEL[protocol]}</span> : null}
-      <span className="flex flex-wrap items-center gap-x-1.5 font-mono">
-        {spec.levels.map((level) => (
-          <span
-            key={level}
-            data-effort-default={level === spec.defaultEffort ? 'true' : undefined}
-            className={level === spec.defaultEffort ? 'rounded bg-bg-active px-1.5 text-text' : 'text-text-soft'}
-          >
-            {level}
-          </span>
-        ))}
-      </span>
-    </div>
-  )
-}
-
-/** 表格里的思考档位单元格：两种协议相同只画一行，不同时按协议分行；都没有收录时显示「—」（MODEL-30）。 */
-function EffortsCell({ efforts }: { efforts: ModelPriceEntry['efforts'] }) {
-  const specs = effortSpecs(efforts)
-  if (specs.length === 0) return <span className="text-muted">—</span>
-  const merged = specs.length === 2 && sameEfforts(specs[0][1], specs[1][1])
-  const lines: Array<[EffortProtocol | undefined, ModelEffortSpec]> = merged ? [[undefined, specs[0][1]]] : specs
-  const title = lines
-    .map(([protocol, spec]) => {
-      const by = protocol ? `${EFFORT_PROTOCOL_LABEL[protocol]}：` : merged ? '两种协议相同：' : ''
-      return `${by}${spec.levels.join(' / ')}${spec.defaultEffort ? `，默认 ${spec.defaultEffort}` : ''}`
-    })
-    .join('\n')
-  return (
-    <div className="space-y-0.5" data-effort-cell title={title}>
-      {lines.map(([protocol, spec]) => (
-        <EffortSpecLine key={protocol ?? 'both'} protocol={protocol} spec={spec} />
-      ))}
-    </div>
-  )
 }
 
 /** 预览里的档位文字：两种协议相同时不写协议名；默认档写在括号里；没有收录时为「—」。 */
@@ -258,11 +157,58 @@ function ValueDiff({
   )
 }
 
+interface PreviewRow {
+  key: string
+  label: string
+  tip?: string
+  before?: Partial<UnitPrice>
+  after?: Partial<UnitPrice>
+  /** 档位行：档位结构在这次刷新里变了。 */
+  tierChanged: boolean
+}
+
+/** 预览里一个模型的行：有档位时每档一行；分档与无分档之间切换时两者都列出。 */
+function previewRows(change: ModelPriceChange): PreviewRow[] {
+  const before = change.before
+  const after = change.after
+  const beforeTiers = before?.tiers ?? []
+  const afterTiers = after?.tiers ?? []
+  const flatBefore = !!before && !before.tiers?.length
+  const flatAfter = !!after && !after.tiers?.length
+  const mixed = flatBefore !== flatAfter
+  const rows: PreviewRow[] = []
+  if (flatBefore || flatAfter) {
+    rows.push({ key: 'flat', label: mixed ? '无分档' : '', before, after, tierChanged: false })
+  }
+  const contextWindow = (after ?? before)?.contextWindow
+  for (const tier of afterTiers.length > 0 ? afterTiers : beforeTiers) {
+    rows.push({
+      key: tier.id,
+      label: tierLabel(tier, contextWindow),
+      ...(tier.kind === 'time' ? { tip: tierTip(tier) } : {}),
+      before: beforeTiers.find((item) => item.id === tier.id)?.rates,
+      after: afterTiers.find((item) => item.id === tier.id)?.rates,
+      tierChanged: change.status === 'added' || change.fields.includes('tiers'),
+    })
+  }
+  return rows
+}
+
+/** 受影响提示的合并：同一模型同一协议只留最新的一条。 */
+function mergeAffected(
+  current: EffortPresetAffected[],
+  incoming: EffortPresetAffected[],
+): EffortPresetAffected[] {
+  const byKey = new Map(current.map((item) => [`${item.model}:${item.protocol}`, item]))
+  for (const item of incoming) byKey.set(`${item.model}:${item.protocol}`, item)
+  return [...byKey.values()]
+}
+
 /**
  * 设置 →「模型价格」：顶部厂商标签切换，选中厂商以表格列出单价（输入/输出/缓存写/缓存读、
- * 分段价）、最大输出、上下文长度与思考档位（按协议、标注默认档）；官方没有的值用 LiteLLM 补上并标明，
- * 只在 LiteLLM 里有的型号另列（MODEL-37）。来源链接、更新时间，每个厂商可配置定价页地址与解析规则；
- * 刷新先返回差异表格与未解析的行，确认后才写入（MODEL-5/6）。
+ * 每档单价）、最大输出、上下文长度与思考档位（默认档下拉、新增档位、预设）；每个格子的值按
+ * 手填 → 官方 → LiteLLM 取并标明来源（MODEL-38/45/46）。来源链接、更新时间，每个厂商可配置定价页地址与
+ * 解析规则；刷新先返回差异表格与未解析的行，手填值与远端不同的格子逐处选择保留还是采用远端，确认后才写入（MODEL-5/6/41）。
  */
 export function ModelPricesSection() {
   const hosts = useAppStore((s) => s.hosts)
@@ -270,7 +216,7 @@ export function ModelPricesSection() {
   const toast = useUiStore((s) => s.toast)
   const host = hosts.find((h) => h.id === activeHostId) ?? hosts[0]
 
-  const [table, setTable] = useState<ModelPriceTable | null>(null)
+  const [table, setTable] = useState<ModelPriceTableView | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeVendorId, setActiveVendorId] = useState('')
@@ -285,6 +231,13 @@ export function ModelPricesSection() {
   const [litellm, setLitellm] = useState<LitellmVendorView | null>(null)
   const [litellmFailed, setLitellmFailed] = useState(false)
   const [litellmReload, setLitellmReload] = useState(0)
+  /** 改 / 删预设后受影响的模型，列在页面顶部。 */
+  const [affected, setAffected] = useState<EffortPresetAffected[]>([])
+  const [presetsOpen, setPresetsOpen] = useState(false)
+  const [clearOpen, setClearOpen] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  /** 刷新预览里每处冲突的选择，键是 conflictKey。 */
+  const [choices, setChoices] = useState<Record<string, ConflictChoice>>({})
 
   useEffect(() => {
     if (!host) return
@@ -333,23 +286,23 @@ export function ModelPricesSection() {
   const modelColumns = useMemo(
     () =>
       rateColumns([
-        ...(vendor?.models ?? []).flatMap((entry) => [entry, entry.longPrompt?.rates]),
-        ...Object.values(litellm?.matches ?? {}).flatMap((entry) => [entry, entry.longPrompt?.rates]),
+        ...withTierRates(vendor?.models ?? []),
+        ...withTierRates(Object.values(litellm?.matches ?? {})),
       ]),
     [vendor, litellm],
   )
   const previewColumns = useMemo(
-    () =>
-      rateColumns(
-        (preview?.changes ?? []).flatMap((change) => [
-          change.before,
-          change.after,
-          change.before?.longPrompt?.rates,
-          change.after?.longPrompt?.rates,
-        ]),
-      ),
+    () => rateColumns(withTierRates((preview?.changes ?? []).flatMap((change) => [change.before, change.after]))),
     [preview],
   )
+  /** 这一页有没有手填内容（决定「清空手填值」是否可用）。 */
+  const vendorHasCustom = useMemo(() => {
+    if (!table || !vendor) return false
+    return vendor.models.some((entry) => {
+      const custom = customEntryFor(table.custom, entry.model)
+      return !!custom && Object.keys(custom).length > 0
+    })
+  }, [table, vendor])
 
   /*
    * 表格里每行都带一份只给读屏的列名（sr-only）。modelRowText 这类验收辅助靠行内
@@ -405,11 +358,13 @@ export function ModelPricesSection() {
       if (
         result.preview.changes.length === 0 &&
         unresolvedRows(result.preview).length === 0 &&
+        result.preview.conflicts.length === 0 &&
         !result.preview.litellm?.error
       ) {
         toast('与当前数据一致，没有需要写入的变更', 'success')
         return
       }
+      setChoices({})
       setPreview(result.preview)
     } catch (err) {
       setVendorError((prev) => ({
@@ -423,31 +378,100 @@ export function ModelPricesSection() {
     }
   }
 
+  /** 手填 / 清空格子：逐个写入，全部成功后一次性换上最新的手填值表。 */
+  const saveCells = async (inputs: ModelPriceCellInput[]) => {
+    if (!host || inputs.length === 0) return
+    let custom: ModelPriceCustomTable | undefined
+    try {
+      for (const input of inputs) {
+        const saved = await api.setPriceCell(host, input)
+        custom = saved.custom
+      }
+    } catch (err) {
+      if (custom) setTable((prev) => (prev ? { ...prev, custom } : prev))
+      toast(err instanceof Error ? err.message : '保存失败', 'error')
+      return
+    }
+    if (custom) setTable((prev) => (prev ? { ...prev, custom } : prev))
+    // 这些格子被重新设置后，受影响提示里对应的项不再有效。
+    setAffected((prev) =>
+      prev.filter(
+        (item) =>
+          !inputs.some(
+            (input) =>
+              input.model === item.model && 'effort' in input.cell && input.cell.effort === item.protocol,
+          ),
+      ),
+    )
+  }
+
   const applyPreview = async () => {
     if (!host || !preview || applying) return
+    const picked: ModelPriceChoice[] = preview.conflicts.flatMap((conflict) => {
+      const choice = choices[conflictKey(conflict)]
+      return choice ? [{ model: conflict.model, cell: conflict.cell, choice }] : []
+    })
+    if (picked.length !== preview.conflicts.length) return
     setApplying(true)
     try {
-      const saved = await api.applyPriceVendor(host, preview.vendorId, preview.models)
+      const saved = await api.applyPriceVendor(host, preview.vendorId, {
+        previewId: preview.previewId,
+        choices: picked,
+      })
       setTable((prev) =>
         prev
           ? {
               ...prev,
+              custom: saved.custom,
               vendors: prev.vendors.map((item) => (item.id === saved.vendor.id ? saved.vendor : item)),
             }
           : prev,
       )
       setPreview(null)
+      setChoices({})
       toast('官方数据已更新', 'success')
     } catch (err) {
       setPreview(null)
-      setVendorError((prev) => ({
-        ...prev,
-        [preview.vendorId]: err instanceof Error ? err.message : '写入失败',
-      }))
+      setChoices({})
+      if (err instanceof ApiError && err.status === 409) {
+        toast('预览已过期，请重新刷新', 'error')
+      } else {
+        setVendorError((prev) => ({
+          ...prev,
+          [preview.vendorId]: err instanceof Error ? err.message : '写入失败',
+        }))
+      }
     } finally {
       setApplying(false)
+      setLitellmReload((prev) => prev + 1)
     }
   }
+
+  const clearCustom = async () => {
+    if (!host || !vendor || clearing) return
+    setClearing(true)
+    try {
+      const saved = await api.clearPriceVendorCustom(host, vendor.id)
+      setTable((prev) => (prev ? { ...prev, custom: saved.custom } : prev))
+      setClearOpen(false)
+      toast(
+        saved.cleared.length > 0 ? `已清空 ${saved.cleared.length} 个型号的手填值` : '这一页没有手填值',
+        'success',
+      )
+    } catch (err) {
+      setClearOpen(false)
+      setVendorError((prev) => ({
+        ...prev,
+        [vendor.id]: err instanceof Error ? err.message : '清空失败',
+      }))
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  const unresolvedConflicts = preview
+    ? preview.conflicts.filter((conflict) => !choices[conflictKey(conflict)]).length
+    : 0
 
   if (!host) return <p className="text-[13px] text-muted">先连接一个主机，再查看官方价格表。</p>
   if (loading) {
@@ -473,11 +497,70 @@ export function ModelPricesSection() {
             <span data-model-prices-notice>{table.notice}</span>
           </SettingNote>
         ) : null}
+        {table?.presetNotice ? (
+          <SettingNote tone="warning" icon={<TriangleAlert size={13} />}>
+            <span data-price-preset-notice>{table.presetNotice}</span>
+          </SettingNote>
+        ) : null}
+        {table?.custom.notice ? (
+          <SettingNote tone="warning" icon={<TriangleAlert size={13} />}>
+            <span data-price-custom-notice>{table.custom.notice}</span>
+          </SettingNote>
+        ) : null}
         <p className="text-[13px] leading-5 text-text-soft">
-          计价按顺序取分组里为模型设置的自定义单价、这张官方价格表、LiteLLM；调价不改已记账的花费。
+          每个格子的值按顺序取这一页手填的值、这张官方价格表、LiteLLM；点击格子可以手填，删掉内容即清空。调价不改已记账的花费。
         </p>
         {table?.file ? <SettingNote>数据文件：{table.file}</SettingNote> : null}
+        <div className="mt-1.5">
+          <Button size="sm" variant="ghost" data-effort-presets-manage onClick={() => setPresetsOpen(true)}>
+            管理预设
+          </Button>
+        </div>
       </Card>
+
+      {affected.length > 0 ? (
+        <Card className="px-3 py-2.5" data-price-affected>
+          <div className="flex items-start gap-2">
+            <TriangleAlert size={13} className="mt-1 shrink-0 text-warning" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] leading-5 text-text-soft">这些模型的思考档位受预设改动影响：</p>
+              <ul className="mt-1 space-y-0.5">
+                {affected.map((item) => {
+                  const owner = vendors.find((candidate) =>
+                    candidate.models.some((entry) => entry.model === item.model),
+                  )
+                  const reason = item.reason === 'preset-removed' ? '预设已删除' : '默认档已不在档位列表里'
+                  return (
+                    <li
+                      key={`${item.model}:${item.protocol}`}
+                      className="flex flex-wrap items-baseline gap-x-2 text-[12px] leading-5"
+                    >
+                      {owner ? (
+                        <button
+                          data-raw-button
+                          type="button"
+                          onClick={() => setActiveVendorId(owner.id)}
+                          className="min-w-0 truncate font-mono text-text underline decoration-border underline-offset-2 outline-none hover:text-text-soft focus-visible:outline-2 focus-visible:outline-[var(--t-focus-ring)]"
+                        >
+                          {item.model}
+                        </button>
+                      ) : (
+                        <span className="min-w-0 truncate font-mono text-text">{item.model}</span>
+                      )}
+                      <span className="text-muted">
+                        {owner?.label ?? '不在官方模型表里'} · {EFFORT_PROTOCOL_LABEL[item.protocol]} · {reason}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+            <Button size="inline" variant="ghost" onClick={() => setAffected([])}>
+              关闭
+            </Button>
+          </div>
+        </Card>
+      ) : null}
 
       {vendors.length > 1 ? (
         <div className="-mx-0.5 overflow-x-auto px-0.5 pb-0.5" data-price-vendor-tabs>
@@ -508,6 +591,15 @@ export function ModelPricesSection() {
             </a>
             <span className="text-[12px] text-muted">更新于 {vendor.updatedAt ?? '—'}</span>
             <span className="flex-1" />
+            <Button
+              size="sm"
+              variant="danger-ghost"
+              data-price-custom-clear
+              onClick={() => setClearOpen(true)}
+              disabled={!vendorHasCustom}
+            >
+              清空手填值
+            </Button>
             <Button size="sm" variant="ghost" onClick={() => openEditor(vendor)}>
               获取方式
             </Button>
@@ -596,13 +688,14 @@ export function ModelPricesSection() {
           </div>
 
           <div className="mt-1 overflow-x-auto" data-price-models>
-            <table className="w-full min-w-[760px] border-collapse text-[12.5px]">
+            <table className="w-full min-w-[860px] border-collapse text-[12.5px]">
               <thead>
                 <tr className="border-b border-border text-[12px] text-muted">
                   <th className="px-2 py-1.5 text-left font-medium">模型</th>
                   <th className="px-2 py-1.5 text-left font-medium">思考档位</th>
                   <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
                   <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
+                  <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">档位</th>
                   {modelColumns.map((column) => (
                     <th key={column.key} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
                       {column.label}
@@ -613,145 +706,124 @@ export function ModelPricesSection() {
               <tbody>
                 {vendor.models.map((entry) => {
                   const match = litellm?.matches[entry.model]
-                  // 分段价：官方有条目就用官方的阈值与单价；官方没有时用 LiteLLM 的（MODEL-34），两者的阈值不混。
-                  const longPrompt = entry.longPrompt ?? match?.longPrompt
-                  const longFromLitellm = !entry.longPrompt && match?.longPrompt !== undefined
-                  const threshold = longPrompt ? `${Math.round(longPrompt.threshold / 1000)}K` : ''
-                  const maxOutput = resolveMaxOutput(entry, match)
-                  const context = resolveContextWindow(entry, match)
+                  const custom = customEntryFor(table.custom, entry.model)
+                  // 档位结构按「官方 → LiteLLM」取（MODEL-44）；有档位的型号每档一行（MODEL-45）。
+                  const { tiers, fromLitellm } = priceTiersFor(entry, match)
+                  const rows = tiers.length > 0 ? tiers : [undefined]
+                  const maxOutput = resolveMaxOutput(custom, entry, match)
+                  const context = resolveContextWindow(custom, entry, match)
                   return (
                     <Fragment key={entry.model}>
-                      <tr className="border-b border-border/60 last:border-0">
-                        <td className="px-2 py-1.5">
-                          <span
-                            className="block max-w-[280px] truncate font-mono text-[12.5px] text-text"
-                            data-tip={entry.model}
-                          >
-                            {entry.model}
-                          </span>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <EffortsCell efforts={entry.efforts} />
-                        </td>
-                        <td
-                          {...(maxOutput.value === undefined ? { 'data-max-output-default': 'true' } : {})}
-                          className={rateCellClass(maxOutput.value === undefined ? 'text-muted' : 'text-text-soft')}
+                      {rows.map((tier, index) => (
+                        <tr
+                          key={tier?.id ?? 'flat'}
+                          data-price-tier-row={tier?.id}
+                          className="border-b border-border/60 last:border-0"
                         >
-                          {maxOutput.value === undefined ? (
+                          {index === 0 ? (
                             <>
-                              {formatTokens(table.defaultMaxOutputTokens)}
-                              <Badge className="ml-1 align-middle font-sans">默认</Badge>
-                            </>
-                          ) : (
-                            <>
-                              {tokenText(maxOutput.value)}
-                              {maxOutput.source === 'litellm' && match ? <LitellmTag entry={match} /> : null}
-                            </>
-                          )}
-                        </td>
-                        <td className={rateCellClass(context.value === undefined ? 'text-muted' : 'text-text-soft')}>
-                          {tokenText(context.value)}
-                          {context.source === 'litellm' && match ? <LitellmTag entry={match} /> : null}
-                        </td>
-                        {modelColumns.map((column) => {
-                          const rate = resolveRate(entry, match, column.key)
-                          return (
-                            <td key={column.key} className={rateCellClass('text-text-soft')}>
-                              <RateValue
-                                label={column.label}
-                                value={rate.value}
-                                entry={rate.source === 'litellm' ? match : undefined}
+                              <td rowSpan={rows.length} className="px-2 py-1.5 align-top">
+                                <span
+                                  className="block max-w-[280px] truncate font-mono text-[12.5px] text-text"
+                                  data-tip={entry.model}
+                                >
+                                  {entry.model}
+                                </span>
+                              </td>
+                              <EffortCells
+                                model={entry.model}
+                                entry={entry}
+                                custom={custom}
+                                presets={table.presets}
+                                rowSpan={rows.length}
+                                onSave={(inputs) => void saveCells(inputs)}
                               />
-                            </td>
-                          )
-                        })}
-                      </tr>
-                      {longPrompt ? (
-                        <tr className="border-b border-border/60 bg-bg/30 last:border-0">
-                          <td className="py-1 pl-5 pr-2 text-[12px] text-muted">
-                            &gt; {threshold} 提示
-                            {longFromLitellm && match ? <LitellmTag entry={match} /> : null}
+                              <PriceCell
+                                model={entry.model}
+                                field="maxOutputTokens"
+                                resolved={maxOutput}
+                                litellmEntry={match}
+                                rowSpan={rows.length}
+                                onCommit={(input) => void saveCells([input])}
+                              />
+                              <PriceCell
+                                model={entry.model}
+                                field="contextWindow"
+                                resolved={context}
+                                litellmEntry={match}
+                                rowSpan={rows.length}
+                                onCommit={(input) => void saveCells([input])}
+                              />
+                            </>
+                          ) : null}
+                          <td className="whitespace-nowrap px-2 py-1.5 text-[12px] text-muted">
+                            {tier ? (
+                              <span
+                                data-price-tier-label
+                                data-tip={tier.kind === 'time' ? tierTip(tier) : undefined}
+                              >
+                                {tierLabel(tier, context.value)}
+                              </span>
+                            ) : null}
+                            {tier && fromLitellm && match ? <LitellmTag entry={match} /> : null}
                           </td>
-                          <td />
-                          <td />
-                          <td />
                           {modelColumns.map((column) => (
-                            <td key={column.key} className={rateCellClass('py-1 text-[12px] text-muted')}>
-                              <RateValue label={column.label} value={longPrompt.rates[column.key]} muted />
-                            </td>
+                            <PriceCell
+                              key={column.key}
+                              model={entry.model}
+                              field={column.key}
+                              tier={tier}
+                              resolved={resolveRate(custom, entry, match, column.key, tier)}
+                              litellmEntry={match}
+                              onCommit={(input) => void saveCells([input])}
+                            />
                           ))}
                         </tr>
-                      ) : null}
+                      ))}
                     </Fragment>
                   )
                 })}
               </tbody>
             </table>
           </div>
-
-          {litellm && litellm.others.length > 0 ? (
-            <details
-              className="mt-2 rounded-lg border border-border bg-bg/30 px-2.5 py-2"
-              data-litellm-others
-            >
-              <summary className="cursor-pointer text-[12px] leading-4 text-text-soft">
-                只在 LiteLLM 里有的型号（{litellm.others.length}）
-              </summary>
-              <div className="mt-1 overflow-x-auto">
-                <table className="w-full min-w-[560px] border-collapse text-[12.5px]">
-                  <thead>
-                    <tr className="border-b border-border text-[12px] text-muted">
-                      <th className="px-2 py-1.5 text-left font-medium">型号</th>
-                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">输入</th>
-                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">输出</th>
-                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
-                      <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
-                      <th className="px-2 py-1.5 text-left font-medium">条目</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {litellm.others.map((entry) => {
-                      const bareName = entry.key.slice(entry.key.lastIndexOf('/') + 1)
-                      return (
-                        <tr key={entry.key} className="border-b border-border/60 last:border-0">
-                          <td className="px-2 py-1.5">
-                            <span
-                              className="block max-w-[240px] truncate font-mono text-[12.5px] text-text"
-                              data-tip={entry.key}
-                            >
-                              {bareName}
-                            </span>
-                          </td>
-                          <td className={rateCellClass('text-text-soft')}>{money(entry.input)}</td>
-                          <td className={rateCellClass('text-text-soft')}>{money(entry.output)}</td>
-                          <td className={rateCellClass('text-text-soft')}>{tokenText(entry.contextWindow)}</td>
-                          <td className={rateCellClass('text-text-soft')}>{tokenText(entry.maxOutputTokens)}</td>
-                          <td className="px-2 py-1.5">
-                            {entry.source ? (
-                              <a
-                                href={entry.source}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="block max-w-[220px] truncate font-mono text-[12px] text-text-tertiary underline decoration-border underline-offset-2 hover:text-text"
-                                data-tip={entry.key}
-                              >
-                                {entry.key}
-                              </a>
-                            ) : (
-                              <span className="block max-w-[220px] truncate font-mono text-[12px] text-muted" data-tip={entry.key}>
-                                {entry.key}
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          ) : null}
         </Card>
+      ) : null}
+
+      <Modal
+        open={clearOpen && !!vendor}
+        onClose={() => setClearOpen(false)}
+        ariaLabel="清空手填值"
+        title="清空手填值"
+        description={`将清空「${vendor?.label ?? ''}」这一页全部手填内容：数值格子的手填值、手动选的默认档、新增的档位、选的预设。官方与 LiteLLM 的值不受影响。`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setClearOpen(false)} disabled={clearing}>
+              取消
+            </Button>
+            <Button
+              variant="danger-ghost"
+              data-price-custom-clear-confirm
+              onClick={() => void clearCustom()}
+              disabled={clearing}
+            >
+              {clearing ? <Spinner size={12} /> : null}
+              清空手填值
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] leading-5 text-text-soft">清空后这些格子回到官方或 LiteLLM 的值；这一页之外的手填值不动。</p>
+      </Modal>
+
+      {host ? (
+        <EffortPresetManager
+          open={presetsOpen}
+          host={host}
+          presets={table?.presets ?? []}
+          onClose={() => setPresetsOpen(false)}
+          onPresets={(presets) => setTable((prev) => (prev ? { ...prev, presets } : prev))}
+          onAffected={(incoming) => setAffected((prev) => mergeAffected(prev, incoming))}
+        />
       ) : null}
 
       <Modal
@@ -759,21 +831,26 @@ export function ModelPricesSection() {
         onClose={() => setPreview(null)}
         ariaLabel="刷新预览"
         title="刷新预览（差异）"
-        description="确认后写入价格表；页面上没出现的型号保留原价。"
+        description="确认后写入价格表；页面上没出现的型号保留原价。手填过的格子不会被动，手填值与远端不同的逐处选择。"
         className="max-w-4xl"
         footer={
           <>
             <Button variant="ghost" onClick={() => setPreview(null)}>
               取消
             </Button>
-            <Button variant="primary" onClick={() => void applyPreview()} disabled={applying}>
+            <Button
+              variant="primary"
+              data-price-apply
+              onClick={() => void applyPreview()}
+              disabled={applying || unresolvedConflicts > 0}
+            >
               {applying ? <Spinner size={12} /> : null}
               写入价格
             </Button>
           </>
         }
       >
-        {preview ? (
+        {preview && table ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[12px] text-muted">
               <span className="min-w-0 break-all">来自 {preview.source}</span>
@@ -799,6 +876,19 @@ export function ModelPricesSection() {
                 ) : null}
               </div>
             ) : null}
+            {preview.conflicts.length > 0 ? (
+              <PriceConflicts
+                conflicts={preview.conflicts}
+                preview={preview}
+                custom={table.custom}
+                presets={table.presets}
+                choices={choices}
+                onChoose={(key, choice) => setChoices((prev) => ({ ...prev, [key]: choice }))}
+              />
+            ) : null}
+            {unresolvedConflicts > 0 ? (
+              <p className="text-[12px] leading-4 text-warning">还有 {unresolvedConflicts} 处冲突没有选择，选完才能写入。</p>
+            ) : null}
             {preview.changes.length > 0 ? (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] border-collapse text-[12.5px]">
@@ -809,6 +899,7 @@ export function ModelPricesSection() {
                     <th className="px-2 py-1.5 text-left font-medium">思考档位</th>
                     <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">最大输出</th>
                     <th className="whitespace-nowrap px-2 py-1.5 text-right font-medium">上下文长度</th>
+                    <th className="whitespace-nowrap px-2 py-1.5 text-left font-medium">档位</th>
                     {previewColumns.map((column) => (
                       <th key={column.key} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
                         {column.label}
@@ -820,89 +911,90 @@ export function ModelPricesSection() {
                   {preview.changes.map((change) => {
                     const after = change.after
                     const before = change.before
-                    const longThreshold = after?.longPrompt?.threshold ?? before?.longPrompt?.threshold
                     const normal = change.status === 'added'
+                    const rows = previewRows(change)
                     return (
                       <Fragment key={change.model}>
-                        <tr className="border-b border-border/60 last:border-0">
-                          <td className="px-2 py-1.5">
-                            <span
-                              className="block max-w-[280px] truncate font-mono text-[12.5px] text-text"
-                              data-tip={change.model}
-                            >
-                              {change.model}
-                            </span>
-                          </td>
-                          <td
-                            className={cn(
-                              'whitespace-nowrap px-2 py-1.5 text-[12px]',
-                              change.status === 'added'
-                                ? 'text-success'
-                                : change.status === 'removed'
-                                  ? 'text-danger'
-                                  : 'text-warning',
-                            )}
-                          >
-                            {changeLabel(change)}
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <EffortsDiff
-                              before={before?.efforts}
-                              after={after?.efforts}
-                              changed={normal || change.fields.includes('efforts')}
-                              normal={normal}
-                            />
-                          </td>
-                          <td className={rateCellClass()}>
-                            <ValueDiff
-                              before={before?.maxOutputTokens}
-                              after={after?.maxOutputTokens}
-                              changed={normal || change.fields.includes('maxOutputTokens')}
-                              normal={normal}
-                              format={tokenText}
-                            />
-                          </td>
-                          <td className={rateCellClass()}>
-                            <ValueDiff
-                              before={before?.contextWindow}
-                              after={after?.contextWindow}
-                              changed={normal || change.fields.includes('contextWindow')}
-                              normal={normal}
-                              format={tokenText}
-                            />
-                          </td>
-                          {previewColumns.map((column) => (
-                            <td key={column.key} className={rateCellClass()}>
-                              <ValueDiff
-                                before={before?.[column.key]}
-                                after={after?.[column.key]}
-                                changed={normal || change.fields.includes(column.key)}
-                                normal={normal}
-                              />
+                        {rows.map((row, index) => (
+                          <tr key={row.key} className="border-b border-border/60 last:border-0">
+                            {index === 0 ? (
+                              <>
+                                <td rowSpan={rows.length} className="px-2 py-1.5 align-top">
+                                  <span
+                                    className="block max-w-[280px] truncate font-mono text-[12.5px] text-text"
+                                    data-tip={change.model}
+                                  >
+                                    {change.model}
+                                  </span>
+                                </td>
+                                <td
+                                  rowSpan={rows.length}
+                                  className={cn(
+                                    'whitespace-nowrap px-2 py-1.5 align-top text-[12px]',
+                                    change.status === 'added'
+                                      ? 'text-success'
+                                      : change.status === 'removed'
+                                        ? 'text-danger'
+                                        : 'text-warning',
+                                  )}
+                                >
+                                  {changeLabel(change)}
+                                </td>
+                                <td rowSpan={rows.length} className="px-2 py-1.5 align-top">
+                                  <EffortsDiff
+                                    before={before?.efforts}
+                                    after={after?.efforts}
+                                    changed={normal || change.fields.includes('efforts')}
+                                    normal={normal}
+                                  />
+                                </td>
+                                <td rowSpan={rows.length} className={rateCellClass('align-top')}>
+                                  <ValueDiff
+                                    before={before?.maxOutputTokens}
+                                    after={after?.maxOutputTokens}
+                                    changed={
+                                      normal ||
+                                      change.fields.includes('maxOutputTokens') ||
+                                      before?.maxOutputTokens !== after?.maxOutputTokens
+                                    }
+                                    normal={normal}
+                                    format={tokenText}
+                                  />
+                                </td>
+                                <td rowSpan={rows.length} className={rateCellClass('align-top')}>
+                                  <ValueDiff
+                                    before={before?.contextWindow}
+                                    after={after?.contextWindow}
+                                    changed={
+                                      normal ||
+                                      change.fields.includes('contextWindow') ||
+                                      before?.contextWindow !== after?.contextWindow
+                                    }
+                                    normal={normal}
+                                    format={tokenText}
+                                  />
+                                </td>
+                              </>
+                            ) : null}
+                            <td className="whitespace-nowrap px-2 py-1.5 text-[12px] text-muted">
+                              {row.label ? <span data-tip={row.tip}>{row.label}</span> : null}
                             </td>
-                          ))}
-                        </tr>
-                        {longThreshold !== undefined ? (
-                          <tr className="border-b border-border/60 bg-bg/30 last:border-0">
-                            <td className="py-1 pl-5 pr-2 text-[12px] text-muted">
-                              &gt; {Math.round(longThreshold / 1000)}K 提示
-                            </td>
-                            <td />
-                            <td />
-                            <td />
-                            <td />
                             {previewColumns.map((column) => (
-                              <td key={column.key} className={rateCellClass('py-1 text-[12px]')}>
+                              <td key={column.key} className={rateCellClass()}>
                                 <ValueDiff
-                                  before={before?.longPrompt?.rates[column.key]}
-                                  after={after?.longPrompt?.rates[column.key]}
-                                  changed={normal || change.fields.includes('longPrompt')}
+                                  before={row.before?.[column.key]}
+                                  after={row.after?.[column.key]}
+                                  changed={
+                                    normal ||
+                                    row.tierChanged ||
+                                    row.before?.[column.key] !== row.after?.[column.key]
+                                  }
                                   normal={normal}
                                 />
                               </td>
                             ))}
                           </tr>
-                        ) : null}
+                        ))}
                       </Fragment>
                     )
                   })}

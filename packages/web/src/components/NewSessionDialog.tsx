@@ -25,7 +25,7 @@ import type {
   DelegationStrategy,
   FsEntry,
   PermissionMode,
-  ReasoningEffort,
+  ModelEffortLevel,
   RoutePreference,
 } from '@tandem/protocol'
 import { api } from '../lib/api'
@@ -92,8 +92,8 @@ export function NewSessionView() {
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('default')
   // effort 是本次显示与发送的档位（模型不支持时已降档）；effortPick 是用户主动选的档位，只它写入记忆。
   // 都没选过时为 undefined：按模型官方默认，不擅自发送。
-  const [effortPick, setEffortPick] = useState<ReasoningEffort | undefined>(loadLastEffort)
-  const [effort, setEffort] = useState<ReasoningEffort | undefined>(effortPick)
+  const [effortPick, setEffortPick] = useState<ModelEffortLevel | undefined>(loadLastEffort)
+  const [effort, setEffort] = useState<ModelEffortLevel | undefined>(effortPick)
   const [delegation, setDelegation] = useState<DelegationStrategy>('less')
   /** 上下文窗口：只存用户显式选择；undefined 时按分组/型号默认。 */
   const [longContext, setLongContext] = useState<boolean | undefined>(undefined)

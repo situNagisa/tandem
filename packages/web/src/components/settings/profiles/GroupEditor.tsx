@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ModelCapabilities, ProviderKind } from '@tandem/protocol'
+import type { ProviderKind } from '@tandem/protocol'
 import {
   ArrowDown,
   ArrowUp,
@@ -16,18 +16,15 @@ import { Spinner } from '../../ui/Spinner'
 import { SettingRow } from '../../ui/SettingRow'
 import { api } from '../../../lib/api'
 import { cn } from '../../../lib/cn'
-import { formatTokens } from '../../../lib/format'
 import { nodeContains } from '../../../lib/overlay'
 import { selectLatestModels } from '../../../lib/modelSelection'
 import type { HostConfig } from '../../../lib/types'
 import { Button, IconButton } from '../../ui/Button'
 import { MenuSelect } from '../../ui/Menu'
 import { ModelMapList, type ModelMapRow } from './ModelMapList'
-import { PriceOverrides } from './PriceOverrides'
 import {
   GROUP_KIND_LABELS,
   type GroupDraft,
-  type PriceMap,
   groupBaseUrlPlaceholder,
   inferGroupBaseUrl,
   inputCls,
@@ -115,14 +112,6 @@ export function GroupEditor({
   const [error, setError] = useState<string | null>(null)
   const [fallbackIds, setFallbackIds] = useState<string[]>(existing?.fallbackGroupIds ?? [])
   const [multiplier, setMultiplier] = useState(String(existing?.multiplier ?? 1))
-  const [price, setPrice] = useState<PriceMap>(existing?.price ?? {})
-  /** 分组的模型能力覆盖：单次输出上限（MODEL-18）与上下文长度（MODEL-24）。 */
-  const [caps, setCaps] = useState<Record<string, ModelCapabilities>>(existing?.modelCapabilities ?? {})
-  /** 已选模型继承的输出上限与上下文长度，用作输入框占位符；表里没有的模型不在其中。 */
-  const [inheritedLimits, setInheritedLimits] = useState<Record<string, number>>({})
-  const [officialContexts, setOfficialContexts] = useState<Record<string, number>>({})
-  /** 占位符要显示的就是生效的值：能力接口返回之前不渲染这两列，避免先闪一个「未知」（MODEL-19）。 */
-  const [limitsSettled, setLimitsSettled] = useState(false)
   const [longContext, setLongContext] = useState<'auto' | '200k'>(
     longContextOf(existing),
   )
@@ -148,22 +137,7 @@ export function GroupEditor({
     if (same(multiplier, String(prev?.multiplier ?? 1))) {
       setMultiplier(String(existing.multiplier ?? 1))
     }
-    if (same(price, prev?.price ?? {})) setPrice(structuredClone(existing.price ?? {}))
     if (same(longContext, longContextOf(prev))) setLongContext(longContextOf(existing))
-    setCaps((current) => {
-      const next = structuredClone(existing.modelCapabilities ?? {})
-      const models = new Set([
-        ...Object.keys(current),
-        ...Object.keys(prev?.modelCapabilities ?? {}),
-      ])
-      for (const model of models) {
-        if (same(current[model], prev?.modelCapabilities?.[model])) continue
-        const item = current[model]
-        if (item) next[model] = item
-        else delete next[model]
-      }
-      return next
-    })
     // 只在服务端草稿内容变化时合并，避免用户正在输入时被其它重渲染覆盖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftSignature])
@@ -219,60 +193,6 @@ export function GroupEditor({
   const defaultName = selectedNames.includes(defaultModel)
     ? defaultModel
     : (selectedNames[0] ?? '')
-
-  // 已选模型继承的输出上限与上下文长度（留空时显示为占位符）；只在模型集合或分组变化时重拉。
-  // 输出上限是不含分组设置时生效的值：官方模型表的值，或官方没有公布时的全局默认值（MODEL-19）。
-  const selectedSignature = selectedNames.join('\u0000')
-  useEffect(() => {
-    if (!profileId || !selectedSignature) {
-      setInheritedLimits({})
-      setOfficialContexts({})
-      setLimitsSettled(true)
-      return
-    }
-    let cancelled = false
-    setLimitsSettled(false)
-    void Promise.all(
-      selectedSignature.split('\u0000').map(async (name) => {
-        try {
-          const info = await api.modelCapabilities(host, profileId, existing?.id, name)
-          return [name, info] as const
-        } catch {
-          return null
-        }
-      }),
-    ).then((rows) => {
-      if (cancelled) return
-      const limits: Record<string, number> = {}
-      const contexts: Record<string, number> = {}
-      for (const row of rows) {
-        if (!row) continue
-        const [name, info] = row
-        if (info.inheritedMaxOutputTokens !== undefined) limits[name] = info.inheritedMaxOutputTokens
-        if (info.inheritedContextWindow !== undefined) contexts[name] = info.inheritedContextWindow
-      }
-      setInheritedLimits(limits)
-      setOfficialContexts(contexts)
-      setLimitsSettled(true)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [host, profileId, existing?.id, selectedSignature])
-
-  /** 写入/清除某个模型的输出上限或上下文长度；留空 = 不覆盖。 */
-  const setCapabilityNumber = (model: string, field: 'maxOutputTokens' | 'contextWindow', raw: string) => {
-    const n = raw.trim() === '' ? undefined : Number(raw)
-    setCaps((prev) => {
-      const next = { ...prev }
-      const item = { ...(next[model] ?? {}) }
-      if (n !== undefined && Number.isInteger(n) && n > 0) item[field] = n
-      else delete item[field]
-      if (Object.keys(item).length) next[model] = item
-      else delete next[model]
-      return next
-    })
-  }
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -405,8 +325,6 @@ export function GroupEditor({
       models: selectedNames,
       defaultModel: defaultName,
       ...(Number.isFinite(Number(multiplier)) ? { multiplier: Number(multiplier) } : {}),
-      ...(Object.keys(price).length ? { price } : {}),
-      ...(Object.keys(caps).length ? { modelCapabilities: caps } : {}),
       modelMap,
       ...(longContext === 'auto' ? {} : { longContext: false }),
       ...(fallbackIds.length
@@ -562,64 +480,12 @@ export function GroupEditor({
             size="sm"
             options={[
               { value: 'auto', label: '跟随模型' },
-              { value: '200k', label: '只用 200K' },
+              { value: '200k', label: '200K' },
             ]}
             wrapperClassName="w-28"
           />
         </SettingRow>
       </div>
-
-      <div data-setting-id="profiles.prices">
-        <PriceOverrides models={selectedNames} price={price} onChange={setPrice} />
-      </div>
-
-      {selectedNames.length > 0 && limitsSettled && (
-        <div className="mt-3 rounded-lg border border-border bg-bg/40 px-2.5 py-2">
-          <div className="flex items-center gap-1.5">
-            <span className="min-w-0 flex-1 text-[13px] font-medium text-text-soft">模型</span>
-            <span className="w-20 text-right text-[13px] font-medium text-text-soft">输出上限</span>
-            <span className="w-20 text-right text-[13px] font-medium text-text-soft">上下文长度</span>
-          </div>
-          <div className="mt-1.5 space-y-1">
-            {selectedNames.map((model) => {
-              const value = caps[model]?.maxOutputTokens
-              const inherited = inheritedLimits[model]
-              const context = caps[model]?.contextWindow
-              const officialContext = officialContexts[model]
-              return (
-                <div key={model} className="flex items-center gap-1.5">
-                  <span
-                    className="min-w-0 flex-1 truncate font-mono text-[13px] text-text-soft"
-                    data-tip={model}
-                  >
-                    {model}
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={value ?? ''}
-                    onChange={(e) => setCapabilityNumber(model, 'maxOutputTokens', e.target.value)}
-                    aria-label={`${model} 的输出上限`}
-                    placeholder={inherited !== undefined ? formatTokens(inherited) : '未知'}
-                    className="h-6 w-20 rounded border border-border bg-surface px-1 text-right font-mono text-[13px] outline-none focus:border-border-strong"
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={context ?? ''}
-                    onChange={(e) => setCapabilityNumber(model, 'contextWindow', e.target.value)}
-                    aria-label={`${model} 的上下文长度`}
-                    placeholder={officialContext !== undefined ? formatTokens(officialContext) : '未知'}
-                    className="h-6 w-20 rounded border border-border bg-surface px-1 text-right font-mono text-[13px] outline-none focus:border-border-strong"
-                  />
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
 
       <div className="mt-2">
         <SettingRow label="备用分组（额度将尽时按顺序交接）" stacked wide>

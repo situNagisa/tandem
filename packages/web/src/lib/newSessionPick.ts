@@ -1,5 +1,5 @@
-import type { Profile, ReasoningEffort } from '@tandem/protocol'
-import { EFFORTS } from './effort'
+import type { ModelEffortLevel, Profile } from '@tandem/protocol'
+import { EFFORT_LEVEL_NAME } from './effort'
 import { profileModelGroups } from './profileModels'
 import { readJson, writeJson } from './storage'
 
@@ -8,7 +8,7 @@ export interface NewSessionPick {
   profileId?: string
   groupId?: string
   model?: string
-  effort?: ReasoningEffort
+  effort?: ModelEffortLevel
 }
 
 const KEY = 'tandem.newSessionPick.v1'
@@ -27,7 +27,9 @@ export function loadNewSessionPick(hostId: string): NewSessionPick | undefined {
     ...(typeof entry.profileId === 'string' ? { profileId: entry.profileId } : {}),
     ...(typeof entry.groupId === 'string' ? { groupId: entry.groupId } : {}),
     ...(typeof entry.model === 'string' ? { model: entry.model } : {}),
-    ...(EFFORTS.includes(entry.effort as ReasoningEffort) ? { effort: entry.effort } : {}),
+    ...(typeof entry.effort === 'string' && EFFORT_LEVEL_NAME.test(entry.effort)
+      ? { effort: entry.effort }
+      : {}),
   }
 }
 

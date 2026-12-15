@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import type { ReasoningEffort, RoutePreference } from '@tandem/protocol'
+import type { ModelEffortLevel, RoutePreference } from '@tandem/protocol'
 import { cachedRouteBias, loadRouteBias, subscribeRouteBias } from '../../lib/routeBias'
 import { useAppStore } from '../../store/useAppStore'
 import { useUiStore } from '../../store/useUiStore'
@@ -36,7 +36,7 @@ interface Options {
   permissionModeProp: import('@tandem/protocol').PermissionMode | undefined
   routeBiasProp: RoutePreference | undefined
   delegationProp: import('@tandem/protocol').DelegationStrategy | undefined
-  effortProp: ReasoningEffort | undefined
+  effortProp: ModelEffortLevel | undefined
   longContextProp: boolean | undefined
   hostIdProp: string | undefined
   cwdProp: string | undefined
@@ -139,10 +139,7 @@ export function useComposerStore({
   const currentGroupId = sessionless ? groupIdProp : summary?.groupId
   const contextUsed = summary?.context?.usedTokens ?? 0
   const contextWindow = summary?.context?.contextWindow
-  const [localEffort, setLocalEffort] = useState<ReasoningEffort | undefined>(loadLastEffort)
-  const currentProfile = uiProfiles.find((p) => p.id === currentProfileId)
-  const currentGroup = currentProfile?.groups?.find((g) => g.id === currentGroupId)
-  const currentKind = currentGroup?.kind ?? currentProfile?.kind
+  const [localEffort, setLocalEffort] = useState<ModelEffortLevel | undefined>(loadLastEffort)
   // 会话未显式选过时为 undefined：按模型官方默认，不擅自发送档位。
   const effort = sessionless ? (effortProp ?? localEffort) : summary?.effort
   const longContext = sessionless ? longContextProp : summary?.longContext
@@ -195,7 +192,6 @@ export function useComposerStore({
     contextWindow,
     localEffort,
     setLocalEffort,
-    currentKind,
     effort,
     longContext,
     draftKey,

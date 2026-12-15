@@ -1,24 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type {
   DelegationStrategy,
   LongContextChoice,
+  ModelEffortLevel,
   ModelPriceInfo,
   PermissionMode,
   Profile,
-  ReasoningEffort,
-  ProviderKind,
   RoutePreference,
   SessionSummary,
 } from '@tandem/protocol'
 import { api } from '../../lib/api'
 import { useAppStore } from '../../store/useAppStore'
-import { nearestEffort, offlineEffortsFor, rememberEffort } from '../../lib/effort'
+import { nearestEffort, rememberEffort } from '../../lib/effort'
+import type { ModelLimitView, ModelValueSource } from '../../lib/modelPrices'
 import { prettyModel } from '../../lib/modelName'
 import { profileModelGroups } from '../../lib/profileModels'
 import { formatCost } from '../../lib/format'
 import { MODES } from './ComposerMenus'
 
-import type { HostConfig, ModelOutputLimit, SessionTarget } from '../../lib/types'
+import type { HostConfig, SessionTarget } from '../../lib/types'
 
 type StoreState = ReturnType<typeof useAppStore.getState>
 
@@ -28,7 +28,7 @@ interface Options {
   onModelChange?: (profileId: string, groupId: string | undefined, model: string) => void
   onRouteBiasChange?: (bias: RoutePreference) => void
   onDelegationChange?: (strategy: DelegationStrategy) => void
-  onEffortChange?: (effort: ReasoningEffort, remember?: boolean) => void
+  onEffortChange?: (effort: ModelEffortLevel, remember?: boolean) => void
   summary: SessionSummary | null
   activeHostId: string | null
   scopeTarget: SessionTarget | undefined
@@ -39,13 +39,12 @@ interface Options {
   currentProfileId: string
   currentGroupId: string | undefined
   currentModel: string
-  currentKind: ProviderKind | undefined
   mode: PermissionMode
   contextUsed: number
   autoRoute: boolean
-  localEffort: ReasoningEffort | undefined
-  setLocalEffort: (effort: ReasoningEffort) => void
-  effort: ReasoningEffort | undefined
+  localEffort: ModelEffortLevel | undefined
+  setLocalEffort: (effort: ModelEffortLevel) => void
+  effort: ModelEffortLevel | undefined
   setModelMenuOpen: (open: boolean) => void
   setPendingSwitch: (
     value: { profileId: string; groupId?: string; model: string; tokens: number } | null,
@@ -72,7 +71,6 @@ export function useComposerModelControls({
   currentProfileId,
   currentGroupId,
   currentModel,
-  currentKind,
   mode,
   contextUsed,
   autoRoute,
@@ -85,25 +83,20 @@ export function useComposerModelControls({
   setModel,
   updateSession,
 }: Options) {
-  const [modelEfforts, setModelEfforts] = useState<ReasoningEffort[] | undefined>(undefined)
+  const [modelEfforts, setModelEfforts] = useState<ModelEffortLevel[] | undefined>(undefined)
   const [modelEffortsKey, setModelEffortsKey] = useState<string | undefined>(undefined)
   const [modelEffortLabels, setModelEffortLabels] = useState<
-    Partial<Record<ReasoningEffort, string>> | undefined
+    Partial<Record<ModelEffortLevel, string>> | undefined
   >(undefined)
   const [modelContextWindow, setModelContextWindow] = useState<number | undefined>(undefined)
-  const [modelContextWindowSource, setModelContextWindowSource] = useState<'group' | 'official' | 'litellm' | undefined>(undefined)
-  const [modelDefaultEffort, setModelDefaultEffort] = useState<ReasoningEffort | undefined>(undefined)
+  const [modelContextWindowSource, setModelContextWindowSource] = useState<ModelValueSource | undefined>(undefined)
+  const [modelDefaultEffort, setModelDefaultEffort] = useState<ModelEffortLevel | undefined>(undefined)
   const [modelEffortNote, setModelEffortNote] = useState<string | undefined>(undefined)
   const [modelLongContext, setModelLongContext] = useState<LongContextChoice | undefined>(undefined)
-  const [modelOutputLimit, setModelOutputLimit] = useState<ModelOutputLimit | undefined>(undefined)
-  const supportedEfforts = modelEfforts ?? offlineEffortsFor(currentKind)
+  const [modelOutputLimit, setModelOutputLimit] = useState<ModelLimitView | undefined>(undefined)
+  // 能力还没返回、或三处都没有给出档位时不显示思考强度（MODEL-27）。
+  const supportedEfforts = modelEfforts ?? []
   const capabilitiesKey = `${currentProfileId}:${currentGroupId ?? ''}:${currentModel}`
-  // 分组/账号能力覆盖变化时重拉能力：保存分组后模型菜单与会话信息立刻显示新的输出上限（MODEL-19）。
-  const overrideSignature = useMemo(() => {
-    const profile = profiles.find((item) => item.id === currentProfileId)
-    const group = profile?.groups?.find((item) => item.id === currentGroupId)
-    return JSON.stringify([group?.modelCapabilities ?? profile?.modelCapabilities ?? null])
-  }, [profiles, currentProfileId, currentGroupId])
 
   const [priceCache, setPriceCache] = useState<
     Record<string, Record<string, ModelPriceInfo> | 'loading'>
@@ -143,12 +136,12 @@ export function useComposerModelControls({
         )
       })
       .catch(() => {
-        /* 能力未知时保留离线兜底档位 */
+        /* 能力未知时不显示思考强度 */
       })
     return () => {
       cancelled = true
     }
-  }, [effectiveHostId, currentProfileId, currentGroupId, currentModel, autoRoute, overrideSignature])
+  }, [effectiveHostId, currentProfileId, currentGroupId, currentModel, autoRoute])
 
   const changeMode = (next: PermissionMode) => {
     if (sessionless) onPermissionModeChange?.(next)
@@ -261,7 +254,7 @@ export function useComposerModelControls({
     }
   }
 
-  const changeEffort = (next: ReasoningEffort, remember = true) => {
+  const changeEffort = (next: ModelEffortLevel, remember = true) => {
     if (remember) rememberEffort(next)
     setLocalEffort(next)
     if (sessionless) {
