@@ -5,7 +5,7 @@ import type { LitellmTable } from '@tandem/protocol';
 /** 安装包自带的一份：工作站没有本地副本时用它（MODEL-36）。 */
 export const LITELLM_SNAPSHOT: LitellmTable = {
   "url": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-  "fetchedAt": "2026-12-14T11:13:48.252Z",
+  "fetchedAt": "2026-12-15T05:53:05.091Z",
   "entries": [
     {
       "key": "claude-haiku-4-5-20251001",
@@ -256,9 +256,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 0.4,
       "cacheRead": 0.01,
       "cacheWrite5m": 0.0625,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -283,16 +280,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.3125
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen-flash-2025-07-28",
       "provider": "dashscope",
       "input": 0.05,
       "output": 0.4,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -313,7 +310,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 2
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen3.7-flash",
@@ -322,9 +322,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 0.13,
       "cacheRead": 0.006,
       "cacheWrite5m": 0.0375,
-      "contextWindow": 991808,
-      "maxOutputTokens": 131072,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -349,7 +346,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.125
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 131072,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.7-flash-2026-07-15",
@@ -358,9 +358,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 0.13,
       "cacheRead": 0.006,
       "cacheWrite5m": 0.0375,
-      "contextWindow": 991808,
-      "maxOutputTokens": 131072,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -385,7 +382,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.125
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 131072,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.6-flash",
@@ -394,9 +394,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.5,
       "cacheRead": 0.025,
       "cacheWrite5m": 0.3125,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -421,16 +418,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 1.25
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.6-flash-2026-04-16",
       "provider": "dashscope",
       "input": 0.25,
       "output": 1.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -451,7 +448,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 4
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.5-flash",
@@ -490,9 +490,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.2,
       "cacheRead": 0.08,
       "cacheWrite5m": 0.5,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -517,16 +514,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 1.5
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen-plus-2025-12-01",
       "provider": "dashscope",
       "input": 0.4,
       "output": 1.2,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -547,7 +544,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3.6
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen-plus-2025-01-25",
@@ -581,9 +581,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "provider": "dashscope",
       "input": 0.4,
       "output": 1.2,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -604,16 +601,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3.6
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen-plus-2025-09-11",
       "provider": "dashscope",
       "input": 0.4,
       "output": 1.2,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -634,16 +631,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3.6
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen-plus-latest",
       "provider": "dashscope",
       "input": 0.4,
       "output": 1.2,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -664,7 +661,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3.6
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen-turbo",
@@ -716,9 +716,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.5,
       "cacheRead": 0.06,
       "cacheWrite5m": 0.375,
-      "contextWindow": 997952,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -743,16 +740,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.625
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3-coder-flash-2025-07-28",
       "provider": "dashscope",
       "input": 0.3,
       "output": 1.5,
-      "contextWindow": 997952,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -773,7 +770,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 2.5
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen3-coder-plus",
@@ -781,9 +781,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "input": 1,
       "output": 5,
       "cacheRead": 0.1,
-      "contextWindow": 997952,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -806,16 +803,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheRead": 0.18
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen3-coder-plus-2025-07-22",
       "provider": "dashscope",
       "input": 1,
       "output": 5,
-      "contextWindow": 997952,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -836,16 +833,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 9
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen3-max-preview",
       "provider": "dashscope",
       "input": 1.2,
       "output": 6,
-      "contextWindow": 258048,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -866,16 +863,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 12
           }
         }
-      ]
+      ],
+      "contextWindow": 258048,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen3-max",
       "provider": "dashscope",
       "input": 1.2,
       "output": 6,
-      "contextWindow": 258048,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -896,16 +893,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 12
           }
         }
-      ]
+      ],
+      "contextWindow": 258048,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen3-max-2026-01-23",
       "provider": "dashscope",
       "input": 1.2,
       "output": 6,
-      "contextWindow": 258048,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -926,7 +923,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 12
           }
         }
-      ]
+      ],
+      "contextWindow": 258048,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/models"
     },
     {
       "key": "dashscope/qwen3-next-80b-a3b-instruct",
@@ -989,9 +989,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.6,
       "cacheRead": 0.04,
       "cacheWrite5m": 0.25,
-      "contextWindow": 260096,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1016,7 +1013,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.375
           }
         }
-      ]
+      ],
+      "contextWindow": 260096,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.5-plus",
@@ -1025,9 +1025,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 2.4,
       "cacheRead": 0.04,
       "cacheWrite5m": 0.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1052,7 +1049,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.625
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.5-plus-2026-04-20",
@@ -1061,9 +1061,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 2.4,
       "cacheRead": 0.04,
       "cacheWrite5m": 0.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1088,16 +1085,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.625
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.5-plus-2026-02-15",
       "provider": "dashscope",
       "input": 0.4,
       "output": 2.4,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1118,7 +1115,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.7-max",
@@ -1160,9 +1160,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.6,
       "cacheRead": 0.08,
       "cacheWrite5m": 0.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 131072,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1187,7 +1184,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 1.5
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 131072,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.7-plus-2026-05-26",
@@ -1196,9 +1196,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.6,
       "cacheRead": 0.08,
       "cacheWrite5m": 0.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 131072,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1223,7 +1220,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 1.5
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 131072,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.6-plus",
@@ -1232,9 +1232,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 3,
       "cacheRead": 0.05,
       "cacheWrite5m": 0.625,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1259,16 +1256,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 2.5
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.6-plus-2026-04-02",
       "provider": "dashscope",
       "input": 0.5,
       "output": 3,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1289,7 +1286,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 6
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "dashscope/qwen3.8-max",
@@ -1358,9 +1358,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 0.4,
       "cacheRead": 0.01,
       "cacheWrite5m": 0.0625,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1385,16 +1382,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.3125
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen-flash-2025-07-28",
       "provider": "qwencloud",
       "input": 0.05,
       "output": 0.4,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1415,7 +1412,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 2
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen3.7-flash",
@@ -1424,9 +1424,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 0.13,
       "cacheRead": 0.006,
       "cacheWrite5m": 0.0375,
-      "contextWindow": 991808,
-      "maxOutputTokens": 131072,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1451,7 +1448,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.125
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 131072,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.7-flash-2026-07-15",
@@ -1460,9 +1460,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 0.13,
       "cacheRead": 0.006,
       "cacheWrite5m": 0.0375,
-      "contextWindow": 991808,
-      "maxOutputTokens": 131072,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1487,7 +1484,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.125
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 131072,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.6-flash",
@@ -1496,9 +1496,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.5,
       "cacheRead": 0.025,
       "cacheWrite5m": 0.3125,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1523,16 +1520,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 1.25
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.6-flash-2026-04-16",
       "provider": "qwencloud",
       "input": 0.25,
       "output": 1.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1553,7 +1550,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 4
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.5-flash",
@@ -1592,9 +1592,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.2,
       "cacheRead": 0.08,
       "cacheWrite5m": 0.5,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1619,16 +1616,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 1.5
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen-plus-2025-12-01",
       "provider": "qwencloud",
       "input": 0.4,
       "output": 1.2,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1649,7 +1646,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3.6
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen-plus-2025-01-25",
@@ -1683,9 +1683,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "provider": "qwencloud",
       "input": 0.4,
       "output": 1.2,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1706,16 +1703,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3.6
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen-plus-2025-09-11",
       "provider": "qwencloud",
       "input": 0.4,
       "output": 1.2,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1736,16 +1733,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3.6
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen-plus-latest",
       "provider": "qwencloud",
       "input": 0.4,
       "output": 1.2,
-      "contextWindow": 997952,
-      "maxOutputTokens": 32768,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1766,7 +1763,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3.6
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 32768,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen-turbo",
@@ -1818,9 +1818,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.5,
       "cacheRead": 0.06,
       "cacheWrite5m": 0.375,
-      "contextWindow": 997952,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -1845,16 +1842,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.625
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3-coder-flash-2025-07-28",
       "provider": "qwencloud",
       "input": 0.3,
       "output": 1.5,
-      "contextWindow": 997952,
-      "maxOutputTokens": 65536,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1875,7 +1872,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 2.5
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 65536,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen3-coder-plus",
@@ -1883,9 +1883,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "input": 1,
       "output": 5,
       "cacheRead": 0.1,
-      "contextWindow": 997952,
-      "maxOutputTokens": 65536,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1908,16 +1905,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheRead": 0.18
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 65536,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen3-coder-plus-2025-07-22",
       "provider": "qwencloud",
       "input": 1,
       "output": 5,
-      "contextWindow": 997952,
-      "maxOutputTokens": 65536,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1938,16 +1935,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 9
           }
         }
-      ]
+      ],
+      "contextWindow": 997952,
+      "maxOutputTokens": 65536,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen3-max-preview",
       "provider": "qwencloud",
       "input": 1.2,
       "output": 6,
-      "contextWindow": 258048,
-      "maxOutputTokens": 65536,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1968,16 +1965,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 12
           }
         }
-      ]
+      ],
+      "contextWindow": 258048,
+      "maxOutputTokens": 65536,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen3-max",
       "provider": "qwencloud",
       "input": 1.2,
       "output": 6,
-      "contextWindow": 258048,
-      "maxOutputTokens": 65536,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -1998,16 +1995,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 12
           }
         }
-      ]
+      ],
+      "contextWindow": 258048,
+      "maxOutputTokens": 65536,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen3-max-2026-01-23",
       "provider": "qwencloud",
       "input": 1.2,
       "output": 6,
-      "contextWindow": 258048,
-      "maxOutputTokens": 65536,
-      "source": "https://www.qwencloud.com/models",
       "tiers": [
         {
           "kind": "prompt",
@@ -2028,7 +2025,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 12
           }
         }
-      ]
+      ],
+      "contextWindow": 258048,
+      "maxOutputTokens": 65536,
+      "source": "https://www.qwencloud.com/models"
     },
     {
       "key": "qwencloud/qwen3-next-80b-a3b-instruct",
@@ -2091,9 +2091,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.6,
       "cacheRead": 0.04,
       "cacheWrite5m": 0.25,
-      "contextWindow": 260096,
-      "maxOutputTokens": 32768,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -2118,7 +2115,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.375
           }
         }
-      ]
+      ],
+      "contextWindow": 260096,
+      "maxOutputTokens": 32768,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.5-plus",
@@ -2127,9 +2127,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 2.4,
       "cacheRead": 0.04,
       "cacheWrite5m": 0.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -2154,7 +2151,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.625
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.5-plus-2026-04-20",
@@ -2163,9 +2163,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 2.4,
       "cacheRead": 0.04,
       "cacheWrite5m": 0.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -2190,16 +2187,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 0.625
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.5-plus-2026-02-15",
       "provider": "qwencloud",
       "input": 0.4,
       "output": 2.4,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -2220,7 +2217,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 3
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.7-max",
@@ -2262,9 +2262,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.6,
       "cacheRead": 0.08,
       "cacheWrite5m": 0.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 131072,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -2289,7 +2286,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 1.5
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 131072,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.7-plus-2026-05-26",
@@ -2298,9 +2298,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 1.6,
       "cacheRead": 0.08,
       "cacheWrite5m": 0.5,
-      "contextWindow": 991808,
-      "maxOutputTokens": 131072,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -2325,7 +2322,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 1.5
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 131072,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.6-plus",
@@ -2334,9 +2334,6 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "output": 3,
       "cacheRead": 0.05,
       "cacheWrite5m": 0.625,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -2361,16 +2358,16 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "cacheWrite5m": 2.5
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.6-plus-2026-04-02",
       "provider": "qwencloud",
       "input": 0.5,
       "output": 3,
-      "contextWindow": 991808,
-      "maxOutputTokens": 65536,
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
       "tiers": [
         {
           "kind": "prompt",
@@ -2391,7 +2388,10 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
             "output": 6
           }
         }
-      ]
+      ],
+      "contextWindow": 991808,
+      "maxOutputTokens": 65536,
+      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     },
     {
       "key": "qwencloud/qwen3.8-max",
@@ -4475,4 +4475,4 @@ export const LITELLM_SNAPSHOT: LitellmTable = {
       "source": "https://ai.google.dev/gemini-api/docs/pricing"
     }
   ]
-}
+};

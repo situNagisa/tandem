@@ -35,7 +35,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-12-01",
+    "updatedAt": "2026-12-15",
     "models": [
       {
         "model": "claude-fable-5-2",
@@ -228,9 +228,17 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "contextWindow": 200000
       },
       {
+        "model": "claude-haiku-4-5",
+        "input": 1,
+        "output": 5,
+        "cacheRead": 0.1,
+        "cacheWrite5m": 1.25,
+        "cacheWrite1h": 2,
+        "maxOutputTokens": 64000,
+        "contextWindow": 200000
+      },
+      {
         "model": "claude-haiku-5-5",
-        "maxOutputTokens": 128000,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -257,17 +265,9 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
               "cacheWrite1h": 1
             }
           }
-        ]
-      },
-      {
-        "model": "claude-haiku-4-5",
-        "input": 1,
-        "output": 5,
-        "cacheRead": 0.1,
-        "cacheWrite5m": 1.25,
-        "cacheWrite1h": 2,
-        "maxOutputTokens": 64000,
-        "contextWindow": 200000
+        ],
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
       }
     ]
   },
@@ -290,10 +290,10 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-12-01",
+    "updatedAt": "2026-12-15",
     "models": [
       {
-        "model": "gpt-6.2-astra",
+        "model": "gpt-6.3-astra",
         "input": 8,
         "output": 40,
         "cacheRead": 0.4,
@@ -341,6 +341,14 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "contextWindow": 400000
       },
       {
+        "model": "gpt-6.2-astra",
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1050000
+      },
+      {
         "model": "gpt-6-astra",
         "input": 10,
         "output": 50,
@@ -366,9 +374,9 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "gpt-5.6-sol",
-        "input": 4,
-        "output": 20,
-        "cacheRead": 0.4,
+        "input": 5,
+        "output": 30,
+        "cacheRead": 0.5,
         "maxOutputTokens": 128000,
         "contextWindow": 1050000
       },
@@ -400,7 +408,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "model": "gpt-5.5-pro",
         "input": 30,
         "output": 180,
-        "cacheRead": 5.5,
         "maxOutputTokens": 128000,
         "contextWindow": 1050000
       },
@@ -819,7 +826,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-12-01",
+    "updatedAt": "2026-12-15",
     "models": [
       {
         "model": "gemini-4-neon",
@@ -902,26 +909,10 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "contextWindow": 1048576
       },
       {
-        "model": "gemini-2.5-flash",
-        "input": 0.3,
-        "output": 2.5,
-        "cacheRead": 0.03,
-        "maxOutputTokens": 65536,
-        "contextWindow": 1048576
-      },
-      {
         "model": "gemini-2.5-flash-lite",
         "input": 0.1,
         "output": 0.4,
         "cacheRead": 0.01,
-        "maxOutputTokens": 65536,
-        "contextWindow": 1048576
-      },
-      {
-        "model": "gemini-2.5-pro",
-        "input": 1.25,
-        "output": 10,
-        "cacheRead": 0.125,
         "maxOutputTokens": 65536,
         "contextWindow": 1048576
       }
@@ -1224,8 +1215,16 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         ]
       }
     ],
-    "updatedAt": "2026-12-01",
+    "updatedAt": "2026-12-15",
     "models": [
+      {
+        "model": "glm-5.4",
+        "input": 1.4,
+        "output": 4.4,
+        "cacheRead": 0.26,
+        "maxOutputTokens": 128000,
+        "contextWindow": 1000000
+      },
       {
         "model": "glm-5.3",
         "input": 1.4,
@@ -1419,7 +1418,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         ]
       }
     ],
-    "updatedAt": "2026-12-01",
+    "updatedAt": "2026-12-15",
     "models": [
       {
         "model": "kimi-k3.1-pro",
@@ -1523,16 +1522,8 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         }
       }
     ],
-    "updatedAt": "2026-12-01",
+    "updatedAt": "2026-12-15",
     "models": [
-      {
-        "model": "qwen3.8-max",
-        "input": 1.65,
-        "output": 4.951,
-        "cacheRead": 0.206,
-        "maxOutputTokens": 131072,
-        "contextWindow": 1000000
-      },
       {
         "model": "qwen3.7-max",
         "input": 1.65,
@@ -1551,8 +1542,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3.7-plus",
-        "maxOutputTokens": 131072,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1575,12 +1564,12 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
               "cacheRead": 0.166
             }
           }
-        ]
+        ],
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen3.6-plus",
-        "maxOutputTokens": 65536,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1601,12 +1590,12 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
               "output": 6.602
             }
           }
-        ]
+        ],
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen3.5-plus",
-        "maxOutputTokens": 65536,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1622,17 +1611,27 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "kind": "prompt",
             "id": "prompt:128000",
             "from": 128000,
+            "to": 256000,
             "rates": {
               "input": 0.287,
               "output": 1.72
             }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 0.573,
+              "output": 3.44
+            }
           }
-        ]
+        ],
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen-plus",
-        "maxOutputTokens": 32768,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1649,13 +1648,26 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "kind": "prompt",
             "id": "prompt:128000",
             "from": 128000,
+            "to": 256000,
             "rates": {
               "input": 0.345,
               "output": 2.868,
               "cacheRead": 0.069
             }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 0.689,
+              "output": 6.881,
+              "cacheRead": 0.138
+            }
           }
-        ]
+        ],
+        "maxOutputTokens": 32768,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen3.8-flash",
@@ -1667,8 +1679,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3.7-flash",
-        "maxOutputTokens": 131072,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1685,18 +1695,29 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "kind": "prompt",
             "id": "prompt:32000",
             "from": 32000,
+            "to": 256000,
             "rates": {
               "input": 0.083,
               "output": 0.33,
               "cacheRead": 0.017
             }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 0.165,
+              "output": 0.66,
+              "cacheRead": 0.033
+            }
           }
-        ]
+        ],
+        "maxOutputTokens": 131072,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen3.6-flash",
-        "maxOutputTokens": 65536,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1717,12 +1738,12 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
               "output": 3.961
             }
           }
-        ]
+        ],
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen3.5-flash",
-        "maxOutputTokens": 65536,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1738,17 +1759,27 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "kind": "prompt",
             "id": "prompt:128000",
             "from": 128000,
+            "to": 256000,
             "rates": {
               "input": 0.115,
               "output": 1.147
             }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 0.172,
+              "output": 1.72
+            }
           }
-        ]
+        ],
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen-flash",
-        "maxOutputTokens": 32768,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1765,13 +1796,26 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "kind": "prompt",
             "id": "prompt:128000",
             "from": 128000,
+            "to": 256000,
             "rates": {
               "input": 0.087,
               "output": 0.861,
               "cacheRead": 0.018
             }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 0.173,
+              "output": 1.721,
+              "cacheRead": 0.035
+            }
           }
-        ]
+        ],
+        "maxOutputTokens": 32768,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen-plus-character",
@@ -1782,17 +1826,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "contextWindow": 32768
       },
       {
-        "model": "qwen-flash-character",
-        "input": 0.034,
-        "output": 0.203,
-        "cacheRead": 0.007,
-        "maxOutputTokens": 4096,
-        "contextWindow": 8192
-      },
-      {
         "model": "qwen3-coder-flash",
-        "maxOutputTokens": 65536,
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -1809,34 +1843,37 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             "kind": "prompt",
             "id": "prompt:32000",
             "from": 32000,
+            "to": 128000,
             "rates": {
               "input": 0.216,
               "output": 0.861,
               "cacheRead": 0.044
             }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:128000",
+            "from": 128000,
+            "to": 256000,
+            "rates": {
+              "input": 0.359,
+              "output": 1.434,
+              "cacheRead": 0.072
+            }
+          },
+          {
+            "kind": "prompt",
+            "id": "prompt:256000",
+            "from": 256000,
+            "rates": {
+              "input": 0.717,
+              "output": 3.584,
+              "cacheRead": 0.144
+            }
           }
-        ]
-      },
-      {
-        "model": "qwen-mt-plus",
-        "input": 0.259,
-        "output": 0.775,
-        "maxOutputTokens": 8192,
-        "contextWindow": 16384
-      },
-      {
-        "model": "qwen-mt-flash",
-        "input": 0.101,
-        "output": 0.28,
-        "maxOutputTokens": 8192,
-        "contextWindow": 16384
-      },
-      {
-        "model": "qwen-mt-lite",
-        "input": 0.086,
-        "output": 0.229,
-        "maxOutputTokens": 8192,
-        "contextWindow": 16384
+        ],
+        "maxOutputTokens": 65536,
+        "contextWindow": 1000000
       },
       {
         "model": "qwen-doc-turbo",
@@ -1853,38 +1890,59 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         "contextWindow": 1000000
       },
       {
-        "model": "qwen3.8-2.4t-a95b",
-        "input": 1.65,
-        "output": 4.951,
+        "model": "qwen4-max",
+        "input": 1.413,
+        "output": 4.24,
         "maxOutputTokens": 131072,
         "contextWindow": 1000000
+      },
+      {
+        "model": "qwen3.8-max",
+        "input": 1.65,
+        "output": 4.951
+      },
+      {
+        "model": "qwen-flash-character",
+        "input": 0.034,
+        "output": 0.203
+      },
+      {
+        "model": "qwen-mt-plus",
+        "input": 0.259,
+        "output": 0.775
+      },
+      {
+        "model": "qwen-mt-flash",
+        "input": 0.101,
+        "output": 0.28
+      },
+      {
+        "model": "qwen-mt-lite",
+        "input": 0.086,
+        "output": 0.229
+      },
+      {
+        "model": "qwen3.8-2.4t-a95b",
+        "input": 1.65,
+        "output": 4.951
       },
       {
         "model": "qwen3.8-27b",
         "input": 0.424,
-        "output": 1.696,
-        "cacheRead": 0.085,
-        "maxOutputTokens": 131072,
-        "contextWindow": 1000000
+        "output": 1.696
       },
       {
         "model": "qwen3.6-27b",
         "input": 0.412564,
-        "output": 2.475384,
-        "maxOutputTokens": 65536,
-        "contextWindow": 262144
+        "output": 2.475384
       },
       {
         "model": "qwen3.6-35b-a3b",
         "input": 0.248,
-        "output": 1.485,
-        "maxOutputTokens": 65536,
-        "contextWindow": 262144
+        "output": 1.485
       },
       {
         "model": "qwen3.5-122b-a10b",
-        "maxOutputTokens": 65536,
-        "contextWindow": 262144,
         "tiers": [
           {
             "kind": "prompt",
@@ -1909,8 +1967,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3.5-27b",
-        "maxOutputTokens": 65536,
-        "contextWindow": 262144,
         "tiers": [
           {
             "kind": "prompt",
@@ -1935,8 +1991,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3.5-35b-a3b",
-        "maxOutputTokens": 65536,
-        "contextWindow": 262144,
         "tiers": [
           {
             "kind": "prompt",
@@ -1961,8 +2015,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "qwen3.5-397b-a17b",
-        "maxOutputTokens": 65536,
-        "contextWindow": 262144,
         "tiers": [
           {
             "kind": "prompt",
@@ -1984,13 +2036,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
             }
           }
         ]
-      },
-      {
-        "model": "qwen4-max",
-        "input": 1.413,
-        "output": 4.24,
-        "maxOutputTokens": 131072,
-        "contextWindow": 1000000
       }
     ]
   },
