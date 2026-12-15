@@ -49,9 +49,9 @@ export function applyModelCapabilities(
     // 来源值超过 200K 才能选 200K；提示长度档带上阈值，时间段档带上标记（MODEL-26）。
     if (contextWindow.contextWindow > NARROW_CONTEXT_WINDOW) {
       const tiers = priceFor(info.id)?.price.tiers ?? [];
-      const prompt = tiers.find((tier) => tier.kind === 'prompt' && tier.from > 0);
+      const threshold = tiers.flatMap((tier) => (tier.kind === 'prompt' && tier.from > 0 ? [tier.from] : []))[0];
       info.longContext = {
-        ...(prompt ? { threshold: prompt.from } : {}),
+        ...(threshold !== undefined ? { threshold } : {}),
         ...(tiers.some((tier) => tier.kind === 'time') ? { timeTiers: true as const } : {}),
       };
     } else delete info.longContext;
