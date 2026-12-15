@@ -237,6 +237,12 @@ export function ModelPricesSection() {
   /** 改 / 删预设后受影响的模型，列在页面顶部。 */
   const [affected, setAffected] = useState<EffortPresetAffected[]>([])
   const [presetsOpen, setPresetsOpen] = useState(false)
+  /** 每次从档位下拉里点「新增预设」加一：预设管理器收到后直接进入新增表单。 */
+  const [newPresetRequest, setNewPresetRequest] = useState(0)
+  const openNewPreset = () => {
+    setPresetsOpen(true)
+    setNewPresetRequest((prev) => prev + 1)
+  }
   const [clearOpen, setClearOpen] = useState(false)
   const [clearing, setClearing] = useState(false)
   /** 刷新预览里每处冲突的选择，键是 conflictKey。 */
@@ -306,8 +312,6 @@ export function ModelPricesSection() {
       ),
     [vendor, litellm],
   )
-  /** 模型名列的宽度：列多的一页（表格放不下更宽的名字）按 136px 截断，列少的页放宽到 200px。 */
-  const modelNameMax = 5 + (showTierColumn ? 1 : 0) + modelColumns.length >= 10 ? 'max-w-[136px]' : 'max-w-[200px]'
   /** 这一页有没有手填内容（决定「清空手填值」是否可用）。 */
   const vendorHasCustom = useMemo(() => {
     if (!table || !vendor) return false
@@ -702,23 +706,23 @@ export function ModelPricesSection() {
           </div>
 
           <div className="mt-1 overflow-x-auto" data-price-models>
-            <table className="w-full min-w-[720px] border-collapse text-[12.5px]">
+            <table className="w-full min-w-[860px] border-collapse text-[12.5px]">
               <thead>
                 <tr className="border-b border-border/60 text-[12px] text-muted">
-                  <th rowSpan={2} className="px-1 py-1.5 text-left font-medium">
+                  <th rowSpan={2} className="px-2 py-1.5 text-left font-medium">
                     模型
                   </th>
-                  <th colSpan={2} className="px-1 pt-1.5 pb-0.5 text-left font-medium">
+                  <th colSpan={2} className="px-2 pt-1.5 pb-0.5 text-left font-medium">
                     思考档位
                   </th>
-                  <th rowSpan={2} className="whitespace-nowrap px-1 py-1.5 text-right font-medium">
+                  <th rowSpan={2} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
                     最大输出
                   </th>
-                  <th rowSpan={2} className="whitespace-nowrap px-1 py-1.5 text-right font-medium">
+                  <th rowSpan={2} className="whitespace-nowrap px-2 py-1.5 text-right font-medium">
                     上下文长度
                   </th>
                   {showTierColumn ? (
-                    <th rowSpan={2} className="whitespace-nowrap px-1 py-1.5 text-left font-medium">
+                    <th rowSpan={2} className="whitespace-nowrap px-2 py-1.5 text-left font-medium">
                       档位
                     </th>
                   ) : null}
@@ -730,7 +734,7 @@ export function ModelPricesSection() {
                         <th
                           key={column.key}
                           colSpan={modelColumns.some((item) => item.key === 'cacheWrite1h') ? 2 : 1}
-                          className="whitespace-nowrap px-1 pt-1.5 pb-0.5 text-right font-medium"
+                          className="whitespace-nowrap px-2 pt-1.5 pb-0.5 text-right font-medium"
                         >
                           缓存写
                         </th>
@@ -740,7 +744,7 @@ export function ModelPricesSection() {
                       <th
                         key={column.key}
                         rowSpan={2}
-                        className="whitespace-nowrap px-1 py-1.5 text-right font-medium"
+                        className="whitespace-nowrap px-2 py-1.5 text-right font-medium"
                       >
                         {column.label}
                       </th>
@@ -748,14 +752,14 @@ export function ModelPricesSection() {
                   })}
                 </tr>
                 <tr className="border-b border-border text-[12px] text-muted">
-                  <th className="px-1 pt-0 pb-1.5 text-left font-normal">Anthropic</th>
-                  <th className="px-1 pt-0 pb-1.5 text-left font-normal">OpenAI</th>
+                  <th className="px-2 pt-0 pb-1.5 text-left font-normal">Anthropic</th>
+                  <th className="px-2 pt-0 pb-1.5 text-left font-normal">OpenAI</th>
                   {modelColumns
                     .filter((column) => column.key === 'cacheWrite5m' || column.key === 'cacheWrite1h')
                     .map((column) => (
                       <th
                         key={column.key}
-                        className="whitespace-nowrap px-1 pt-0 pb-1.5 text-right font-normal"
+                        className="whitespace-nowrap px-2 pt-0 pb-1.5 text-right font-normal"
                       >
                         {column.key === 'cacheWrite5m' ? '5m' : '1h'}
                       </th>
@@ -781,9 +785,9 @@ export function ModelPricesSection() {
                         >
                           {index === 0 ? (
                             <>
-                              <td rowSpan={rows.length} className="px-1 py-1.5 align-middle">
+                              <td rowSpan={rows.length} className="px-2 py-1.5 align-middle">
                                 <span
-                                  className={cn('block truncate font-mono text-[12.5px] text-text', modelNameMax)}
+                                  className="block max-w-[280px] truncate font-mono text-[12.5px] text-text"
                                   data-tip={entry.model}
                                 >
                                   {entry.model}
@@ -796,6 +800,7 @@ export function ModelPricesSection() {
                                 presets={table.presets}
                                 rowSpan={rows.length}
                                 onSave={(inputs) => void saveCells(inputs)}
+                                onNewPreset={openNewPreset}
                               />
                               <PriceCell
                                 model={entry.model}
@@ -816,7 +821,7 @@ export function ModelPricesSection() {
                             </>
                           ) : null}
                           {showTierColumn ? (
-                            <td className="whitespace-nowrap px-1 py-1.5 text-[12px] text-muted">
+                            <td className="whitespace-nowrap px-2 py-1.5 text-[12px] text-muted">
                               {tier ? (
                                 <span
                                   data-price-tier-label
@@ -879,6 +884,7 @@ export function ModelPricesSection() {
       {host ? (
         <EffortPresetManager
           open={presetsOpen}
+          newRequest={newPresetRequest}
           host={host}
           presets={table?.presets ?? []}
           onClose={() => setPresetsOpen(false)}

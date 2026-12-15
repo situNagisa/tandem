@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type MouseEventHandler as ReactMouseEventHandler,
   type ReactElement,
   type ReactNode,
 } from 'react'
@@ -467,19 +468,24 @@ export interface MenuSubTriggerProps {
   className?: string
   /** 右侧提示文字（如当前值）。 */
   trailing?: ReactNode
+  /** 当前选中项：右侧显示对勾。 */
+  selected?: boolean
+  /** 点击选中这一项（回车经菜单的键盘处理转成点击）；子菜单照常在悬停时展开。 */
+  onClick?: ReactMouseEventHandler<HTMLDivElement>
 }
 
 const MenuSubTrigger = forwardRef<HTMLDivElement, MenuSubTriggerProps>(function MenuSubTrigger(
-  { children, icon, hint, disabled, className, trailing },
+  { children, icon, hint, disabled, className, trailing, selected, onClick },
   ref,
 ) {
   return (
     <RDropdown.SubTrigger
       ref={ref}
       disabled={disabled}
+      onClick={onClick}
       className={cn(ROW_BASE, ROW_STATE, 'data-[state=open]:bg-[var(--t-bg-hover)]', className)}
     >
-      <RowContent icon={icon} trailing={trailing} labelTitle={hint ? undefined : autoLabelTitle(children)}>
+      <RowContent icon={icon} trailing={trailing} selected={selected} labelTitle={hint ? undefined : autoLabelTitle(children)}>
         {children}
       </RowContent>
       <ChevronRight size={13} className="ml-1 shrink-0 text-muted" />

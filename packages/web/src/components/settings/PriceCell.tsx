@@ -54,7 +54,7 @@ export function LitellmMark({ entry }: { entry: LitellmEntry }) {
 }
 
 export function rateCellClass(...extra: Array<string | false | undefined>) {
-  return cn('whitespace-nowrap px-1 py-1.5 text-right font-mono tabular-nums', ...extra)
+  return cn('whitespace-nowrap px-2 py-1.5 text-right font-mono tabular-nums', ...extra)
 }
 
 interface PriceCellProps {

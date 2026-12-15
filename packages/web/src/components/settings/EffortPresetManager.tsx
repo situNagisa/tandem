@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import type {
   ModelEffortLevel,
@@ -77,6 +77,7 @@ function buildInput(
  */
 export function EffortPresetManager({
   open,
+  newRequest = 0,
   host,
   presets,
   onClose,
@@ -84,6 +85,8 @@ export function EffortPresetManager({
   onAffected,
 }: {
   open: boolean
+  /** 价格页的档位下拉里点「新增预设」时加一：直接进入新增表单。 */
+  newRequest?: number
   host: HostConfig
   presets: ModelEffortPreset[]
   onClose: () => void
@@ -116,6 +119,14 @@ export function EffortPresetManager({
     setRows([{ ...EMPTY_ROW }])
     setError('')
   }
+  useEffect(() => {
+    if (newRequest === 0) return
+    setSelected('new')
+    setName('')
+    setShape('anthropic-budget')
+    setRows([{ ...EMPTY_ROW }])
+    setError('')
+  }, [newRequest])
   const setRow = (index: number, patch: Partial<LevelRow>) => {
     setRows((prev) => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)))
   }
