@@ -294,7 +294,7 @@ function timeTierRows(
 function weekdaysOf(said: string, tierId: string, pattern: string): number[] {
   const matched = new RegExp(pattern).exec(said);
   if (!matched) throw new Error(`档位 ${tierId} 的 weekdays「${pattern}」在时段说明里没有匹配到星期`);
-  const found = [...matched[0].matchAll(/(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)/gi)].map(
+  const found = [...matched[0].matchAll(/\b(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/gi)].map(
     (match) => ({ day: WEEKDAYS[match[1]!.toLowerCase().slice(0, 3)]!, start: match.index ?? 0, end: (match.index ?? 0) + match[0].length }),
   );
   if (!found.length) throw new Error(`档位 ${tierId} 的 weekdays「${pattern}」里没有星期名`);

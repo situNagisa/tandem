@@ -990,13 +990,52 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
         ]
       }
     ],
-    "updatedAt": "2026-12-11",
+    "updatedAt": "2026-12-15",
     "models": [
       {
         "model": "deepseek-flash",
-        "input": 0.3,
-        "output": 1.2,
-        "cacheRead": 0.006,
+        "tiers": [
+          {
+            "kind": "time",
+            "id": "time:peak",
+            "label": "高峰",
+            "timezone": "UTC",
+            "windows": [
+              {
+                "start": "01:00",
+                "end": "04:00"
+              },
+              {
+                "start": "06:00",
+                "end": "10:00"
+              }
+            ],
+            "weekdays": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "rates": {
+              "input": 0.3,
+              "output": 1.2,
+              "cacheRead": 0.006
+            }
+          },
+          {
+            "kind": "time",
+            "id": "time:offpeak",
+            "label": "低谷",
+            "timezone": "UTC",
+            "otherwise": true,
+            "rates": {
+              "input": 0.15,
+              "output": 0.6,
+              "cacheRead": 0.003
+            }
+          }
+        ],
         "maxOutputTokens": 384000,
         "contextWindow": 1000000,
         "efforts": {
@@ -1020,9 +1059,48 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "deepseek-v4-pro",
-        "input": 1.32,
-        "output": 3.96,
-        "cacheRead": 0.044,
+        "tiers": [
+          {
+            "kind": "time",
+            "id": "time:peak",
+            "label": "高峰",
+            "timezone": "UTC",
+            "windows": [
+              {
+                "start": "01:00",
+                "end": "04:00"
+              },
+              {
+                "start": "06:00",
+                "end": "10:00"
+              }
+            ],
+            "weekdays": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "rates": {
+              "input": 1.32,
+              "output": 3.96,
+              "cacheRead": 0.044
+            }
+          },
+          {
+            "kind": "time",
+            "id": "time:offpeak",
+            "label": "低谷",
+            "timezone": "UTC",
+            "otherwise": true,
+            "rates": {
+              "input": 0.66,
+              "output": 1.98,
+              "cacheRead": 0.022
+            }
+          }
+        ],
         "maxOutputTokens": 384000,
         "contextWindow": 1000000,
         "efforts": {
@@ -1967,7 +2045,7 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
               "minimax-m3.1-flash"
             ],
             "field": "output_config\\.effort",
-            "levels": "through `output_config.effort`, from ((?:`[a-z]+`(?:,\\s+)?(?:through|to)?\\s*)+)",
+            "levels": "through `output_config.effort`, from ((?:`[a-z]+`[\\s,]*(?:through|to)?[\\s,]*)+)",
             "default": "all default to `([a-z]+)` when omitted"
           }
         ]
@@ -1984,19 +2062,48 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
               "minimax-m3.1-flash"
             ],
             "field": "reasoning_effort",
-            "levels": "through `reasoning_effort`, from ((?:`[a-z]+`(?:,\\s+)?(?:through|to)?\\s*)+)",
+            "levels": "with `reasoning_effort`, from ((?:`[a-z]+`[\\s,]*(?:through|to)?[\\s,]*)+)",
             "default": "all default to `([a-z]+)` when omitted"
           }
         ]
       }
     ],
-    "updatedAt": "2026-12-11",
+    "updatedAt": "2026-12-15",
     "models": [
       {
         "model": "minimax-m4",
         "input": 0.8,
         "output": 3.1,
         "cacheRead": 0.05,
+        "contextWindow": 1000000,
+        "efforts": {
+          "anthropic": {
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultEffort": "max"
+          },
+          "openai": {
+            "levels": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultEffort": "max"
+          }
+        }
+      },
+      {
+        "model": "minimax-m4-highspeed",
+        "input": 1.6,
+        "output": 6.2,
+        "cacheRead": 0.1,
         "contextWindow": 1000000,
         "efforts": {
           "anthropic": {
@@ -2052,7 +2159,6 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
       },
       {
         "model": "minimax-m3",
-        "contextWindow": 1000000,
         "tiers": [
           {
             "kind": "prompt",
@@ -2075,8 +2181,9 @@ export const DEFAULT_VENDORS: ModelPriceVendor[] = [
               "cacheRead": 0.12
             }
           }
-        ]
+        ],
+        "contextWindow": 1000000
       }
     ]
   }
-]
+];
