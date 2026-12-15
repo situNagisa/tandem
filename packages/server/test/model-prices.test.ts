@@ -56,7 +56,7 @@ test('型号匹配：只接受同名、日期后缀与 -latest，不按前缀借
     assert.equal(priceFor('claude-opus-4-5-latest')?.price.input, 5);
   }));
 
-test('刷新写入合并：解析结果没覆盖的缓存价与分段价保留旧值', () =>
+test('刷新写入合并：解析结果没覆盖的缓存价与上限保留旧值，单价结构二选一', () =>
   withHome(() => {
     applyVendorPrices('anthropic', [{ model: 'claude-opus-4-5', input: 6, output: 30 }]);
     const opus = anthropicModel('claude-opus-4-5');
@@ -67,11 +67,30 @@ test('刷新写入合并：解析结果没覆盖的缓存价与分段价保留�
     assert.equal(opus?.cacheRead, 0.5, '未解析到的缓存读价没有保留');
     assert.equal(opus?.maxOutputTokens, 64_000, '未解析到的最大输出没有保留');
 
+    // 解析结果给了无分档单价：旧的档位换掉，没覆盖的上限与上下文长度保留。
     applyVendorPrices('anthropic', [{ model: 'claude-haiku-5-5', input: 0.2, output: 1 }]);
     const haiku = anthropicModel('claude-haiku-5-5');
     assert.equal(haiku?.input, 0.2);
-    assert.equal(haiku?.longPrompt?.threshold, 100_000);
-    assert.equal(haiku?.longPrompt?.rates.cacheRead, 0.05);
+    assert.equal(haiku?.output, 1);
+    assert.equal(haiku?.tiers, undefined, '给了无分档单价后旧的档位没有换掉');
+    assert.equal(haiku?.maxOutputTokens, 128_000, '未解析到的最大输出没有保留');
+    assert.equal(haiku?.contextWindow, 1_000_000, '未解析到的上下文长度没有保留');
+
+    // 解析结果给了档位：旧的无分档单价换掉。
+    applyVendorPrices('anthropic', [
+      {
+        model: 'claude-haiku-5-5',
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 100_000, rates: { input: 0.2, output: 1 } },
+          { kind: 'prompt', id: 'prompt:100000', from: 100_000, rates: { input: 0.5, output: 2.5, cacheRead: 0.05 } },
+        ],
+      },
+    ]);
+    const tiered = anthropicModel('claude-haiku-5-5');
+    assert.equal(tiered?.input, undefined, '给了档位后旧的无分档单价没有换掉');
+    assert.deepEqual(tiered?.tiers?.map((tier) => tier.id), ['prompt:0', 'prompt:100000']);
+    assert.equal(tiered?.tiers?.[1]?.rates.cacheRead, 0.05);
+    assert.equal(tiered?.maxOutputTokens, 128_000, '未解析到的最大输出没有保留');
   }));
 
 test('刷新预览按合并结果显示差异', async () => {
@@ -184,7 +203,7 @@ function useDefaultRules(id: string, url: string, count = 1) {
   updateVendorConfig(id, { source: url, rules: rules.slice(0, count).map((rule) => ({ ...rule, url })) });
 }
 
-test('默认规则解析 Anthropic 文档的 Markdown 价格表：缓存写 5m/1h、缓存读、Haiku 5.5 分段价', () =>
+test('默认规则解析 Anthropic 文档的 Markdown 价格表：缓存写 5m/1h、缓存读、Haiku 5.5 提示长度档', () =>
   withHome(async () => {
     await withFixture(fixture('anthropic-pricing.md'), async (url) => {
       useDefaultRules('anthropic', url);
@@ -202,44 +221,64 @@ test('默认规则解析 Anthropic 文档的 Markdown 价格表：缓存写 5m/1
         contextWindow: 1_000_000,
       });
       const haiku = preview.models.find((entry) => entry.model === 'claude-haiku-5-5');
-      assert.equal(haiku?.input, 0.1);
-      assert.equal(haiku?.cacheWrite1h, 0.2);
-      assert.deepEqual(haiku?.longPrompt, {
-        threshold: 100_000,
-        rates: { input: 0.5, output: 2.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05 },
+      assert.deepEqual(haiku, {
+        model: 'claude-haiku-5-5',
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 100_000, rates: { input: 0.1, output: 0.5, cacheWrite5m: 0.125, cacheWrite1h: 0.2, cacheRead: 0.01 } },
+          { kind: 'prompt', id: 'prompt:100000', from: 100_000, rates: { input: 0.5, output: 2.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05 } },
+        ],
+        maxOutputTokens: 128_000,
+        contextWindow: 1_000_000,
       });
     });
   }));
 
-test('默认规则解析 DeepSeek 转置表格：型号为列、取 PEAK 档', () =>
+test('默认规则解析 DeepSeek 转置表格：型号为列、PEAK / OFF-PEAK 合成时间段档', () =>
   withHome(async () => {
-    await withFixture(fixture('deepseek-pricing.html'), async (url) => {
+    // 夹具是官方页面里的那张表；时段说明（时区、星期与时间窗）按官方页面上的那句话补在表后面。
+    const body = `${readFileSync(fixture('deepseek-pricing.html'), 'utf8')}
+      <p>Peak hours are 01:00 - 04:00 and 06:00 - 10:00 (UTC), Monday through Friday. All other hours are off-peak.</p>`;
+    await withFixtureText(body, async (url) => {
       useDefaultRules('deepseek', url);
       const preview = await refreshVendorPrices('deepseek');
       assert.equal(preview.changes.length, 0, `与内置表有差异：${JSON.stringify(preview.changes)}`);
+      const peak = (input: number, output: number, cacheRead: number) => ({
+        kind: 'time',
+        id: 'time:peak',
+        label: '高峰',
+        timezone: 'UTC',
+        windows: [
+          { start: '01:00', end: '04:00' },
+          { start: '06:00', end: '10:00' },
+        ],
+        weekdays: [1, 2, 3, 4, 5],
+        rates: { input, output, cacheRead },
+      });
+      const offpeak = (input: number, output: number, cacheRead: number) => ({
+        kind: 'time',
+        id: 'time:offpeak',
+        label: '低谷',
+        timezone: 'UTC',
+        otherwise: true,
+        rates: { input, output, cacheRead },
+      });
+      const efforts = {
+        openai: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
+        anthropic: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
+      };
       assert.deepEqual(preview.models.find((entry) => entry.model === 'deepseek-v4-pro'), {
         model: 'deepseek-v4-pro',
-        input: 1.32,
-        output: 3.96,
-        cacheRead: 0.044,
+        tiers: [peak(1.32, 3.96, 0.044), offpeak(0.66, 1.98, 0.022)],
         maxOutputTokens: 384_000,
         contextWindow: 1_000_000,
-        efforts: {
-          openai: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
-          anthropic: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
-        },
+        efforts,
       });
       assert.deepEqual(preview.models.find((entry) => entry.model === 'deepseek-flash'), {
         model: 'deepseek-flash',
-        input: 0.3,
-        output: 1.2,
-        cacheRead: 0.006,
+        tiers: [peak(0.3, 1.2, 0.006), offpeak(0.15, 0.6, 0.003)],
         maxOutputTokens: 384_000,
         contextWindow: 1_000_000,
-        efforts: {
-          openai: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
-          anthropic: { levels: ['low', 'high', 'max'], defaultEffort: 'high' },
-        },
+        efforts,
       });
     });
   }));
@@ -376,8 +415,8 @@ test('重建说明随数据文件保存：同一目录连续加载两次 notice 
 test('表格规则：匹配到多张表而未写 nth 即失败，nth 取指定的一张，超出范围也失败（HTML）', () =>
   withHome(async () => {
     const html = `<!doctype html><html><body>
-      <table><tr><td>multi-one</td><td>$1 / MTok</td><td>$2 / MTok</td></tr></table>
-      <table><tr><td>multi-two</td><td>$3 / MTok</td><td>$4 / MTok</td></tr></table>
+      <table><tr><td>claude-multi-one</td><td>$1 / MTok</td><td>$2 / MTok</td></tr></table>
+      <table><tr><td>claude-multi-two</td><td>$3 / MTok</td><td>$4 / MTok</td></tr></table>
     </body></html>`;
     await withFixtureText(html, async (url) => {
       updateVendorConfig('anthropic', {
@@ -391,7 +430,7 @@ test('表格规则：匹配到多张表而未写 nth 即失败，nth 取指定�
         rules: [{ type: 'html-table', url, table: 'table', nth: 2, columns: { model: 0, input: 1, output: 2 } }],
       });
       const second = await refreshVendorPrices('anthropic');
-      assert.equal(second.models.find((entry) => entry.model === 'multi-two')?.input, 3, 'nth=2 没有取第二张表');
+      assert.equal(second.models.find((entry) => entry.model === 'claude-multi-two')?.input, 3, 'nth=2 没有取第二张表');
 
       updateVendorConfig('anthropic', {
         source: url,
@@ -405,11 +444,11 @@ test('表格规则：Markdown 表同样支持 nth；匹配多张未指定即失�
   withHome(async () => {
     const markdown = `| Model | Input | Output | Max output |
 | --- | --- | --- | --- |
-| md-first | $1 / MTok | $2 / MTok | 10K |
+| claude-md-first | $1 / MTok | $2 / MTok | 10K |
 
 | Model | Input | Output | Max output |
 | --- | --- | --- | --- |
-| md-second | $3 / MTok | $4 / MTok | 20K |
+| claude-md-second | $3 / MTok | $4 / MTok | 20K |
 `;
     await withFixtureText(markdown, async (url) => {
       updateVendorConfig('anthropic', {
@@ -422,8 +461,8 @@ test('表格规则：Markdown 表同样支持 nth；匹配多张未指定即失�
         rules: [{ type: 'markdown-table', url, header: 'Model', nth: 1, columns: { model: 0, input: 1, output: 2, maxOutputTokens: 3 } }],
       });
       const preview = await refreshVendorPrices('anthropic');
-      assert.equal(preview.models.find((entry) => entry.model === 'md-first')?.maxOutputTokens, 10_000);
-      assert.equal(preview.models.some((entry) => entry.model === 'md-second'), false);
+      assert.equal(preview.models.find((entry) => entry.model === 'claude-md-first')?.maxOutputTokens, 10_000);
+      assert.equal(preview.models.some((entry) => entry.model === 'claude-md-second'), false);
     });
   }));
 
@@ -445,7 +484,7 @@ test('保存规则时校验 nth：不是从 1 起的整数即报错', () =>
     );
   }));
 
-test('HTML 表格：划线价取现价，同一型号的两档价合成 longPrompt', () =>
+test('HTML 表格：划线价取现价，同一型号的两档价合成提示长度档', () =>
   withHome(async () => {
     const html = `<table><thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Prompt caching Read</th></tr></thead><tbody>
       <tr><td><strong>MiniMax-M3</strong><br/>≤ 512k input tokens<br/><span>Permanent 50% off</span></td>
@@ -454,27 +493,28 @@ test('HTML 表格：划线价取现价，同一型号的两档价合成 longProm
         <td><span><del>$1.20</del> $0.60</span></td><td><span><del>$4.80</del> $2.40</span></td><td><span><del>$0.24</del> $0.12</span></td></tr>
     </tbody></table>`;
     await withFixtureText(html, async (url) => {
-      updateVendorConfig('anthropic', {
+      updateVendorConfig('minimax', {
         source: url,
         rules: [{ type: 'html-table', url, table: 'table', columns: { model: 0, input: 1, output: 2, cacheRead: 3 } }],
       });
-      const preview = await refreshVendorPrices('anthropic');
+      const preview = await refreshVendorPrices('minimax');
       assert.deepEqual(preview.models.find((entry) => entry.model === 'minimax-m3'), {
         model: 'minimax-m3',
-        input: 0.3,
-        output: 1.2,
-        cacheRead: 0.06,
-        longPrompt: { threshold: 512_000, rates: { input: 0.6, output: 2.4, cacheRead: 0.12 } },
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 512_000, rates: { input: 0.3, output: 1.2, cacheRead: 0.06 } },
+          { kind: 'prompt', id: 'prompt:512000', from: 512_000, rates: { input: 0.6, output: 2.4, cacheRead: 0.12 } },
+        ],
+        contextWindow: 1_000_000,
       });
     });
   }));
 
-test('HTML 表格：三档价时第三档及以后进跳过，数据文件只记第一档与第二档', () =>
+test('HTML 表格：三档价合成三档提示长度档，相邻两档首尾相接', () =>
   withHome(async () => {
     const html = `<table><tbody>
-      <tr><td>Tier-Model ≤ 128k input tokens</td><td>$1</td><td>$2</td><td>$0.1</td></tr>
-      <tr><td>Tier-Model &gt; 128k input tokens</td><td>$2</td><td>$4</td><td>$0.2</td></tr>
-      <tr><td>Tier-Model &gt; 512k input tokens</td><td>$3</td><td>$6</td><td>$0.3</td></tr>
+      <tr><td>Claude-Tier-Model ≤ 128k input tokens</td><td>$1</td><td>$2</td><td>$0.1</td></tr>
+      <tr><td>Claude-Tier-Model &gt; 128k input tokens</td><td>$2</td><td>$4</td><td>$0.2</td></tr>
+      <tr><td>Claude-Tier-Model &gt; 512k input tokens</td><td>$3</td><td>$6</td><td>$0.3</td></tr>
     </tbody></table>`;
     await withFixtureText(html, async (url) => {
       updateVendorConfig('anthropic', {
@@ -482,24 +522,22 @@ test('HTML 表格：三档价时第三档及以后进跳过，数据文件只记
         rules: [{ type: 'html-table', url, table: 'table', columns: { model: 0, input: 1, output: 2, cacheRead: 3 } }],
       });
       const preview = await refreshVendorPrices('anthropic');
-      assert.deepEqual(preview.models.find((entry) => entry.model === 'tier-model'), {
-        model: 'tier-model',
-        input: 1,
-        output: 2,
-        cacheRead: 0.1,
-        longPrompt: { threshold: 128_000, rates: { input: 2, output: 4, cacheRead: 0.2 } },
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'claude-tier-model'), {
+        model: 'claude-tier-model',
+        tiers: [
+          { kind: 'prompt', id: 'prompt:0', from: 0, to: 128_000, rates: { input: 1, output: 2, cacheRead: 0.1 } },
+          { kind: 'prompt', id: 'prompt:128000', from: 128_000, to: 512_000, rates: { input: 2, output: 4, cacheRead: 0.2 } },
+          { kind: 'prompt', id: 'prompt:512000', from: 512_000, rates: { input: 3, output: 6, cacheRead: 0.3 } },
+        ],
       });
-      const skipped = preview.skipped.find((row) => row.text === 'tier-model');
-      assert.ok(skipped, `第三档没有进跳过：${JSON.stringify(preview.skipped)}`);
-      assert.match(skipped.reason, /第 3 档及以后/, '跳过原因没有写第 3 档');
-      assert.match(skipped.reason, /只记第一档与第二档/, '跳过原因没有写只记第一档与第二档');
+      assert.deepEqual(preview.skipped, [], `有档位行进了跳过：${JSON.stringify(preview.skipped)}`);
     });
   }));
 
 test('HTML 表格：没有档位标记时行为不变，型号取 `>` 之前的附注', () =>
   withHome(async () => {
     const html = `<table><tbody>
-      <tr><td>Note-Model &gt; [Cache unit price](https://example.test/x)</td><td>$1</td><td>$2</td><td>$0.1</td></tr>
+      <tr><td>Claude-Note-Model &gt; [Cache unit price](https://example.test/x)</td><td>$1</td><td>$2</td><td>$0.1</td></tr>
     </tbody></table>`;
     await withFixtureText(html, async (url) => {
       updateVendorConfig('anthropic', {
@@ -507,8 +545,8 @@ test('HTML 表格：没有档位标记时行为不变，型号取 `>` 之前的�
         rules: [{ type: 'html-table', url, table: 'table', columns: { model: 0, input: 1, output: 2, cacheRead: 3 } }],
       });
       const preview = await refreshVendorPrices('anthropic');
-      assert.deepEqual(preview.models.find((entry) => entry.model === 'note-model'), {
-        model: 'note-model',
+      assert.deepEqual(preview.models.find((entry) => entry.model === 'claude-note-model'), {
+        model: 'claude-note-model',
         input: 1,
         output: 2,
         cacheRead: 0.1,

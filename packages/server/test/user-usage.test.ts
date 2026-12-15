@@ -29,7 +29,7 @@ test('用户消息输入估算：文本按字符/3.5，图片按 1200 token', ()
   );
 });
 
-test('用户消息输入估算：按模型单价折算金额，倍率由账号配置生效', () => {
+test('用户消息输入估算：按模型单价折算金额，倍率由账号上的分组倍率生效', () => {
   const profile = {
     id: 'p',
     name: '账号',
@@ -39,12 +39,13 @@ test('用户消息输入估算：按模型单价折算金额，倍率由账号�
     models: ['gpt-4o-mini'],
     defaultModel: 'gpt-4o-mini',
     createdAt: Date.now(),
-    price: { 'gpt-4o-mini': { input: 0.3, output: 1.2 } },
+    groupMultiplier: 2,
   } as unknown as StoredProfile;
   const usage = estimateUserUsage(fakeHost(profile), rec, [
     { type: 'text', text: 'a'.repeat(3500) },
   ]);
   assert.equal(usage?.inputTokens, 1_000);
+  // 官方模型表里 gpt-4o-mini 的输入价 $0.15 / 百万 token × 分组倍率 2。
   assert.equal(usage?.costUsd, 0.0003);
 });
 

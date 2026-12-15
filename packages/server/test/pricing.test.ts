@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { MODEL_PRICE_CUSTOM_VERSION } from '@tandem/protocol';
 import { costOfUsage, priceForModel, priceInfoFor, resolvePriceForModel, type Price } from '../src/usage.js';
 import { effectiveProfile } from '../src/config.js';
 import { loadModelPrices } from '../src/model/index.js';
@@ -19,8 +20,20 @@ writeFileSync(
     entries: [{ key: 'anthropic/e2e-litellm-placeholder', provider: 'anthropic', input: 1, output: 2 }],
   }),
 );
+// 价格页手填值：gpt-4o 的输入、输出单价（缓存价没填，沿用官方模型表）。
+writeFileSync(
+  path.join(litellmHome, 'model-prices-custom.json'),
+  JSON.stringify({
+    version: MODEL_PRICE_CUSTOM_VERSION,
+    revision: 1,
+    models: { 'gpt-4o': { input: 9, output: 18 } },
+  }),
+);
 loadModelPrices(litellmHome);
 after(() => rmSync(litellmHome, { recursive: true, force: true }));
+
+/** 请求发出时刻（epoch 毫秒）：costOfUsage 按它选时间段档。 */
+const AT = Date.UTC(2026, 11, 15, 12, 0);
 
 /** 倍率不为 1 时未乘倍率的官方价：契约把 official 改名为 base，实现前先读旧字段。 */
 function baseRate(
@@ -36,10 +49,12 @@ function baseRate(
   return value?.base?.[key] ?? value?.official?.[key];
 }
 
-/** 只比较输入/输出价，缓存价另有测试覆盖。 */
+/** 只比较输入/输出价（菜单展示的头条单价：无分档单价，否则第一档），缓存价另有测试覆盖。 */
 function io(model: string) {
   const price = priceForModel(undefined, model);
-  return price ? { input: price.input, output: price.output } : undefined;
+  if (!price) return undefined;
+  const info = priceInfoFor(price);
+  return { input: info.input, output: info.output };
 }
 
 test('内置表：常用型号精确命中，日期 / latest 后缀视为同一型号', () => {
@@ -85,16 +100,12 @@ test('Claude 逐型号官方价：Opus 5.5 / Sonnet 5.5 / Haiku 5.5 含缓存读
     cacheWrite1h: 4,
     cacheRead: 0.1,
   });
+  // 只有提示长度档：0–100K 一档，100K 起一档。
   assert.deepEqual(priceForModel(undefined, 'claude-haiku-5-5'), {
-    input: 0.1,
-    output: 0.5,
-    cacheWrite5m: 0.125,
-    cacheWrite1h: 0.2,
-    cacheRead: 0.01,
-    longPrompt: {
-      threshold: 100_000,
-      rates: { input: 0.5, output: 2.5, cacheWrite5m: 0.625, cacheWrite1h: 1, cacheRead: 0.05 },
-    },
+    tiers: [
+      { kind: 'prompt', id: 'prompt:0', from: 0, to: 100_000, rates: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite5m: 0.125, cacheWrite1h: 0.2 } },
+      { kind: 'prompt', id: 'prompt:100000', from: 100_000, rates: { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite5m: 0.625, cacheWrite1h: 1 } },
+    ],
   });
   assert.deepEqual(io('claude-opus-5'), { input: 5, output: 25 });
   assert.deepEqual(io('claude-sonnet-5'), { input: 2, output: 10 });
@@ -106,31 +117,24 @@ test('Claude 逐型号官方价：Opus 5.5 / Sonnet 5.5 / Haiku 5.5 含缓存读
   assert.equal(io('claude-3-sonnet-20240229'), undefined);
 });
 
-test('单价来源：分组自定义单价标 custom，内置表标 builtin', () => {
-  const profile = {
-    price: { 'gpt-4o': { input: 9, output: 18 } },
-  } as unknown as StoredProfile;
-  assert.deepEqual(resolvePriceForModel(profile, 'gpt-4o'), {
-    price: { input: 9, output: 18 },
+test('单价来源：价格页手填值标 custom，官方模型表标 builtin', () => {
+  // 手填了输入与输出：这两项用手填值，没手填的缓存读价沿用官方模型表。
+  assert.deepEqual(resolvePriceForModel(undefined, 'gpt-4o'), {
+    price: { input: 9, output: 18, cacheRead: 1.25 },
     source: 'custom',
   });
-  assert.equal(resolvePriceForModel(profile, 'o3')?.source, 'builtin');
-  assert.equal(resolvePriceForModel(profile, 'mystery-model-1'), undefined);
+  assert.equal(resolvePriceForModel(undefined, 'o3')?.source, 'builtin');
+  assert.equal(resolvePriceForModel(undefined, 'mystery-model-1'), undefined);
 });
 
-test('分组自定义单价：同名或日期/latest 后缀命中，不按前缀借价', () => {
-  const profile = {
-    price: {
-      'gpt-4o': { input: 9, output: 18 },
-      'gpt-4o-mini': { input: 1, output: 2 },
-    },
-  } as unknown as StoredProfile;
-  assert.deepEqual(priceForModel(profile, 'gpt-4o'), { input: 9, output: 18 });
-  assert.deepEqual(priceForModel(profile, 'gpt-4o-20240806'), { input: 9, output: 18 });
-  assert.deepEqual(priceForModel(profile, 'openai/gpt-4o-mini'), { input: 1, output: 2 });
-  assert.equal(priceForModel(profile, 'gpt-4o-2024-08-06'), undefined);
+test('价格页手填值：官方表里的型号按条目名取，同名或日期/latest 后缀命中，不按前缀借价', () => {
+  assert.deepEqual(priceForModel(undefined, 'gpt-4o'), { input: 9, output: 18, cacheRead: 1.25 });
+  assert.deepEqual(priceForModel(undefined, 'gpt-4o-20240806'), { input: 9, output: 18, cacheRead: 1.25 });
+  assert.equal(priceForModel(undefined, 'gpt-4o-2024-08-06'), undefined);
+  // 没有手填值的型号按官方模型表：gpt-4o 的手填值不借给 gpt-4o-mini。
+  assert.deepEqual(io('openai/gpt-4o-mini'), { input: 0.25, output: 2 });
   assert.deepEqual(io('claude-sonnet-4-5'), { input: 3, output: 15 });
-  assert.deepEqual(priceForModel(profile, 'claude-sonnet-4-5'), {
+  assert.deepEqual(priceForModel(undefined, 'claude-sonnet-4-5'), {
     input: 3,
     output: 15,
     cacheWrite5m: 3.75,
@@ -158,15 +162,16 @@ test('倍率只属于分组：实际价格 = 官方价 × 分组倍率（含缓�
   assert.deepEqual(priceForModel(profile, 'gpt-5-mini'), { input: 0.2, output: 1.6, cacheRead: 0.02 });
 });
 
-test('分组自定义单价优先，覆盖后不再乘倍率', () => {
+test('价格页手填值与官方价一样乘分组倍率', () => {
   const profile = {
     multiplier: 0.3,
     groupMultiplier: 0.5,
-    price: { 'gpt-4o': { input: 9, output: 18 } },
   } as unknown as StoredProfile;
   assert.deepEqual(resolvePriceForModel(profile, 'gpt-4o'), {
-    price: { input: 9, output: 18 },
+    price: { input: 4.5, output: 9, cacheRead: 0.625 },
     source: 'custom',
+    base: { input: 9, output: 18, cacheRead: 1.25 },
+    groupMultiplier: 0.5,
   });
   // 官方价只乘分组倍率：o3 $2/$8、缓存读 $0.5 × 0.5。
   assert.deepEqual(priceForModel(profile, 'o3'), { input: 1, output: 4, cacheRead: 0.25 });
@@ -193,7 +198,7 @@ test('补充的常见模型按精确型号命中官方价', () => {
 test('单次调用按 token 种类分别乘价（Opus 5.5）', () => {
   const price = priceForModel(undefined, 'claude-opus-5-5')!;
   const cost = (usage: Record<string, number>) =>
-    costOfUsage(price, { inputTokens: 0, outputTokens: 0, ...usage }, 'anthropic');
+    costOfUsage(price, { inputTokens: 0, outputTokens: 0, ...usage }, AT);
   assert.equal(cost({ inputTokens: 1_000_000 }), 4);
   assert.equal(cost({ outputTokens: 1_000_000 }), 20);
   assert.equal(cost({ cacheReadTokens: 1_000_000 }), 0.2);
@@ -206,8 +211,9 @@ test('单次调用按 token 种类分别乘价（Opus 5.5）', () => {
 test('Haiku 5.5 按单次请求提示 token 分段：>100K 整条按高价', () => {
   const price = priceForModel(undefined, 'claude-haiku-5-5')!;
   const cost = (usage: Record<string, number>) =>
-    costOfUsage(price, { inputTokens: 0, outputTokens: 0, ...usage }, 'anthropic');
-  assert.equal(cost({ inputTokens: 100_000 }), 0.01);
+    costOfUsage(price, { inputTokens: 0, outputTokens: 0, ...usage }, AT);
+  // 提示 token 正好 100K：落在 100K 起的那一档，整条按高价。
+  assert.equal(cost({ inputTokens: 100_000 }), 0.05);
   assert.equal(cost({ inputTokens: 100_001 }), 0.0500005);
   // 提示 token = 输入 + 缓存读 + 缓存写；超过 100K 后缓存价也走高价档。
   assert.equal(cost({ inputTokens: 90_000, cacheReadTokens: 11_000 }), 0.04555);
@@ -223,11 +229,11 @@ test('缺少某种 token 的单价时按单价未知处理，不按协议倍率�
     ...patch,
   });
   // 该种 token 有用量、单价缺失：金额未知。
-  assert.equal(costOfUsage(price, usage({ cacheReadTokens: 1_000_000 }), 'anthropic'), undefined);
-  assert.equal(costOfUsage(price, usage({ cacheWriteTokens: 1_000_000 }), 'anthropic'), undefined);
+  assert.equal(costOfUsage(price, usage({ cacheReadTokens: 1_000_000 }), AT), undefined);
+  assert.equal(costOfUsage(price, usage({ cacheWriteTokens: 1_000_000 }), AT), undefined);
   // 该种 token 用量为 0：照常按已写出的单价计费。
-  assert.equal(costOfUsage(price, usage({ inputTokens: 1_000_000 }), 'anthropic'), 10);
-  assert.equal(costOfUsage(price, usage({ inputTokens: 1_000_000, outputTokens: 1_000_000 }), 'anthropic'), 30);
+  assert.equal(costOfUsage(price, usage({ inputTokens: 1_000_000 }), AT), 10);
+  assert.equal(costOfUsage(price, usage({ inputTokens: 1_000_000, outputTokens: 1_000_000 }), AT), 30);
   // 菜单单价也不补算缓存价。
   const info = priceInfoFor(price);
   assert.equal(info.cacheRead, undefined);

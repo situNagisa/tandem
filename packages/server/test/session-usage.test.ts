@@ -1,5 +1,10 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { MODEL_PRICE_TABLE_VERSION } from '@tandem/protocol';
+import { loadModelPrices } from '../src/model/index.js';
 import type { Host } from '../src/host.js';
 import type { SessionRecord } from '../src/types.js';
 import { sessionUsageBreakdown } from '../src/host/usage.js';
@@ -19,8 +24,31 @@ const host = {
   profileFor: (id: string) => (id === 'p1' ? profile : undefined),
 } as unknown as Host;
 
-/** 官方模型表里没有、单价只来自分组自定义的型号。 */
+/** 本文件自己的官方模型表里只有输入与输出价、没有缓存读价的型号。 */
 const PRICED_MODEL = 'tandem-usage-model';
+
+// 本文件自己的官方模型表：Opus 5.5 的单价与缓存价，以及 PRICED_MODEL。
+const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-session-usage-'));
+writeFileSync(
+  path.join(home, 'model-prices.json'),
+  JSON.stringify({
+    version: MODEL_PRICE_TABLE_VERSION,
+    vendors: [
+      {
+        id: 'anthropic',
+        label: 'Anthropic',
+        source: 'https://example.test/pricing',
+        rules: [],
+        models: [
+          { model: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2, cacheWrite5m: 5, cacheWrite1h: 8 },
+          { model: PRICED_MODEL, input: 2, output: 8 },
+        ],
+      },
+    ],
+  }),
+);
+loadModelPrices(home);
+after(() => rmSync(home, { recursive: true, force: true }));
 
 const message = (id: string, model: string, usage: Record<string, number>) => ({
   id,
@@ -103,8 +131,6 @@ test('有单价但缺少某种 token 单价时，不下发单价（按未知单�
     kind: 'openai' as const,
     models: [PRICED_MODEL],
     defaultModel: PRICED_MODEL,
-    // 分组自定义单价只有输入与输出，没有缓存读价（MODEL-1）。
-    price: { [PRICED_MODEL]: { input: 2, output: 8 } },
   };
   const cachedHost = {
     profileFor: (id: string) => (id === 'p1' ? cachedProfile : undefined),
@@ -133,8 +159,6 @@ test('有单价但该种 token 用量为 0 时照常下发单价', () => {
     kind: 'openai' as const,
     models: [PRICED_MODEL],
     defaultModel: PRICED_MODEL,
-    // 分组自定义单价只有输入与输出，没有缓存读价（MODEL-1）。
-    price: { [PRICED_MODEL]: { input: 2, output: 8 } },
   };
   const cachedHost = {
     profileFor: (id: string) => (id === 'p1' ? cachedProfile : undefined),
