@@ -2599,14 +2599,13 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
       // 没选预设时官方档位没有显示名，下拉里显示的是档位原名。
       assert.match(await anthropicSelect.innerText(), /medium/, `Anthropic 格没有显示官方默认档 medium：${await anthropic.innerText()}`)
       assert.match(await openaiSelect.innerText(), /high/, `OpenAI 格没有显示官方默认档 high：${await openai.innerText()}`)
-      assert.equal(await customMark(anthropic).count(), 0, '没有手填时不应标「自定义」')
 
       // 两种协议都没有收录档位的型号：一个下拉，停在「—」。
       const none = (await modelRow(content, 'kimi-e2e-no-efforts')).locator('td[data-effort-cell][data-effort-protocol="both"]').first()
       await none.waitFor({ timeout: 10_000 })
       assert.match(await none.locator('[data-effort-select]').first().innerText(), /—/, '没有收录档位的型号没有显示「—」')
 
-      // 下拉：选项是官方收录的档位；选别的档位后这一格标「自定义」，会话没单独选时按它发送。
+      // 下拉：选项是官方收录的档位；选别的档位后下拉停在它上面，会话没单独选时按它发送。
       const menu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
       assert.deepEqual(
         (await menu.locator('[role="menuitemradio"]').allInnerTexts()).map((text) => text.trim()),
@@ -2622,7 +2621,6 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
           /low/.test(await anthropicSelect.innerText()),
         10_000,
       )
-      assert.equal(await customMark(anthropic).count(), 1, '手动选了别的档位后没有标「自定义」')
       assert.match(await anthropicSelect.innerText(), /low/, '下拉没有停在手动选的档位')
 
       // 新增档位：名字手写（不限六个官方名字），下拉里出现；新增的可以删。
@@ -2634,7 +2632,8 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
       await nameInput.press('Enter')
       await waitUntil('新增档位写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.addedLevels?.includes('none') === true, 10_000)
       const withAdded = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
-      const addedItem = withAdded.locator('[role="menuitemradio"]').filter({ hasText: /^none$/ })
+      // 这一项里嵌着删除按钮，文字是「<档位> 删除档位 <档位>」。
+      const addedItem = withAdded.locator('[role="menuitemradio"]').filter({ hasText: /^none/ })
       await addedItem.waitFor({ state: 'visible', timeout: 5_000 })
       await addedItem.hover()
       const remove = addedItem.locator('button[aria-label="删除档位 none"]')
@@ -2643,25 +2642,17 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
       await waitUntil('新增档位被删掉', async () => !(await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.addedLevels?.includes('none'), 10_000)
       await closeMenus(page)
 
-      // 选择预设：只列形状与当前协议相符的预设；选中后这一格标「自定义」并显示预设名，档位换成预设的档位。
+      // 选择预设：只列形状与当前协议相符的预设；选中后档位换成预设的档位。
       const presetMenu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
       const presets = await openPresetMenu(page, presetMenu, 'kimi-e2e-efforts', 'anthropic')
-      const presetNames = (await presets.locator('[role="menuitem"]').allInnerTexts()).map((text) => text.trim())
+      const presetNames = (await presets.locator('[data-effort-preset]').allInnerTexts()).map((text) => text.trim())
       assert.ok(presetNames.includes('anthropic'), `Anthropic 格没有列出 anthropic 预设：${presetNames}`)
       assert.ok(presetNames.includes('anthropic-adaptive'), `Anthropic 格没有列出 anthropic-adaptive 预设：${presetNames}`)
       assert.ok(!presetNames.includes('openai-minimal'), `Anthropic 格列出了 OpenAI 形状的预设：${presetNames}`)
-      assert.ok(presetNames.includes('不使用预设'), `没有「不使用预设」：${presetNames}`)
+      assert.equal(await presets.locator('[role="menuitem"]').filter({ hasText: /^不使用预设$/ }).count(), 1, '没有「不使用预设」')
       await presets.locator('[data-effort-preset="anthropic-adaptive"]').click()
       await closeMenus(page)
-      await waitUntil(
-        '预设写进手填值',
-        async () =>
-          (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.presetId === 'anthropic-adaptive' &&
-          /anthropic-adaptive/.test(await anthropicSelect.innerText()),
-        10_000,
-      )
-      assert.match(await anthropicSelect.innerText(), /anthropic-adaptive/, '选中预设后这一格没有显示预设名')
-      assert.equal(await customMark(anthropic).count(), 1, '选中预设后没有标「自定义」')
+      await waitUntil('预设写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.anthropic?.presetId === 'anthropic-adaptive', 10_000)
       const presetLevels = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
       const levelNames = (await presetLevels.locator('[role="menuitemradio"]').allInnerTexts()).map((text) => text.trim())
       assert.deepEqual(levelNames, ['low', 'medium', 'high', 'xhigh', 'max'], `档位没有换成预设的档位：${levelNames}`)
@@ -2670,7 +2661,7 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
       // OpenAI 格列的是 OpenAI 形状的预设。
       const openaiMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
       const openaiPresets = await openPresetMenu(page, openaiMenu, 'kimi-e2e-efforts', 'openai')
-      const openaiNames = (await openaiPresets.locator('[role="menuitem"]').allInnerTexts()).map((text) => text.trim())
+      const openaiNames = (await openaiPresets.locator('[data-effort-preset]').allInnerTexts()).map((text) => text.trim())
       assert.ok(openaiNames.includes('openai-minimal') && openaiNames.includes('openai-reasoning'), `OpenAI 格没有列出 OpenAI 形状的预设：${openaiNames}`)
       assert.ok(!openaiNames.includes('anthropic'), `OpenAI 格列出了 Anthropic 形状的预设：${openaiNames}`)
       await closeMenus(page)
@@ -2688,73 +2679,111 @@ desktop('[MODEL-30] 模型价格页的思考档位格：下拉选默认档、新
 })
 
 
-desktop('[MODEL-46] 内置七份预设可查；新增的预设只出现在形状相符的协议下；改预设与删预设的接口列出受影响的模型', async (page) => {
+desktop('[MODEL-46] 内置七份预设可查；新增预设只填名字、只出现在形状相符的协议下；改预设与删预设的接口列出受影响的模型', async (page) => {
   await withOfficialModels(
     EFFORT_MODELS,
     async () => {
-      let { content } = await openPrices(page)
-      const effortCells = async () => {
+      const acquire = async () => {
+        const { content } = await openPrices(page)
         const row = await modelRow(content, 'kimi-e2e-efforts')
         const anthropic = row.locator('td[data-effort-cell][data-effort-protocol="anthropic"]').first()
         const openai = row.locator('td[data-effort-cell][data-effort-protocol="openai"]').first()
+        await anthropic.waitFor({ timeout: 10_000 })
         return {
-          anthropic,
+          openai,
           anthropicSelect: anthropic.locator('[data-effort-select]').first(),
           openaiSelect: openai.locator('[data-effort-select]').first(),
         }
       }
-      let { anthropic, anthropicSelect, openaiSelect } = await effortCells()
-      await anthropic.waitFor({ timeout: 10_000 })
-
-      // 内置七份预设：两格的「选择预设」里合起来正好是随安装带来的七份。
-      const anthropicMenu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
-      const anthropicPresets = await openPresetMenu(page, anthropicMenu, 'kimi-e2e-efforts', 'anthropic')
-      const anthropicNames = (await anthropicPresets.locator('[data-effort-preset]').allInnerTexts()).map((text) => text.trim())
-      await closeMenus(page)
-      const openaiMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
-      const openaiPresets = await openPresetMenu(page, openaiMenu, 'kimi-e2e-efforts', 'openai')
-      const openaiNames = (await openaiPresets.locator('[data-effort-preset]').allInnerTexts()).map((text) => text.trim())
-      await closeMenus(page)
-      const builtIn = [...anthropicNames, ...openaiNames].sort()
-      assert.deepEqual(
-        builtIn,
-        ['anthropic', 'anthropic-adaptive', 'gemini', 'grok', 'grok-mini', 'openai-minimal', 'openai-reasoning'],
-        `两格里列出的内置预设不是随安装带来的七份：${builtIn}`,
-      )
-
-      // 新增一份 OpenAI 形状的预设：只出现在 OpenAI 格里。
-      const { preset } = await api(base, token, '/api/effort-presets', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: 'e2e 预设',
-          shape: 'openai',
-          levels: ['low', 'ultra'],
-          labels: { low: '低 · low', ultra: '极高 · ultra' },
-        }),
-      })
-      const presetItem = `[data-effort-preset="${preset.id}"]`
+      const presetMenuOf = async (select, protocol) => {
+        const menu = await openEffortMenu(page, select, 'kimi-e2e-efforts', protocol)
+        return openPresetMenu(page, menu, 'kimi-e2e-efforts', protocol)
+      }
+      let cells = await acquire()
+      let added
+      let preset
       try {
-        // 页面上的预设列表是打开「模型价格」时取的：重新载入后再看新增的预设。
-        await page.reload({ waitUntil: 'domcontentloaded' })
-        ;({ content } = await openPrices(page))
-        ;({ anthropic, anthropicSelect, openaiSelect } = await effortCells())
-        const addedOpenaiMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
-        const addedOpenaiPresets = await openPresetMenu(page, addedOpenaiMenu, 'kimi-e2e-efforts', 'openai')
-        assert.equal(await addedOpenaiPresets.locator(presetItem).count(), 1, '新增的预设没有出现在 OpenAI 格')
+        // 内置七份预设：两格的「选择预设」里合起来正好是随安装带来的七份。
+        const anthropicNames = (await (await presetMenuOf(cells.anthropicSelect, 'anthropic')).locator('[data-effort-preset]').allInnerTexts()).map((text) => text.trim())
         await closeMenus(page)
-        const addedAnthropicMenu = await openEffortMenu(page, anthropicSelect, 'kimi-e2e-efforts', 'anthropic')
-        const addedAnthropicPresets = await openPresetMenu(page, addedAnthropicMenu, 'kimi-e2e-efforts', 'anthropic')
-        assert.equal(await addedAnthropicPresets.locator(presetItem).count(), 0, 'OpenAI 形状的预设出现在了 Anthropic 格')
+        const openaiNames = (await (await presetMenuOf(cells.openaiSelect, 'openai')).locator('[data-effort-preset]').allInnerTexts()).map((text) => text.trim())
+        await closeMenus(page)
+        const builtIn = [...anthropicNames, ...openaiNames].sort()
+        assert.deepEqual(
+          builtIn,
+          ['anthropic', 'anthropic-adaptive', 'gemini', 'grok', 'grok-mini', 'openai-minimal', 'openai-reasoning'],
+          `两格里列出的内置预设不是随安装带来的七份：${builtIn}`,
+        )
+
+        // 新增预设：只填名字，提交即新增；新预设只出现在形状相符的协议下，档位先为空。
+        const created = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith('/api/effort-presets'))
+        await (await presetMenuOf(cells.openaiSelect, 'openai')).locator('[role="menuitem"]').filter({ hasText: /^新增预设$/ }).click()
+        const dialog = page.getByRole('dialog', { name: '新增预设' })
+        await dialog.waitFor({ state: 'visible', timeout: 5_000 })
+        await dialog.locator('#new-preset-name').fill('e2e 预设')
+        await dialog.locator('[data-new-preset-confirm]').click()
+        added = (await (await created).json()).preset
+        assert.ok(added?.id, '新增预设没有返回预设')
+        await dialog.waitFor({ state: 'hidden', timeout: 5_000 })
+        const addedItem = `[data-effort-preset="${added.id}"]`
+        const openaiPresets = await presetMenuOf(cells.openaiSelect, 'openai')
+        assert.equal(await openaiPresets.locator(addedItem).count(), 1, '新增的预设没有出现在 OpenAI 格')
+        await openaiPresets.locator(addedItem).hover()
+        const preview = page.locator(`[role="menu"][aria-label="预设 ${added.name} 的档位"]`)
+        await preview.waitFor({ state: 'visible', timeout: 5_000 })
+        assert.match(await preview.innerText(), /还没有档位/, `空预设的预览不是「还没有档位」：${await preview.innerText()}`)
+        await closeMenus(page)
+        const anthropicPresets = await presetMenuOf(cells.anthropicSelect, 'anthropic')
+        assert.equal(await anthropicPresets.locator(addedItem).count(), 0, 'OpenAI 形状的预设出现在了 Anthropic 格')
         await closeMenus(page)
 
-        // 选它、手填默认档 ultra；改预设把 ultra 去掉 → 接口列出默认档失效的模型。
-        const chooseMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
-        const choosePresets = await openPresetMenu(page, chooseMenu, 'kimi-e2e-efforts', 'openai')
-        await choosePresets.locator(presetItem).click()
+        // 选中它：这一格的档位只有自己新增的那些。
+        await (await presetMenuOf(cells.openaiSelect, 'openai')).locator(addedItem).click()
+        await closeMenus(page)
+        await waitUntil('预设写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.openai?.presetId === added.id, 10_000)
+        const emptyMenu = await openEffortMenu(page, cells.openaiSelect, 'kimi-e2e-efforts', 'openai')
+        assert.equal(await emptyMenu.locator('[role="menuitemradio"]').count(), 0, '空预设下这一格还有别的档位')
+        await emptyMenu.locator('[data-effort-add]').click()
+        const nameInput = cells.openai.locator('input').first()
+        await nameInput.waitFor({ state: 'visible', timeout: 5_000 })
+        await nameInput.fill('ultra')
+        await nameInput.press('Enter')
+        await waitUntil(
+          '新增档位写进手填值并成为默认档',
+          async () => {
+            const efforts = (await customFor('kimi-e2e-efforts'))?.efforts?.openai
+            return efforts?.addedLevels?.includes('ultra') === true && efforts?.defaultEffort === 'ultra'
+          },
+          10_000,
+        )
+        const addedMenu = await openEffortMenu(page, cells.openaiSelect, 'kimi-e2e-efforts', 'openai')
+        const addedLevels = (await addedMenu.locator('[role="menuitemradio"]').allInnerTexts()).map((text) => text.trim())
+        assert.equal(addedLevels.length, 1, `这一格的档位不只是自己新增的那一档：${addedLevels}`)
+        assert.match(addedLevels[0], /^ultra/, `下拉里没有新增的档位：${addedLevels}`)
+        await addedMenu.locator('[role="menuitemradio"]').filter({ hasText: /^ultra/ }).hover()
+        await addedMenu.locator('button[aria-label="删除档位 ultra"]').click()
+        await waitUntil('新增档位被删掉', async () => !(await customFor('kimi-e2e-efforts'))?.efforts?.openai?.addedLevels?.includes('ultra'), 10_000)
+        await closeMenus(page)
+
+        // 改预设、删预设：接口列出受影响的模型。预设带档位、手填默认档 ultra；改预设把 ultra 去掉 → 默认档失效。
+        ;({ preset } = await api(base, token, '/api/effort-presets', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'e2e 预设 2',
+            shape: 'openai',
+            levels: ['low', 'ultra'],
+            labels: { low: '低 · low', ultra: '极高 · ultra' },
+          }),
+        }))
+        const presetItem = `[data-effort-preset="${preset.id}"]`
+        // 页面上的预设列表是打开「模型价格」时取的：重新载入后再看接口新增的预设。
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        cells = await acquire()
+        await (await presetMenuOf(cells.openaiSelect, 'openai')).locator(presetItem).click()
         await closeMenus(page)
         await waitUntil('预设写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.openai?.presetId === preset.id, 10_000)
-        const levelMenu = await openEffortMenu(page, openaiSelect, 'kimi-e2e-efforts', 'openai')
-        await levelMenu.locator('[role="menuitemradio"]').filter({ hasText: /^ultra$/ }).click()
+        const levelMenu = await openEffortMenu(page, cells.openaiSelect, 'kimi-e2e-efforts', 'openai')
+        await levelMenu.locator('[role="menuitemradio"]').filter({ hasText: /^ultra/ }).click()
         await closeMenus(page)
         await waitUntil('手填默认档写进手填值', async () => (await customFor('kimi-e2e-efforts'))?.efforts?.openai?.defaultEffort === 'ultra', 10_000)
 
@@ -2775,7 +2804,8 @@ desktop('[MODEL-46] 内置七份预设可查；新增的预设只出现在形状
         )
         assert.equal((await customFor('kimi-e2e-efforts'))?.efforts?.openai?.presetId, undefined, '删预设后引用没有清掉')
       } finally {
-        await api(base, token, `/api/effort-presets/${encodeURIComponent(preset.id)}`, { method: 'DELETE' }).catch(() => undefined)
+        if (added?.id) await api(base, token, `/api/effort-presets/${encodeURIComponent(added.id)}`, { method: 'DELETE' }).catch(() => undefined)
+        if (preset?.id) await api(base, token, `/api/effort-presets/${encodeURIComponent(preset.id)}`, { method: 'DELETE' }).catch(() => undefined)
         await closeSettings(page).catch(() => undefined)
       }
     },
