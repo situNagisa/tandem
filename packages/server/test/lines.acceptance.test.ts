@@ -27,7 +27,6 @@ import type {
   ContentBlock,
   ContextBreakdown,
   Message,
-  ProfileInput,
   Session,
   SessionGraphTree,
   SessionLine,
@@ -260,6 +259,8 @@ interface Env {
 }
 
 const MODEL = 'claude-lines';
+/** 交接目标账号用的模型：上下文长度比 MODEL 小，交接前要把历史压缩到它装得下。 */
+const TARGET_MODEL = 'claude-lines-target';
 const BIG_TURN = '早前对话的细节需要压缩。'.repeat(6000);
 
 async function makeEnv(
@@ -269,14 +270,23 @@ async function makeEnv(
   const home = mkdtempSync(path.join(os.tmpdir(), 'tandem-lines-'));
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'tandem-lines-cwd-'));
   // 回退只在本地 Host 上开放（远端主机拒绝 rewind），需要它的用例显式传 remote: false。
-  // 夹具型号要有单价才能发送（MODEL-35）：官方表里放一条只有单价的条目；
-  // 单次输出上限与上下文长度仍由下面账号里的显式设置决定。
+  // 夹具型号的数值都按模型名查（MODEL-12），写在官方模型表的条目里：单价（MODEL-1）、最大输出（MODEL-17）、
+  // 上下文长度（MODEL-23）。没有单独指定窗口的用例沿用 200000：五轮里第一轮很长，足以越过它的自动压缩阈值。
   writeFileSync(
     path.join(home, 'model-prices.json'),
     JSON.stringify({
       version: MODEL_PRICE_TABLE_VERSION,
       vendors: [
-        { id: 'lines-vendor', label: '线验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: MODEL, input: 1, output: 2 }] },
+        {
+          id: 'lines-vendor',
+          label: '线验收',
+          source: 'http://127.0.0.1:9/pricing',
+          rules: [],
+          models: [
+            { model: MODEL, input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: options.contextWindow ?? 200_000 },
+            { model: TARGET_MODEL, input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 8000 },
+          ],
+        },
       ],
     }),
   );
@@ -291,15 +301,7 @@ async function makeEnv(
     apiKey: 'sk-lines',
     models: [MODEL],
     defaultModel: MODEL,
-    // 表外模型名：显式给出单次输出上限与上下文长度（MODEL-17、MODEL-23）。
-    // 没有单独指定窗口的用例沿用 200000：五轮里第一轮很长，足以越过它的自动压缩阈值。
-    modelCapabilities: {
-      [MODEL]: {
-        maxOutputTokens: 64_000,
-        contextWindow: options.contextWindow ?? 200_000,
-      },
-    },
-  } as ProfileInput);
+  });
   const session = await host.createSession({
     cwd,
     profileId: profile.id,
@@ -969,10 +971,9 @@ test('[TREE-30] 四个压缩入口之交接前：lines 多一项、当前线以�
       kind: 'anthropic',
       baseUrl: fake.baseUrl,
       apiKey: 'sk-lines-2',
-      models: [MODEL],
-      defaultModel: MODEL,
-      modelCapabilities: { [MODEL]: { contextWindow: 8000, maxOutputTokens: 64_000 } },
-    } as ProfileInput);
+      models: [TARGET_MODEL],
+      defaultModel: TARGET_MODEL,
+    });
     env.host.config.handoff = { policy: 'switch', target: { profileId: target.id } };
     seed(env, turnsWithBigFirst());
 
@@ -1036,10 +1037,9 @@ test('[TREE-30] 压缩进行中追加的插队消息（交接前）在压缩完�
       kind: 'anthropic',
       baseUrl: fake.baseUrl,
       apiKey: 'sk-lines-2',
-      models: [MODEL],
-      defaultModel: MODEL,
-      modelCapabilities: { [MODEL]: { contextWindow: 8000, maxOutputTokens: 64_000 } },
-    } as ProfileInput);
+      models: [TARGET_MODEL],
+      defaultModel: TARGET_MODEL,
+    });
     env.host.config.handoff = { policy: 'switch', target: { profileId: target.id } };
     seed(env, turnsWithBigFirst());
 

@@ -23,7 +23,6 @@ import type {
   ContentBlock,
   ContextBreakdown,
   Message,
-  ProfileInput,
   Session,
   SessionGraphTree,
   SessionLine,
@@ -260,7 +259,14 @@ async function makeEnv(baseUrl: string): Promise<Env> {
     JSON.stringify({
       version: MODEL_PRICE_TABLE_VERSION,
       vendors: [
-        { id: 'swr-vendor', label: '运行中发送验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: MODEL, input: 1, output: 2 }] },
+        {
+          id: 'swr-vendor',
+          label: '运行中发送验收',
+          source: 'http://127.0.0.1:9/pricing',
+          rules: [],
+          // 夹具型号的数值都按模型名查（MODEL-12）：单价、最大输出、上下文长度写在官方模型表的条目里（MODEL-1/17/23）。
+          models: [{ model: MODEL, input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 }],
+        },
       ],
     }),
   );
@@ -272,9 +278,7 @@ async function makeEnv(baseUrl: string): Promise<Env> {
     apiKey: 'sk-turns',
     models: [MODEL],
     defaultModel: MODEL,
-    // 表外模型名：显式给出单次输出上限与上下文长度（MODEL-17、MODEL-23）。
-    modelCapabilities: { [MODEL]: { maxOutputTokens: 64_000, contextWindow: 200_000 } },
-  } as ProfileInput);
+  });
   const session = await host.createSession({
     cwd,
     profileId: profile.id,

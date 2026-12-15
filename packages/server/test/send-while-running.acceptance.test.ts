@@ -36,7 +36,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import type { ContentBlock, ConversationQuote, Message, ProfileInput } from '@tandem/protocol';
+import type { ContentBlock, ConversationQuote, Message } from '@tandem/protocol';
 import { isUserTurnMessage } from '../src/conversation/index.js';
 import { Host as HostClass } from '../src/host.js';
 import { composeQuotedUserText } from '../src/host/quotes.js';
@@ -348,7 +348,14 @@ async function makeEnv(baseUrl: string): Promise<Env> {
     JSON.stringify({
       version: MODEL_PRICE_TABLE_VERSION,
       vendors: [
-        { id: 'swr-vendor', label: '运行中发送验收', source: 'http://127.0.0.1:9/pricing', rules: [], models: [{ model: 'claude-swr', input: 1, output: 2 }] },
+        {
+          id: 'swr-vendor',
+          label: '运行中发送验收',
+          source: 'http://127.0.0.1:9/pricing',
+          rules: [],
+          // 夹具型号的数值都按模型名查（MODEL-12）：单价、最大输出、上下文长度写在官方模型表的条目里（MODEL-1/17/23）。
+          models: [{ model: 'claude-swr', input: 1, output: 2, maxOutputTokens: 64_000, contextWindow: 200_000 }],
+        },
       ],
     }),
   );
@@ -360,9 +367,7 @@ async function makeEnv(baseUrl: string): Promise<Env> {
     apiKey: 'sk-swr',
     models: ['claude-swr'],
     defaultModel: 'claude-swr',
-    // MODEL-17、MODEL-23：官方模型表里没有这个模型名，输出上限与上下文长度在账号上显式写出。
-    modelCapabilities: { 'claude-swr': { maxOutputTokens: 64_000, contextWindow: 200_000 } },
-  } as ProfileInput);
+  });
   const session = await host.createSession({
     cwd,
     profileId: profile.id,
