@@ -1,6 +1,6 @@
 // 检查点、改动审阅与提交前 AI 评审。
 
-import type { ReasoningEffort } from './model.js'
+import type { ModelEffortLevel } from './model.js'
 
 export interface Checkpoint {
   id: string;
@@ -67,7 +67,7 @@ export interface AiReviewSettings {
   profileId?: string;
   groupId?: string;
   model?: string;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   /** 有 blocker 时禁止提交（默认只提示）。 */
   blockOnBlocker?: boolean;
 }

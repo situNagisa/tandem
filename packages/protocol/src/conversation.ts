@@ -2,7 +2,7 @@
 
 import type { AutoRouteSavings, ModelRouteDecision, RoutePreference } from './model-routing.js'
 import type { PermissionMode, SessionPlan } from './exec-permissions.js'
-import type { ReasoningEffort } from './model.js'
+import type { ModelEffortLevel } from './model.js'
 import type { DelegationStrategy, SessionEnv } from './base.js'
 import type { Usage } from './model-usage.js'
 import type { ContextBreakdown } from './conversation-context.js'
@@ -36,7 +36,7 @@ export interface SessionSummary {
   /** 自动路由累计节省（对比全程使用强力档）。 */
   routeSavings?: AutoRouteSavings;
   permissionMode: PermissionMode;
-  effort?: ReasoningEffort; // 思考强度：映射到 Anthropic thinking budget / OpenAI reasoning_effort；模型不支持时忽略
+  effort?: ModelEffortLevel; // 思考档位：按模型选的预设形状发给上游；模型没有档位时忽略
   /** 会话级上下文窗口：true=1M，false=200K，缺省按分组/模型能力。只影响本地预算（压缩阈值与上下文卡），请求本身不改。 */
   longContext?: boolean;
   /** 分工；缺省按 Host 设置（默认 less）。 */
@@ -89,7 +89,7 @@ export interface CreateSessionInput {
   /** 取向：省钱 / 均衡 / 质量优先；缺省跟随全局设置。 */
   routeBias?: RoutePreference;
   permissionMode?: PermissionMode;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   delegation?: DelegationStrategy;
   /** 上下文窗口：true=1M，false=200K；缺省按分组默认或模型能力。 */
   longContext?: boolean;

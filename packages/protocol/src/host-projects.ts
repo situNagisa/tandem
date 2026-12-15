@@ -1,6 +1,6 @@
 // 项目记忆与项目 Wiki。
 
-import type { ReasoningEffort } from './model.js'
+import type { ModelEffortLevel } from './model.js'
 
 // 每个项目（git 仓库根或 cwd）一份 ~/.tandem/memory/<hash>.md；global 为 _global.md。
 // 记忆可被 Memory 工具写入（需审批，acceptEdits 下自动），也可在客户端 Markdown 编辑器中手工编辑。
@@ -153,7 +153,7 @@ export interface WikiEstimate {
 }
 
 export interface WikiGenerateInput extends WikiEstimateInput {
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   /** 预算上限（美元）；超出后停止并保留已完成页面。 */
   maxCostUsd?: number;
 }

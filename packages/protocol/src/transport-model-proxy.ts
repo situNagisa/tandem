@@ -1,7 +1,7 @@
 // 传输层：主机经隧道代理模型请求的输入与流式事件。
 
 import type { ContentBlock, Message } from './conversation-messages.js'
-import type { ReasoningEffort } from './model.js'
+import type { ModelEffortLevel } from './model.js'
 import type { Usage } from './model-usage.js'
 
 /** 主机经隧道代理一次模型请求：只带 profileId/分组/模型与消息，不带 Key。 */
@@ -16,7 +16,7 @@ export interface WorkspaceModelProxyInput {
   maxTokens: number;
   /** 主机按模型能力解析的单次输出上限；缺省回落到 maxTokens（MODEL-20）。 */
   maxOutputTokens?: number;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   /** 会话选了 1M 上下文：provider 按型号能力决定是否加 beta 头（原生 1M 不需要）。 */
   longContext?: boolean;
   idleTimeoutSec?: number;

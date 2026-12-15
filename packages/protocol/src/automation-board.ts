@@ -1,6 +1,6 @@
 // 任务看板：看板、卡片、执行配置与合并。
 
-import type { ReasoningEffort } from './model.js'
+import type { ModelEffortLevel } from './model.js'
 import type { PermissionMode } from './exec-permissions.js'
 import type { AiReviewRun } from './exec-changes.js'
 import type { PrCheck, PrChecksState, PrState } from './exec-vcs.js'
@@ -15,7 +15,7 @@ export interface BoardExec {
   profileId?: string;
   groupId?: string;
   model?: string;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   permissionMode?: PermissionMode; // 缺省 acceptEdits
   worktree?: boolean;            // git 仓库内缺省 true；false 或非 git 目录时同目录同时只跑一张卡
   budgetUsd?: number;            // 单卡花费上限，缺省不限

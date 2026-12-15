@@ -1,6 +1,6 @@
 // 自动化：定时任务与评测。
 
-import type { ReasoningEffort } from './model.js'
+import type { ModelEffortLevel } from './model.js'
 import type { PermissionMode } from './exec-permissions.js'
 import type { DelegationStrategy } from './base.js'
 import type { PromptTemplateKey } from './exec-prompts.js'
@@ -33,7 +33,7 @@ export interface Schedule {
   profileId?: string;      // kind=new 时必填；kind=session 时缺省沿用会话
   groupId?: string;
   model?: string;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   permissionMode: PermissionMode; // 默认 acceptEdits；bypassPermissions 必须显式选择
   prompt: string;
   /** Host 未运行时错过触发点，启动后补跑一次（仅一次）。 */
@@ -87,7 +87,7 @@ export interface EvalConfig {
   profileId: string;
   groupId?: string;
   model: string;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   delegation?: DelegationStrategy;
   /** 仅对该评测配置生效的提示词覆盖（key -> 文本），不写回全局设置。 */
   promptOverrides?: Partial<Record<PromptTemplateKey, string>>;

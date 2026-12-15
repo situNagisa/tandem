@@ -1,6 +1,6 @@
 // 会话树：会话图拓扑与子代理预设。
 
-import type { ReasoningEffort } from './model.js'
+import type { ModelEffortLevel } from './model.js'
 import type { PermissionMode } from './exec-permissions.js'
 import type { DelegationStrategy } from './base.js'
 
@@ -68,7 +68,7 @@ export interface SubagentPreset {
   groupId?: string;
   /** 显式模型名，或 Claude Code 别名 sonnet / opus / haiku（按用户账号里的模型映射）。 */
   model?: string;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   permissionMode?: PermissionMode;
   /** 覆盖子代理自己的分工；缺省 less（子代理仍可再派，但默认克制）。 */
   delegation?: DelegationStrategy;
@@ -89,7 +89,7 @@ export interface SubagentPresetInput {
   profileId?: string;
   groupId?: string;
   model?: string;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
   permissionMode?: PermissionMode;
   delegation?: DelegationStrategy;
   allowedTools?: string[];
