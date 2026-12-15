@@ -44,14 +44,11 @@ interface PresetItem {
 /** 可以右键的一行：预设，或预设里的一个档位。 */
 type RowRef = { kind: 'preset'; id: string } | { kind: 'level'; presetId: string; level: string }
 
-/** 右键弹窗：哪一行、这一行的上沿、所在列表的左右沿，以及弹在哪一侧。 */
+/** 右键弹窗：哪一行、在指针的哪个位置弹。 */
 interface Context {
   target: RowRef
-  rowTop: number
-  listLeft: number
-  listRight: number
-  /** 预设列表的弹窗在左侧，档位列表的弹窗在右侧：都贴在列表外，不盖住列表里的行。 */
-  side: 'left' | 'right'
+  x: number
+  y: number
 }
 
 interface Confirm {
@@ -69,7 +66,8 @@ const stop = (event: SyntheticEvent) => event.stopPropagation()
 /**
  * 右键弹窗（重命名 / 删除）：与全局右键菜单（AppContextMenu）同一做法——ui/Menu 配一个固定在锚点的虚拟触发器。
  * 弹窗渲染在所属菜单的 React 子树里、实际挂在 body 上：点它不会被菜单当成外部点击关掉菜单，也不受菜单滚动容器裁剪。
- * 锚点在列表外侧、与被右键的那一行齐平，所以不遮挡列表里的任何一行。
+ * 锚点放在指针的右下方：弹窗紧挨着鼠标起，不压在鼠标上。
+ * 弹窗不接焦点：底下的菜单和已经展开的档位列表不会因为焦点被拿走而收起。
  */
 function ContextPopup({
   context,
@@ -104,10 +102,9 @@ function ContextPopup({
       window.removeEventListener('resize', onMove)
     }
   }, [onClose])
-  const onLeft = context.side === 'left'
   return createPortal(
     <Menu
-      key={`${context.side}:${context.listLeft}:${context.listRight}:${context.rowTop}`}
+      key={`${context.x}:${context.y}`}
       open
       onOpenChange={(next) => {
         if (!next) onClose()
@@ -115,17 +112,18 @@ function ContextPopup({
       modal={false}
       dismissOnFocusOutside={false}
       side="bottom"
-      align={onLeft ? 'end' : 'start'}
-      sideOffset={2}
+      align="start"
+      sideOffset={12}
       aria-label="编辑"
-      className="z-[100]!"
+      className="z-[100]! min-w-[104px]!"
+      onOpenAutoFocus={(event) => event.preventDefault()}
       trigger={
         <span
           aria-hidden
           style={{
             position: 'fixed',
-            left: onLeft ? context.listLeft - 6 : context.listRight + 6,
-            top: context.rowTop,
+            left: context.x + 14,
+            top: context.y,
             width: 0,
             height: 0,
             pointerEvents: 'none',
@@ -281,16 +279,7 @@ function EffortLine({
   const openContext = (event: ReactMouseEvent<HTMLDivElement>, target: RowRef) => {
     event.preventDefault()
     event.stopPropagation()
-    const row = event.currentTarget.getBoundingClientRect()
-    const list = event.currentTarget.closest('[role="menu"]')?.getBoundingClientRect()
-    if (!list) return
-    setContext({
-      target,
-      rowTop: row.top,
-      listLeft: list.left,
-      listRight: list.right,
-      side: target.kind === 'preset' ? 'left' : 'right',
-    })
+    setContext({ target, x: event.clientX, y: event.clientY })
   }
 
   const startRename = (target: RowRef) => {
@@ -329,7 +318,7 @@ function EffortLine({
   const levelList = (item: PresetItem) => (
     <Menu.SubContent
       aria-label={`预设 ${item.name} 的档位`}
-      className="w-[184px]"
+      className="w-[128px] min-w-[128px]!"
       onEscapeKeyDown={onEscape}
       onPointerLeave={calm}
     >
@@ -432,7 +421,7 @@ function EffortLine({
         }}
         aria-label={`${model} 的思考档位预设${by}`}
         align="start"
-        className="w-[224px]"
+        className="w-[160px] min-w-[160px]!"
         onEscapeKeyDown={onEscape}
         onPointerLeave={calm}
         trigger={({ open: isOpen }) => (

@@ -131,6 +131,8 @@ export interface MenuProps {
   onPointerLeave?: ReactPointerEventHandler<HTMLDivElement>
   /** 焦点移到菜单外时是否关闭菜单；菜单叠在另一个（模态）菜单上、焦点会被拉回去时关掉。 */
   dismissOnFocusOutside?: boolean
+  /** 打开时先问这里；preventDefault 后菜单不接焦点（叠在别的菜单上、不能把焦点从它们那里拿走时用）。 */
+  onOpenAutoFocus?: (event: Event) => void
   'aria-label'?: string
 }
 
@@ -185,6 +187,7 @@ function MenuRoot({
   onEscapeKeyDown,
   onPointerLeave,
   dismissOnFocusOutside = true,
+  onOpenAutoFocus,
   'aria-label': ariaLabel,
 }: MenuProps) {
   const [internalOpen, setInternalOpen] = useState(false)
@@ -205,6 +208,8 @@ function MenuRoot({
         <RDropdown.Content
           {...portalLayer('menu')}
           aria-label={ariaLabel}
+          /* Radix 的下拉菜单 Content 不在类型里暴露 onOpenAutoFocus，运行时原样转给底层菜单。 */
+          {...(onOpenAutoFocus ? ({ onOpenAutoFocus } as object) : {})}
           side={side}
           align={radixAlign}
           sideOffset={sideOffset}
