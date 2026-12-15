@@ -19,13 +19,13 @@ import type {
   ListModelsInput,
   Message,
   MessagePage,
+  ModelEffortLevel,
   ModelInfo,
   PermissionDecision,
   PermissionMode,
   PermissionRequest,
   PromptTemplateKey,
   QuotaEstimate,
-  ReasoningEffort,
   RewindInput,
   SandboxStatus,
   Session,
@@ -551,7 +551,7 @@ export class Host {
     modelOverride?: string,
     role?: import('@tandem/protocol').RouteRole,
     domain?: import('@tandem/protocol').RouteDomain,
-  ): { profileId: string; groupId?: string; model: string; autoRoute?: boolean; effort?: ReasoningEffort; permissionMode: PermissionMode; delegation: DelegationStrategy; toolWhitelist?: string[]; systemPromptExtra?: string; presetName?: string; routeRole?: import('@tandem/protocol').RouteRole; } {
+  ): { profileId: string; groupId?: string; model: string; autoRoute?: boolean; effort?: ModelEffortLevel; permissionMode: PermissionMode; delegation: DelegationStrategy; toolWhitelist?: string[]; systemPromptExtra?: string; presetName?: string; routeRole?: import('@tandem/protocol').RouteRole; } {
     return subagentConfig(this, parent, presetName, modelOverride, role, domain);
   }
 

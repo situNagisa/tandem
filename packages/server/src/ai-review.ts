@@ -11,7 +11,7 @@ import type {
   AiReviewSeverity,
   AiReviewVerdict,
   Message,
-  ReasoningEffort,
+  ModelEffortLevel,
   Usage,
 } from '@tandem/protocol';
 import { runTurn } from './agent/index.js';
@@ -38,7 +38,7 @@ interface ReviewTarget {
   profileId: string;
   groupId?: string;
   model: string;
-  effort?: ReasoningEffort;
+  effort?: ModelEffortLevel;
 }
 
 interface DiffFile {

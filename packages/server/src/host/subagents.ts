@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import type {
   DelegationStrategy,
   Message,
+  ModelEffortLevel,
   PermissionMode,
   PromptTemplateKey,
-  ReasoningEffort,
   RoutePreference,
   RouteDomain,
   RouteRole,
@@ -24,7 +24,7 @@ export function subagentConfig(host: Host, parent: SessionRecord,
     presetName?: string,
     modelOverride?: string,
     role?: RouteRole,
-    domain?: RouteDomain): { profileId: string; groupId?: string; model: string; autoRoute?: boolean; effort?: ReasoningEffort; permissionMode: PermissionMode; delegation: DelegationStrategy; toolWhitelist?: string[]; systemPromptExtra?: string; presetName?: string; routeRole?: RouteRole; } {
+    domain?: RouteDomain): { profileId: string; groupId?: string; model: string; autoRoute?: boolean; effort?: ModelEffortLevel; permissionMode: PermissionMode; delegation: DelegationStrategy; toolWhitelist?: string[]; systemPromptExtra?: string; presetName?: string; routeRole?: RouteRole; } {
   // 分工路由：内置执行者/专长角色优先于子代理预设，直接解析到设置里的绑定模型。
   if (role) {
     const settings = routingSettingsOf(host);
