@@ -70,8 +70,8 @@
 
 ## 思考强度
 
-`packages/server/src/model/` 的 `effortsFor` 是档位的唯一入口：按 预设与新增档位 → 官方模型表 的顺序取（MODEL-27/30/46），预设与官方都没有档位时由调用方对照上游模型列表声明的档位。请求形状来自「模型价格」页为这个模型选的预设（MODEL-46）：预算形状发 `thinking: { type: "enabled", budget_tokens }`，预算取预设里这一档的值，新增档位没有预算时用 1024（MODEL-47）；自适应形状发 `thinking: { type: "adaptive", display: "summarized" }` + `output_config.effort`；没有选预设时 Anthropic 兼容协议按原名发在 `output_config.effort`，OpenAI 兼容协议发在 `reasoning_effort`。
-会话选的档位按原名发送（max、xhigh 不降成 high）；会话没有单独选档位时，按「模型价格」页里手动选的默认档发送，没有手动选时不发这个字段，由上游用官方默认（MODEL-31）。档位列表三处都为空、或者上游说不支持思考的型号，菜单不显示思考强度。芯片只显示模型名，强度只在菜单/tooltip/aria-label。
+`packages/server/src/model/` 的 `effortsFor` 是档位的唯一入口：按 预设 → 官方模型表 的顺序取（MODEL-27/30/46），预设与官方都没有档位时由调用方对照上游模型列表声明的档位。请求形状来自「模型价格」页为这个模型选的预设（MODEL-46）：预算形状发 `thinking: { type: "enabled", budget_tokens }`，预算取预设里这一档的值，没有预算的档位用 1024（MODEL-47）；自适应形状发 `thinking: { type: "adaptive", display: "summarized" }` + `output_config.effort`；没有选预设时 Anthropic 兼容协议按原名发在 `output_config.effort`，OpenAI 兼容协议发在 `reasoning_effort`。
+会话选的档位按原名发送（max、xhigh 不降成 high）；会话选 auto 或没有单独选档位时不发这个字段，由上游自己决定（MODEL-31）。档位列表三处都为空、或者上游说不支持思考的型号，菜单不显示思考强度。芯片只显示模型名，强度只在菜单/tooltip/aria-label。
 
 ## 验证与限制
 
