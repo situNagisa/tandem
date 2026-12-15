@@ -11,6 +11,7 @@ import type {
   ModelPriceEntry,
   ModelPricePreview,
   ModelPriceTableView,
+  ModelPriceTier,
   ModelPriceVendor,
   UnitPrice,
 } from '@tandem/protocol'
@@ -54,7 +55,9 @@ const RATE_KEYS: RateKey[] = ['input', 'output', 'cacheWrite5m', 'cacheWrite1h',
 const RATE_COLUMNS = RATE_KEYS.map((key) => ({ key, label: VALUE_FIELD_LABEL[key] }))
 
 /** 条目与各档单价：缓存列在整张表（官方或 LiteLLM）都没有收录时省掉。 */
-function withTierRates(entries: Array<ModelPriceEntry | undefined>): Array<Partial<UnitPrice> | undefined> {
+function withTierRates<T extends Partial<UnitPrice> & { tiers?: ModelPriceTier[] }>(
+  entries: Array<T | undefined>,
+): Array<Partial<UnitPrice> | undefined> {
   return entries.flatMap((entry) => [entry, ...(entry?.tiers ?? []).map((tier) => tier.rates)])
 }
 
@@ -381,6 +384,8 @@ export function ModelPricesSection() {
   /** 手填 / 清空格子：逐个写入，全部成功后一次性换上最新的手填值表。 */
   const saveCells = async (inputs: ModelPriceCellInput[]) => {
     if (!host || inputs.length === 0) return
+    const applyCustom = (custom: ModelPriceCustomTable) =>
+      setTable((prev) => (prev ? { ...prev, custom } : prev))
     let custom: ModelPriceCustomTable | undefined
     try {
       for (const input of inputs) {
@@ -388,11 +393,12 @@ export function ModelPricesSection() {
         custom = saved.custom
       }
     } catch (err) {
-      if (custom) setTable((prev) => (prev ? { ...prev, custom } : prev))
+      // 写到一半失败：已经写成功的格子照样显示出来。
+      if (custom) applyCustom(custom)
       toast(err instanceof Error ? err.message : '保存失败', 'error')
       return
     }
-    if (custom) setTable((prev) => (prev ? { ...prev, custom } : prev))
+    if (custom) applyCustom(custom)
     // 这些格子被重新设置后，受影响提示里对应的项不再有效。
     setAffected((prev) =>
       prev.filter(
