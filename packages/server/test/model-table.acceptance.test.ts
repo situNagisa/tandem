@@ -104,16 +104,19 @@ const PLACEHOLDER_LITELLM: LitellmTable = {
 
 function writeFixture(
   home: string,
-  options: {
-    vendors: FixtureVendor[];
-    custom?: Record<string, ModelPriceCustomEntry>;
-    revision?: number;
-    litellm?: LitellmTable;
-  },
+  options:
+    | FixtureVendor[]
+    | {
+        vendors: FixtureVendor[];
+        custom?: Record<string, ModelPriceCustomEntry>;
+        revision?: number;
+        litellm?: LitellmTable;
+      },
 ): void {
-  writeTableFile(home, options.vendors);
-  writeCustomFile(home, options.custom ?? {}, options.revision ?? 0);
-  writeFileSync(path.join(home, 'model-prices-litellm.json'), JSON.stringify(options.litellm ?? PLACEHOLDER_LITELLM, null, 2));
+  const settings = Array.isArray(options) ? { vendors: options } : options;
+  writeTableFile(home, settings.vendors);
+  writeCustomFile(home, settings.custom ?? {}, settings.revision ?? 0);
+  writeFileSync(path.join(home, 'model-prices-litellm.json'), JSON.stringify(settings.litellm ?? PLACEHOLDER_LITELLM, null, 2));
 }
 
 function vendor(overrides: Partial<FixtureVendor> = {}): FixtureVendor {
@@ -2451,7 +2454,7 @@ test('[MODEL-41] 刷新后手填默认档不在可选档位里 → 冲突：保�
               assert.equal(info.defaultEffort, 'max', '新增档位没有继续作为默认档');
             } else {
               assert.equal(efforts?.defaultEffort, undefined, '采用远端后手填默认档还在');
-              assert.equal(efforts?.addedLevels?.includes('max'), false, '采用远端后不应把它转成新增档位');
+              assert.ok(!efforts?.addedLevels?.includes('max'), '采用远端后不应把它转成新增档位');
               assert.deepEqual(info.efforts, ['low', 'medium', 'high']);
               assert.equal(Object.hasOwn(info, 'defaultEffort'), false, '官方没有默认档、手填也清了时不应有默认档');
             }

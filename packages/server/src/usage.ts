@@ -84,7 +84,7 @@ export function priceInfoFor(price: Price): import('@tandem/protocol').ModelPric
     input: rates.input,
     output: rates.output,
     ...(rates.cacheRead !== undefined ? { cacheRead: rates.cacheRead } : {}),
-    ...(rates.cacheWrite5m !== undefined ? { cacheWrite5m: rates.cacheWrite5m } : {}),
+    ...(rates.cacheWrite5m !== undefined ? { cacheWrite: rates.cacheWrite5m } : {}),
     ...(rates.cacheWrite1h !== undefined ? { cacheWrite1h: rates.cacheWrite1h } : {}),
   };
 }

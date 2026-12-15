@@ -52,16 +52,6 @@ const VALUE_FIELDS: ModelValueField[] = [
   'contextWindow',
 ];
 
-const FIELD_LABELS: Record<ModelValueField, string> = {
-  input: '输入单价',
-  output: '输出单价',
-  cacheRead: '缓存读单价',
-  cacheWrite5m: '缓存写 5m 单价',
-  cacheWrite1h: '缓存写 1h 单价',
-  maxOutputTokens: '最大输出',
-  contextWindow: '上下文长度',
-};
-
 export function registerModelPriceRoutes(app: FastifyInstance, deps: RouteDeps): void {
   app.get('/api/model-prices', async () => {
     const notice = presetNotice();
@@ -210,9 +200,6 @@ function parseCellInput(body: unknown): ModelPriceCellInput {
   if (typeof cell.field === 'string') {
     const field = cell.field as ModelValueField;
     if (!VALUE_FIELDS.includes(field)) throw new Error(`模型 ${model}：没有「${cell.field}」这个数值格`);
-    if (value !== null && (typeof value !== 'number' || !Number.isFinite(value))) {
-      throw new Error(`模型 ${model} 的${FIELD_LABELS[field]}需要是数值，清空这一格请传 null`);
-    }
     const tier = str(cell.tier);
     return { model, cell: { field, ...(tier ? { tier } : {}) }, value: value as number | null };
   }
